@@ -52,6 +52,18 @@ pnpm dev
 
 打开 http://localhost:3000
 
+## API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/uploads` | 上传图片，返回 `/media/...` |
+| POST | `/api/v1/products` | 创建样衣任务 |
+| GET | `/api/v1/products` | 最近 50 条任务 |
+| GET | `/api/v1/products/{id}` | 任务详情 |
+| POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（当前 Mock） |
+
+图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
+
 ## 当前进度
 
 - [x] Next.js + Tailwind 壳
