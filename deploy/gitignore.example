@@ -1,0 +1,23 @@
+# 依赖
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# 构建产物
+.next/
+.release/
+dist/
+build/
+
+# 环境与密钥
+.env
+.env.*
+!.env.example
+
+# 上传文件 / 数据
+data/uploads/
+data/tmp/
+
+# 系统
+.DS_Store

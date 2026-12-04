@@ -1,0 +1,21 @@
+[Unit]
+Description=Bugu Zhiyi FastAPI
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/bugu/current/api
+EnvironmentFile=/opt/bugu/shared/.env
+ExecStart=/opt/bugu/current/api/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

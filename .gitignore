@@ -1,0 +1,33 @@
+# OS
+.DS_Store
+
+# env
+.env
+.env.local
+.env.*.local
+
+# node
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# data / runtime
+data/
+uploads/
+*.log
+.release/
+
+# ide
+.vscode/
+.idea/

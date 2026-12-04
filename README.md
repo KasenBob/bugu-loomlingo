@@ -1,0 +1,70 @@
+# 布谷织译 · 普宁内衣出海工作台
+
+把普宁内衣工厂的工艺参数，翻译成海外消费者听得懂的商品页。
+
+> 世校赛「三自主」赛道项目 · MVP v0.1
+
+## 目录
+
+```text
+apps/web        Next.js 16 前端
+apps/api        FastAPI 后端
+deploy/         服务器部署模板（Nginx / systemd / compose）
+docker-compose.yml  本地 Postgres(pgvector) + Redis
+```
+
+## 本地启动
+
+### 1. 环境
+
+- Node 22 + pnpm
+- Python 3.12 + uv
+- Docker（OrbStack / Docker Desktop）
+
+### 2. 启动数据库
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+Postgres: `127.0.0.1:5432`，库 `bugu`，用户 `bugu`，密码 `bugu_dev`。  
+Redis: `127.0.0.1:6379`。
+
+### 3. 启动后端
+
+```bash
+cd apps/api
+uv sync
+uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+- API 文档：http://127.0.0.1:8000/docs
+- 健康检查：http://127.0.0.1:8000/api/v1/health
+
+### 4. 启动前端
+
+```bash
+cd apps/web
+pnpm install
+pnpm dev
+```
+
+打开 http://localhost:3000
+
+## 当前进度
+
+- [x] Next.js + Tailwind 壳
+- [x] FastAPI + Postgres/pgvector 健康检查
+- [x] 本地 Docker 开发库
+- [ ] 上传样衣
+- [ ] 多模态识别（8 属性）
+- [ ] 知识库 RAG
+- [ ] 多平台/多语言 listing
+- [ ] 合规检查
+- [ ] 素材导出
+- [ ] 评测与看板
+
+## 部署
+
+见 [部署手册](部署手册.md) 与 `deploy/`。

@@ -1,0 +1,38 @@
+name: bugu-loomlingo
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: bugu-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bugu
+      POSTGRES_PASSWORD: bugu_dev
+      POSTGRES_DB: bugu
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - bugu_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bugu -d bugu"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: bugu-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - bugu_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  bugu_pgdata:
+  bugu_redis:

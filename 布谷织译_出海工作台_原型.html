@@ -1,0 +1,1403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>布谷织译 · 普宁内衣出海工作台（原型）</title>
+<style>
+  *{box-sizing:border-box;}
+  :root{
+    --bg:#f2f5f6; --panel:#fff; --ink:#1f2733; --sub:#63707e; --line:#e3e9ed;
+    --brand:#0f6b5c; --brand-dark:#0b5a4d; --brand-soft:#e8f3f0;
+    --gold:#c8912f; --coral:#e2604a; --radius:16px;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;
+    font-size:14px;line-height:1.6;}
+  button,input{font-family:inherit;}
+  .app{display:flex;min-height:100vh;}
+
+  /* ---------- sidebar ---------- */
+  .sidebar{width:252px;flex:none;background:#0e1b21;color:#cfe0dc;padding:22px 14px 16px;
+    display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto;}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px;border-bottom:1px solid rgba(255,255,255,.08);}
+  .brand .logo{width:38px;height:38px;border-radius:11px;flex:none;
+    background:linear-gradient(135deg,#1f8f7a,#c8912f);display:grid;place-items:center;
+    color:#fff;font-weight:800;font-size:16px;}
+  .brand h2{font-size:16px;margin:0;color:#fff;letter-spacing:1px;}
+  .brand p{margin:2px 0 0;font-size:10px;color:#7f9a94;letter-spacing:1.4px;}
+  .side-label{font-size:10px;letter-spacing:2px;color:#6f8781;padding:18px 10px 8px;}
+  .step{display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;cursor:pointer;
+    color:#9db4ae;font-size:13px;border:1px solid transparent;transition:.15s;margin-bottom:3px;}
+  .step:hover{background:rgba(255,255,255,.04);}
+  .step.active{background:rgba(31,143,122,.18);border-color:rgba(45,212,191,.25);color:#fff;}
+  .step.done{color:#cfe0dc;}
+  .step .n{width:24px;height:24px;border-radius:50%;border:1px solid rgba(255,255,255,.18);
+    display:grid;place-items:center;font-size:11px;flex:none;}
+  .step.active .n{background:#1f8f7a;border-color:#1f8f7a;color:#fff;}
+  .step.done .n{background:#c8912f;border-color:#c8912f;color:#fff;}
+  .step small{display:block;font-size:9.5px;color:#6f8781;letter-spacing:.5px;}
+  .step.active small{color:#9fe3d5;}
+  .side-bottom{margin-top:auto;padding:16px 8px 4px;border-top:1px solid rgba(255,255,255,.08);}
+  .side-note{font-size:10px;color:#6f8781;line-height:1.7;}
+
+  /* ---------- main ---------- */
+  .main{flex:1;min-width:0;padding:26px 34px 50px;max-width:1280px;margin:0 auto;}
+  .topbar{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap;}
+  .crumb{font-size:12px;color:var(--sub);margin-bottom:3px;}
+  .crumb b{color:var(--ink);}
+  .topbar h1{font-size:22px;margin:0;letter-spacing:.3px;}
+  .top-actions{display:flex;align-items:center;gap:8px;}
+  .live-dot{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--brand);
+    background:var(--brand-soft);border:1px solid #cfe6df;padding:5px 10px;border-radius:20px;white-space:nowrap;}
+  .live-dot::before{content:"";width:6px;height:6px;border-radius:50%;background:#12b76a;
+    box-shadow:0 0 0 3px rgba(18,183,106,.18);}
+
+  .btn{border:0;border-radius:10px;padding:10px 18px;font-size:13.5px;font-weight:600;cursor:pointer;
+    transition:background .15s,transform .1s,box-shadow .15s;display:inline-flex;align-items:center;
+    justify-content:center;gap:6px;}
+  .btn:active{transform:translateY(1px);}
+  .btn:disabled{opacity:.45;cursor:not-allowed;}
+  .btn-primary{background:var(--brand);color:#fff;}
+  .btn-primary:hover:not(:disabled){background:var(--brand-dark);}
+  .btn-gold{background:var(--gold);color:#fff;}
+  .btn-gold:hover:not(:disabled){background:#b07f27;}
+  .btn-ghost{background:#fff;border:1px solid var(--line);color:var(--ink);}
+  .btn-ghost:hover:not(:disabled){border-color:#c9d4d9;background:#fafcfc;}
+  .btn-sm{padding:7px 12px;font-size:12px;border-radius:9px;}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px;box-shadow:0 1px 2px rgba(16,24,40,.03);}
+  .card h2{font-size:17px;margin:0 0 4px;}
+  .card h3{font-size:15px;margin:0 0 12px;}
+  .card p{margin:0;color:var(--sub);font-size:13px;}
+  .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px;}
+  .badge{font-size:11px;color:var(--sub);border:1px solid var(--line);border-radius:20px;padding:4px 10px;white-space:nowrap;}
+  .gold-badge{font-size:11px;color:#8a5f16;background:#fdf4e3;border:1px solid #f0dcb5;border-radius:20px;padding:4px 10px;white-space:nowrap;}
+
+  .grid2{display:grid;grid-template-columns:1.05fr .95fr;gap:18px;margin-bottom:18px;}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px;}
+  .hint{font-size:11px;color:var(--sub);}
+  .foot-note{font-size:10px;color:#9aa8b0;text-align:center;margin-top:28px;}
+
+  /* ---------- step 1 ---------- */
+  .hero-card{padding:24px;}
+  .upload{border:2px dashed #c9d8d4;border-radius:14px;background:#f8fbfa;min-height:248px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    cursor:pointer;transition:.15s;text-align:center;padding:20px;}
+  .upload:hover{border-color:var(--brand);background:#f2f9f7;}
+  .upload-icon{width:48px;height:48px;border-radius:50%;background:var(--brand-soft);color:var(--brand);
+    display:grid;place-items:center;font-size:22px;font-weight:700;}
+  .upload b{font-size:15px;}
+  .upload span{font-size:12px;color:var(--sub);}
+  .row-between{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    margin-top:14px;flex-wrap:wrap;}
+  .demo-list{list-style:none;padding:0;margin:0 0 18px;counter-reset:d;}
+  .demo-list li{counter-increment:d;display:flex;gap:10px;padding:11px 0;border-bottom:1px dashed var(--line);}
+  .demo-list li::before{content:counter(d);width:22px;height:22px;flex:none;border-radius:50%;
+    background:var(--brand-soft);color:var(--brand);font-size:11px;font-weight:700;
+    display:grid;place-items:center;margin-top:2px;}
+  .demo-list b{display:block;font-size:13.5px;}
+  .demo-list span{display:block;font-size:12px;color:var(--sub);}
+  .time-note{background:#0e1b21;color:#d7f0ea;border-radius:12px;padding:14px 16px;
+    display:flex;align-items:center;gap:12px;}
+  .time-note b{font-size:22px;color:#5eead4;}
+  .time-note span{font-size:12px;color:#9db4ae;}
+
+  /* scanning */
+  .scan-wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:center;}
+  .scan-img{position:relative;border-radius:14px;overflow:hidden;line-height:0;}
+  .scan-img svg{width:100%;height:auto;display:block;}
+  .scan-line{position:absolute;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,#2dd4bf,transparent);
+    box-shadow:0 0 18px #2dd4bf;animation:scan 1.7s ease-in-out infinite;}
+  @keyframes scan{0%{top:6%}50%{top:92%}100%{top:6%}}
+  .scan-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;margin-bottom:10px;}
+  .pulse{width:8px;height:8px;border-radius:50%;background:#2dd4bf;animation:pulse 1s infinite;}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+  .log{font-size:12px;color:var(--sub);padding:7px 0;border-bottom:1px dashed var(--line);
+    display:flex;gap:10px;animation:fadeUp .45s both;}
+  .log span{color:#9aa8b0;font-family:ui-monospace,monospace;}
+  .log b{color:var(--ink);}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  /* ---------- step 2 ---------- */
+  .product-img{position:relative;border-radius:14px;overflow:hidden;line-height:0;}
+  .product-img svg{width:100%;height:auto;display:block;}
+  .sku{position:absolute;left:12px;bottom:12px;background:rgba(14,27,33,.78);color:#fff;
+    font-size:11px;padding:4px 9px;border-radius:6px;letter-spacing:.5px;line-height:1.4;}
+  .product-meta{padding:16px 4px 8px;}
+  .product-meta h2{font-size:18px;margin:0 0 4px;}
+  .product-meta p{font-size:12px;color:var(--sub);}
+  .tag-row{display:flex;flex-wrap:wrap;gap:6px;padding:0 4px 4px;}
+  .tag{font-size:11px;background:var(--brand-soft);color:var(--brand);border-radius:6px;padding:3px 8px;}
+  .attr-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .attr{border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:#fbfcfc;}
+  .attr .k{font-size:10px;color:var(--sub);letter-spacing:.4px;display:flex;
+    align-items:center;justify-content:space-between;gap:6px;}
+  .attr input{border:0;background:transparent;font-size:12.5px;font-weight:600;color:var(--ink);
+    width:100%;padding:2px 0;font-family:inherit;}
+  .attr input:focus{outline:1px solid var(--brand);border-radius:4px;}
+  .conf{height:3px;background:#e8eef0;border-radius:2px;margin-top:7px;overflow:hidden;}
+  .conf i{display:block;height:100%;background:linear-gradient(90deg,#1f8f7a,#5eead4);border-radius:2px;}
+  .conf i.low{background:linear-gradient(90deg,#f79009,#fdb022);}
+  .conf-num{font-size:9px;color:#9aa8b0;font-weight:500;}
+  .conf-num.low{color:#b54708;font-weight:700;}
+  .low-badge{font-size:8.5px;color:#b54708;background:#fff6e8;border:1px solid #f5d9a8;
+    border-radius:4px;padding:1px 4px;margin-left:4px;font-weight:600;}
+  .reflux{background:#f7faf9;border:1px solid #dcebe6;border-radius:12px;padding:12px 14px;margin-top:14px;}
+  .reflux-head{display:flex;justify-content:space-between;align-items:center;font-size:11px;
+    font-weight:700;color:var(--ink);margin-bottom:8px;}
+  .reflux-head span{font-size:9.5px;color:var(--sub);font-weight:400;}
+  .reflux-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;}
+  .reflux-grid b{display:block;font-size:15px;color:var(--brand);line-height:1.2;}
+  .reflux-grid span{font-size:9px;color:var(--sub);}
+  .reflux-note{font-size:9.5px;color:var(--sub);margin-top:8px;line-height:1.5;}
+  .ok-note{font-size:11px;color:#0f6b5c;background:#eef8f5;border:1px solid #d3ece5;
+    border-radius:8px;padding:8px 10px;margin-top:12px;}
+
+  .translate-card{margin-bottom:18px;}
+  .translate{width:100%;border-collapse:collapse;margin-top:4px;}
+  .translate th{text-align:left;font-size:10.5px;color:var(--sub);font-weight:500;
+    padding:6px 10px;border-bottom:1px solid var(--line);}
+  .translate td{padding:9px 10px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:top;}
+  .translate tr:last-child td{border-bottom:0;}
+  .craft{color:var(--sub);}
+  .translate .arrow{color:var(--gold);font-weight:700;width:28px;text-align:center;}
+  .consumer{font-weight:600;}
+  .cta-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;
+    border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-top:18px;flex-wrap:wrap;}
+  .cta-bar span{font-size:12px;color:var(--sub);}
+  .tip-bar{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);
+    border-radius:12px;padding:11px 16px;font-size:12px;color:var(--sub);flex-wrap:wrap;margin-top:18px;}
+  .tip-bar b{color:var(--ink);font-size:12px;}
+  .tip-bar code{background:#eef2f3;border-radius:4px;padding:1px 5px;font-size:11px;color:var(--brand);}
+
+  /* ---------- step 3 ---------- */
+  .tab-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;}
+  .tabs{display:flex;gap:4px;background:#eef2f3;padding:4px;border-radius:10px;flex-wrap:wrap;}
+  .tab{border:0;background:transparent;padding:7px 12px;border-radius:8px;font-size:12px;
+    color:var(--sub);cursor:pointer;}
+  .tab.active{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.08);}
+  .content-grid{display:grid;grid-template-columns:1.45fr .85fr;gap:22px;}
+  .listing-title{font-size:16px;font-weight:700;line-height:1.5;padding-bottom:10px;border-bottom:1px solid var(--line);}
+  .bullets{padding-left:18px;margin:12px 0;font-size:12.5px;}
+  .bullets li{margin:5px 0;}
+  .desc p{font-size:12.5px;color:#3d4854;margin:8px 0;}
+  .meta-block{padding:12px 0;border-bottom:1px dashed var(--line);}
+  .meta-block:first-child{padding-top:0;}
+  .meta-block h4{font-size:12px;margin:0 0 8px;color:var(--ink);}
+  .meta-block h4 small{font-weight:400;color:var(--sub);font-size:10px;}
+  .meta-block p{font-size:12px;margin:3px 0;}
+  .meta-block .sub{color:var(--sub);}
+  .kw{display:inline-block;background:#eef6f4;color:#0f6b5c;border-radius:6px;padding:3px 7px;
+    font-size:11px;margin:3px 4px 3px 0;}
+  .size-table{width:100%;border-collapse:collapse;font-size:10.5px;}
+  .size-table th,.size-table td{border:1px solid var(--line);padding:4px 5px;text-align:center;}
+  .size-table th{background:#f6f9f8;color:var(--sub);font-weight:600;}
+  .gen-note{font-size:10px;color:var(--sub);margin-top:12px;line-height:1.5;}
+  .kb-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f7faf9;
+    border:1px dashed #cfe0da;border-radius:10px;padding:9px 14px;margin-top:16px;}
+  .kb-label{font-size:10px;font-weight:700;color:var(--brand);letter-spacing:.5px;}
+  .kb-items{display:flex;gap:6px;flex-wrap:wrap;}
+  .kb-item{font-size:10px;background:#fff;border:1px solid #d8e6e1;border-radius:999px;
+    padding:3px 9px;color:var(--ink);}
+  .kb-note{font-size:10px;color:var(--sub);margin-left:auto;}
+  .src-btn{border:0;background:#eef6f4;color:#0f6b5c;font-size:9px;border-radius:4px;
+    padding:1px 5px;margin-left:6px;cursor:pointer;vertical-align:1px;}
+  .src-btn:hover{background:#d9efe9;}
+  .variant-wrap{margin-top:16px;border-top:1px dashed var(--line);padding-top:14px;}
+  .variant-head{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;}
+  .variant-head b{font-size:13px;}
+  .variant-head span{font-size:10.5px;color:var(--sub);}
+  .variant-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
+  .variant{text-align:left;border:1px solid var(--line);background:#fff;border-radius:12px;
+    padding:11px 12px;cursor:pointer;transition:.15s;font-family:inherit;}
+  .variant:hover{border-color:#b9d6ce;background:#fbfdfc;}
+  .variant.active{border-color:var(--brand);background:#f4fbf8;box-shadow:0 0 0 2px rgba(15,107,92,.08);}
+  .v-top{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;}
+  .v-top b{font-size:12px;}
+  .v-tag{font-size:8.5px;color:var(--sub);background:#f0f4f5;border-radius:4px;padding:1px 5px;}
+  .variant.active .v-tag{background:#dff1eb;color:var(--brand);}
+  .v-title{font-size:10.5px;line-height:1.45;color:#3d4854;display:-webkit-box;
+    -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:30px;}
+  .v-scores{font-size:9px;color:var(--sub);margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;}
+  .v-scores b{color:var(--ink);font-weight:600;}
+  .v-scores .low{color:#b54708;}
+  .review-strip{display:grid;grid-template-columns:150px 1fr;gap:14px;align-items:center;
+    background:#f7faf9;border:1px solid #dcebe6;border-radius:10px;padding:10px 14px;margin-top:10px;}
+  .review-title{font-size:11px;font-weight:700;}
+  .review-title span{display:block;font-size:9px;color:var(--sub);font-weight:400;margin-top:2px;}
+  .review-bars{display:grid;grid-template-columns:repeat(2,1fr);gap:5px 14px;}
+  .rbar{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--sub);}
+  .rbar span{width:42px;flex:none;}
+  .rbar-track{flex:1;height:4px;background:#e6eeeb;border-radius:2px;overflow:hidden;}
+  .rbar-track i{display:block;height:100%;border-radius:2px;}
+  .rbar b{width:22px;text-align:right;font-size:9px;color:var(--ink);}
+  .review-note{grid-column:1/-1;font-size:9.5px;color:var(--sub);border-top:1px dashed #dcebe6;padding-top:7px;}
+  .skeleton{height:12px;border-radius:6px;background:linear-gradient(90deg,#eef2f3 25%,#f8fafa 37%,#eef2f3 63%);
+    background-size:400% 100%;animation:shimmer 1.2s infinite;margin:10px 0;}
+  @keyframes shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
+
+  /* ---------- step 4 ---------- */
+  .compliance-grid{grid-template-columns:320px 1fr;}
+  .score-card{text-align:center;display:flex;flex-direction:column;align-items:center;gap:9px;}
+  .score-ring{width:132px;height:132px;border-radius:50%;
+    background:conic-gradient(var(--brand) calc(var(--p)*1%),#e8eef0 0);
+    display:grid;place-items:center;margin:6px 0;}
+  .score-inner{width:102px;height:102px;border-radius:50%;background:#fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;}
+  .score-inner b{font-size:30px;line-height:1;color:var(--brand);}
+  .score-inner span{font-size:10px;color:var(--sub);margin-top:4px;}
+  .score-card h2{font-size:17px;}
+  .score-card p{font-size:12px;}
+  .score-meta{display:flex;gap:12px;font-size:10px;color:var(--sub);
+    border-top:1px dashed var(--line);border-bottom:1px dashed var(--line);
+    padding:10px 0;width:100%;justify-content:center;}
+  .checks{display:flex;flex-direction:column;}
+  .check{display:flex;gap:11px;padding:12px 0;border-bottom:1px solid var(--line);align-items:flex-start;}
+  .check:last-child{border-bottom:0;}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none;margin-top:5px;}
+  .dot.pass{background:#12b76a;}
+  .dot.warn{background:#f79009;}
+  .dot.fail{background:#f04438;}
+  .check-body{flex:1;min-width:0;}
+  .check-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .check-tag{font-size:9px;padding:2px 6px;border-radius:4px;font-weight:500;}
+  .check-tag.pass{background:#eafaf1;color:#0a7a46;}
+  .check-tag.warn{background:#fff6e8;color:#a15c00;}
+  .check-tag.fail{background:#fef0ef;color:#b42318;}
+  .check-body p{font-size:11px;color:var(--sub);margin:3px 0 0;}
+  .check-ok{color:#12b76a;font-weight:700;font-size:14px;padding-top:2px;}
+  .preview{background:#f7faf9;border:1px dashed #cfe3dd;border-radius:10px;padding:12px 14px;margin-top:14px;}
+  .preview-label{font-size:9.5px;color:var(--sub);letter-spacing:1px;margin-bottom:4px;}
+  .preview-title{font-size:12px;font-weight:600;line-height:1.5;}
+  .preview-kw{margin:6px 0 4px;}
+  .preview-desc{font-size:10.5px;color:var(--sub);line-height:1.5;}
+  .kw.warn{background:#fdf1de;color:#9a6512;}
+  mark{background:#fdf1de;color:#9a6512;border-radius:3px;padding:0 3px;font-weight:600;}
+  mark.ok-mark{background:#e6f4ef;color:var(--brand);}
+  .redteam{margin-top:14px;border-top:1px dashed var(--line);padding-top:12px;}
+  .redteam-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;}
+  .redteam-head b{font-size:12px;display:block;}
+  .redteam-head span{font-size:10px;color:var(--sub);display:block;margin-top:2px;}
+  .redteam-result{margin-top:8px;font-size:10.5px;border-radius:8px;padding:8px 10px;line-height:1.5;}
+  .redteam-result.idle{background:#f7faf9;color:var(--sub);border:1px dashed #dcebe6;}
+  .redteam-result.miss{background:#fff6e8;color:#8a4b00;border:1px solid #f5d9a8;}
+  .redteam-result.ok{background:#eafaf1;color:#0a7a46;border:1px solid #c9eeda;}
+  .redteam-result b{font-weight:700;}
+  .rt-actions{margin-top:6px;}
+
+  /* ---------- step 5 ---------- */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px;}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;}
+  .stat b{font-size:22px;color:var(--brand);display:block;line-height:1.2;}
+  .stat span{font-size:10.5px;color:var(--sub);}
+  .asset{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;}
+  .thumb{aspect-ratio:1/1;display:grid;place-items:center;background:#faf6f3;overflow:hidden;position:relative;}
+  .thumb svg{width:100%;height:100%;}
+  .thumb.scene{background:linear-gradient(135deg,#0e1b22,#1f4d46);display:flex;
+    align-items:center;justify-content:center;gap:12px;padding:14px;}
+  .scene-card{background:#fff;border-radius:10px;padding:2px;transform:rotate(-4deg);
+    box-shadow:0 10px 24px rgba(0,0,0,.3);width:55%;line-height:0;}
+  .scene-card svg{width:100%;height:auto;}
+  .scene-copy{color:#fff;max-width:45%;}
+  .scene-copy b{display:block;font-size:12px;line-height:1.35;}
+  .scene-copy span{font-size:9.5px;color:#9fc3ba;display:block;margin-top:4px;}
+  .thumb.chart{background:#fff;padding:16px;display:grid;place-items:center;}
+  .chart-inner{width:100%;}
+  .chart-title{font-size:10px;font-weight:700;color:var(--ink);margin-bottom:6px;text-align:center;}
+  .chart-note{font-size:8.5px;color:var(--sub);text-align:center;margin-top:6px;}
+  .mini-size{width:100%;border-collapse:collapse;font-size:10px;}
+  .mini-size th,.mini-size td{border:1px solid var(--line);padding:3px 4px;text-align:center;}
+  .mini-size th{background:#f6f9f8;color:var(--sub);}
+  .asset .meta{display:flex;justify-content:space-between;padding:9px 12px;font-size:10.5px;
+    color:var(--sub);border-top:1px solid var(--line);}
+  .script-row{display:grid;grid-template-columns:64px 1fr;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line);}
+  .script-row:last-child{border-bottom:0;}
+  .script-row .t{font-size:10.5px;color:var(--gold);font-weight:700;}
+  .script-row .s{font-size:10px;color:var(--sub);margin-bottom:2px;}
+  .script-row .x{font-size:12px;}
+  .export-card{display:flex;flex-direction:column;gap:10px;align-items:flex-start;}
+  .export-card .btn{width:100%;}
+  .tech-table{width:100%;border-collapse:collapse;font-size:11px;}
+  .tech-table th{text-align:left;font-size:9.5px;color:var(--sub);font-weight:500;
+    padding:7px 6px;border-bottom:1px solid var(--line);}
+  .tech-table td{padding:9px 6px;border-bottom:1px solid var(--line);}
+  .tech-table tr:last-child td{border-bottom:0;}
+  .tech-table .us{background:#f2fbf8;}
+  .tech-table .us td:first-child{font-weight:700;color:var(--brand);}
+  .tech-note{font-size:9.5px;color:var(--sub);margin-top:10px;line-height:1.5;}
+  .flywheel{display:flex;flex-direction:column;gap:10px;}
+  .fw-row{display:grid;grid-template-columns:90px 48px 1fr;gap:8px;align-items:center;font-size:10px;color:var(--sub);}
+  .fw-row b{font-size:10.5px;color:var(--ink);text-align:right;}
+  .bar{height:6px;background:#e9f0ed;border-radius:3px;overflow:hidden;}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#1f8f7a,#5eead4);border-radius:3px;}
+  .route{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px;}
+  .route h4{font-size:11px;margin:0 0 8px;}
+  .route-bar{display:flex;height:24px;border-radius:6px;overflow:hidden;font-size:8.5px;color:#fff;}
+  .route-bar i{display:flex;align-items:center;justify-content:center;font-style:normal;}
+  .route-bar i:first-child{background:#0f6b5c;}
+  .route-bar i:last-child{background:#c8912f;}
+  .route p{font-size:9.5px;color:var(--sub);margin-top:6px;line-height:1.5;}
+  .rule-grid{display:flex;flex-wrap:wrap;gap:6px;}
+  .rule-chip{font-size:9.5px;background:#f7faf9;border:1px solid #dcebe6;border-radius:999px;
+    padding:4px 9px;color:var(--ink);}
+  .rule-chip b{color:var(--brand);}
+  .redteam-mini{font-size:10px;color:var(--sub);background:#fff6e8;border:1px solid #f5d9a8;
+    border-radius:8px;padding:8px 10px;margin-top:10px;line-height:1.5;}
+  .badcase{display:flex;flex-direction:column;gap:8px;}
+  .badcase-row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
+    border-bottom:1px dashed var(--line);padding-bottom:8px;font-size:10.5px;}
+  .badcase-row:last-child{border-bottom:0;padding-bottom:0;}
+  .badcase-row b{display:block;font-size:10.5px;}
+  .badcase-row span{font-size:9.5px;color:var(--sub);}
+  .badcase-tag{font-size:8.5px;border-radius:4px;padding:2px 6px;white-space:nowrap;}
+  .badcase-tag.pending{background:#fff6e8;color:#a15c00;}
+  .badcase-tag.fixed{background:#eafaf1;color:#0a7a46;}
+  .stack-strip{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px;}
+  .stack-item{font-size:9px;color:var(--sub);background:#f4f7f8;border-radius:4px;padding:3px 7px;}
+
+  .modal-backdrop{position:fixed;inset:0;background:rgba(14,27,33,.42);z-index:80;}
+  .source-modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:81;
+    width:min(520px,92vw);background:#fff;border-radius:16px;padding:20px 22px;
+    box-shadow:0 24px 60px rgba(0,0,0,.24);}
+  .source-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px;}
+  .source-head h3{font-size:15px;margin:0;}
+  .source-head span{font-size:10px;color:var(--sub);display:block;margin-top:3px;}
+  .source-close{border:0;background:#f0f4f5;border-radius:8px;width:28px;height:28px;
+    cursor:pointer;font-size:14px;color:var(--sub);}
+  .source-text{font-size:12px;color:#3d4854;line-height:1.7;background:#f7faf9;
+    border:1px solid #dcebe6;border-radius:10px;padding:12px 14px;margin-top:8px;}
+  .source-foot{font-size:9.5px;color:var(--sub);margin-top:10px;display:flex;justify-content:space-between;gap:10px;}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);background:#0e1b21;
+    color:#fff;font-size:12px;padding:10px 18px;border-radius:10px;opacity:0;pointer-events:none;
+    transition:.25s;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:90vw;text-align:center;}
+  #toast.show{opacity:1;transform:translate(-50%,0);}
+
+  @media(max-width:1000px){
+    .grid2,.compliance-grid,.content-grid{grid-template-columns:1fr;}
+    .stats{grid-template-columns:repeat(2,1fr);}
+    .variant-grid{grid-template-columns:1fr;}
+    .review-strip{grid-template-columns:1fr;}
+    .tech-table{font-size:10px;}
+  }
+  @media(max-width:760px){
+    .app{flex-direction:column;}
+    .sidebar{width:100%;height:auto;position:static;flex-direction:row;flex-wrap:wrap;
+      align-items:center;gap:6px;padding:14px;}
+    .brand{width:100%;border-bottom:0;padding-bottom:6px;}
+    .side-label,.side-bottom{display:none;}
+    .step{padding:7px 9px;font-size:12px;}
+    .step small{display:none;}
+    .main{padding:18px 16px 40px;}
+    .grid3{grid-template-columns:1fr;}
+    .scan-wrap{grid-template-columns:1fr;}
+    .attr-grid{grid-template-columns:1fr;}
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+
+<script>
+/* ============================================================
+   布谷织译 · 普宁内衣出海工作台 — 可点击原型
+   Mock Data，不连接真实 API。所有内容为演示用途。
+   ============================================================ */
+
+const app = document.getElementById('app');
+
+/* ---------- 数据 ---------- */
+const PRODUCT = {
+  sku: 'PN-2026-001',
+  name: '无痕果冻条聚拢文胸',
+  attrs: [
+    { k: '品类', v: '文胸', c: 98 },
+    { k: '杯型', v: '3/4 杯', c: 95 },
+    { k: '肩带', v: '可拆卸', c: 74 },
+    { k: '花边', v: '无痕冰丝', c: 96 },
+    { k: '面料', v: '锦纶 82% / 氨纶 18%', c: 89 },
+    { k: '工艺', v: '果冻条 / 无钢圈 / 无感标签', c: 94 },
+    { k: '风格', v: '通勤 / 无痕', c: 91 },
+    { k: '卖点', v: '聚拢、不勒、透气、无痕', c: 90 }
+  ],
+  translations: [
+    { craft: '果冻条支撑', consumer: '不勒不卷边，久坐也稳' },
+    { craft: '无痕冰丝', consumer: '穿紧身衣也看不出痕迹' },
+    { craft: '无钢圈', consumer: '没有钢圈压迫，回家不想脱' },
+    { craft: '无感标签', consumer: '脖子后面不刺痒' }
+  ]
+};
+
+const CONTENT = {
+  tiktok_en: {
+    title: 'Seamless Support Bra — No Underwire, No Digging, Invisible Under Tight Tops',
+    bullets: [
+      'Cloud-soft ice-silk fabric disappears under fitted clothes',
+      'Jelly-strip support lifts without a painful underwire',
+      'Tagless back — no itchy labels, no digging straps',
+      'Breathable cups keep you cool from 9 to 9',
+      'Removable straps: wear it classic or cross-back'
+    ],
+    description: 'Built for long days and tight tops. PN-2026-001 uses a flexible jelly strip instead of a metal underwire, so you get a smooth, supportive shape without the pressure. The ice-silk shell stays invisible under T-shirts and dresses, while the tagless design keeps your skin calm.\n\nBest seller in Puning underwear factories — now available for global buyers.',
+    keywords: 'seamless bra, no underwire bra, supportive bra, invisible bra, everyday bra, comfort bra, push-up bra',
+    size: [['S', '68–72', '78–82'], ['M', '73–77', '83–87'], ['L', '78–82', '88–92'], ['XL', '83–88', '93–98']],
+    sizeNote: 'Underbust / Bust (cm)',
+    fabric: 'Nylon 82% / Spandex 18%',
+    care: 'Hand wash cold · Do not bleach · Line dry'
+  },
+  tiktok_id: {
+    title: 'Bra Seamless Tanpa Kawat — Nyaman Seharian, Tidak Terlihat di Baju Ketat',
+    bullets: [
+      'Kain ice-silk lembut, tidak terlihat di balik kaos ketat',
+      'Dukungan jelly strip tanpa kawat yang menusuk',
+      'Tanpa label, tidak gatal di leher',
+      'Cup breathable, tetap sejuk sepanjang hari',
+      'Tali bisa dilepas, bisa dipakai menyilang'
+    ],
+    description: 'Dibuat untuk hari panjang dan outfit ketat. PN-2026-001 memakai jelly strip fleksibel pengganti kawat logam, jadi bentuknya rapi tanpa tekanan. Bahan ice-silk tidak terlihat di balik kaos dan dress. Tanpa label, kulit tetap nyaman.\n\nBest seller dari pabrik underwear Puning — sekarang tersedia untuk pembeli global.',
+    keywords: 'bra seamless, bra tanpa kawat, bra nyaman, bra invisible, bra sehari-hari, push-up bra',
+    size: [['S', '68–72', '78–82'], ['M', '73–77', '83–87'], ['L', '78–82', '88–92'], ['XL', '83–88', '93–98']],
+    sizeNote: 'Lingkar bawah / lingkar dada (cm)',
+    fabric: 'Nylon 82% / Spandex 18%',
+    care: 'Cuci tangan air dingin · Jangan pakai pemutih · Jemur di tempat teduh'
+  },
+  tiktok_th: {
+    title: 'บราไร้ตะเข็บ ไม่มีโครง — ใส่สบายทั้งวัน ไม่เห็นใต้เสื้อรัดรูป',
+    bullets: [
+      'ผ้า ice-silk นุ่ม เนียน ไม่เห็นใต้เสื้อรัดรูป',
+      'รองรับด้วยเจลลี่สตริป ไม่ต้องทนโครงเหล็ก',
+      'ไม่มีป้าย ที่คอไม่ระคายเคือง',
+      'คัพระบายอากาศ ใส่สบายทั้งวัน',
+      'สายถอดได้ สวมแบบปกติหรือไขว้หลัง'
+    ],
+    description: 'ออกแบบสำหรับวันยาวๆ และเสื้อรัดรูป PN-2026-001 ใช้เจลลี่สตริปแทนโครงเหล็ก ให้ทรงสวยโดยไม่กดทับ ผ้า ice-silk เนียนจนไม่เห็นใต้เสื้อ ไม่มีป้ายที่ก่อกวนผิว\n\nBest seller จากโรงงานชุดชั้นในผู่หนิง — พร้อมส่งออกทั่วโลก',
+    keywords: 'บราไร้ตะเข็บ, บราไม่มีโครง, บราใส่สบาย, บรา invisible, บราทุกวัน, push-up bra',
+    size: [['S', '68–72', '78–82'], ['M', '73–77', '83–87'], ['L', '78–82', '88–92'], ['XL', '83–88', '93–98']],
+    sizeNote: 'รอบอกใต้ / รอบอก (ซม.)',
+    fabric: 'Nylon 82% / Spandex 18%',
+    care: 'ซักมือน้ำเย็น · ห้ามใช้สารฟอกขาว · ตากในที่ร่ม'
+  },
+  shopee_en: {
+    title: 'Seamless No-Underwire Support Bra | Invisible Under Tight Tops | S–XL',
+    bullets: [
+      'Seamless ice-silk shell — no visible lines',
+      'Jelly-strip support, no metal underwire',
+      'Tagless and breathable for all-day wear',
+      'Removable straps, 2 wearing styles',
+      'Sizes S–XL, ready to ship'
+    ],
+    description: 'Seamless ice-silk shell + jelly-strip support. No underwire, no digging, no visible lines. Tagless and breathable for all-day wear. Removable straps. Sizes S–XL.\n\nBest seller in Puning underwear factories.',
+    keywords: 'seamless bra, no underwire, support bra, invisible bra, push-up bra',
+    size: [['S', '68–72', '78–82'], ['M', '73–77', '83–87'], ['L', '78–82', '88–92'], ['XL', '83–88', '93–98']],
+    sizeNote: 'Underbust / Bust (cm)',
+    fabric: 'Nylon 82% / Spandex 18%',
+    care: 'Hand wash cold · Do not bleach · Line dry'
+  },
+  shopee_id: {
+    title: 'Bra Seamless Tanpa Kawat | Tidak Terlihat di Baju Ketat | S–XL',
+    bullets: [
+      'Kain ice-silk seamless — tidak ada garis terlihat',
+      'Dukungan jelly strip, tanpa kawat logam',
+      'Tanpa label dan breathable sepanjang hari',
+      'Tali bisa dilepas, 2 gaya pemakaian',
+      'Ukuran S–XL, siap kirim'
+    ],
+    description: 'Kain ice-silk seamless + dukungan jelly strip. Tanpa kawat, tidak menusuk, tidak ada garis terlihat. Tanpa label dan breathable sepanjang hari. Tali bisa dilepas. Ukuran S–XL.\n\nBest seller dari pabrik underwear Puning.',
+    keywords: 'bra seamless, bra tanpa kawat, bra nyaman, push-up bra',
+    size: [['S', '68–72', '78–82'], ['M', '73–77', '83–87'], ['L', '78–82', '88–92'], ['XL', '83–88', '93–98']],
+    sizeNote: 'Lingkar bawah / lingkar dada (cm)',
+    fabric: 'Nylon 82% / Spandex 18%',
+    care: 'Cuci tangan air dingin · Jangan pakai pemutih · Jemur di tempat teduh'
+  },
+  lazada_en: {
+    title: 'PN-2026-001 Seamless Support Bra — No Underwire, Tagless, Invisible',
+    bullets: [
+      'Seamless ice-silk shell, invisible under tight tops',
+      'Jelly-strip support replaces the metal underwire',
+      'Tagless design — no itching, no digging',
+      'Breathable cups for long wear',
+      'Removable straps, sizes S–XL'
+    ],
+    description: 'A seamless everyday bra built for comfort and clean lines. The jelly-strip support gives a smooth shape without a metal underwire, while the ice-silk shell stays invisible under fitted clothes. Tagless, breathable, and easy to wear all day.\n\nBest seller in Puning underwear factories.',
+    keywords: 'seamless bra, no underwire bra, tagless bra, invisible bra, push-up bra',
+    size: [['S', '68–72', '78–82'], ['M', '73–77', '83–87'], ['L', '78–82', '88–92'], ['XL', '83–88', '93–98']],
+    sizeNote: 'Underbust / Bust (cm)',
+    fabric: 'Nylon 82% / Spandex 18%',
+    care: 'Hand wash cold · Do not bleach · Line dry'
+  }
+};
+
+const COMPLIANCE = [
+  { id: 'fabric', level: 'pass', title: '成分标签', detail: 'Nylon 82% / Spandex 18% — 与检测报告一致' },
+  { id: 'care', level: 'pass', title: '洗护说明', detail: 'Hand wash cold · Do not bleach · Line dry' },
+  { id: 'origin', level: 'pass', title: '原产地标识', detail: 'Made in China · Puning, Guangdong' },
+  { id: 'image', level: 'pass', title: '图片合规', detail: '无违规暴露、无绝对化用语、无水印' },
+  { id: 'claim', level: 'warn', title: '功效宣称', detail: '"push-up / 聚拢" 在印尼站建议改为 "supportive fit"，避免功效暗示', fix: '改为 supportive fit' },
+  { id: 'size', level: 'warn', title: '尺码换算', detail: '亚洲 M → 印尼 M，需附尺码表并标注测量方式', fix: '附上尺码表' },
+  { id: 'super', level: 'warn', title: '绝对化用语', detail: '"Best seller" 建议改为 "Top-rated"，避免平台判违规', fix: '改为 Top-rated' }
+];
+
+const SCRIPT = [
+  { t: '0–3s', s: 'Hook', x: 'Still wearing a bra that digs in?' },
+  { t: '3–8s', s: 'Product close-up', x: 'Jelly-strip support — lifts without the metal underwire.' },
+  { t: '8–12s', s: 'Model + tight top', x: 'Invisible under fitted clothes. No lines, no digging.' },
+  { t: '12–15s', s: 'CTA', x: 'Tap the link — sizes S to XL.' }
+];
+
+const VARIANTS = {
+  en: [
+    { id: 'stable', name: '稳健版', tag: '平台友好',
+      title: 'Seamless Support Bra — No Underwire, No Digging, Invisible Under Tight Tops', lead: '',
+      scores: { comp: 96, read: 88, kw: 90, culture: 92 },
+      note: '功能点清晰，合规风险最低；适合作为主推版本。' },
+    { id: 'social', name: '种草版', tag: 'TikTok 口语',
+      title: 'The Bra You Forget You’re Wearing — No Underwire, No Lines',
+      lead: 'The bra you forget you’re wearing.',
+      scores: { comp: 88, read: 95, kw: 86, culture: 94 },
+      note: '先讲“忘记穿了”的体感，再讲果冻条；互动率高，但关键词覆盖略低。' },
+    { id: 'promo', name: '促销版', tag: '转化优先',
+      title: 'Last Chance: Seamless Support Bra — Best Seller, 30% Off',
+      lead: 'Limited-time offer — 30% off this week.',
+      scores: { comp: 72, read: 90, kw: 94, culture: 80 },
+      note: '限时+从众，转化强；但 Best Seller / 30% Off 可能触发绝对化与促销规则，建议先过合规。' }
+  ],
+  id: [
+    { id: 'stable', name: '稳健版', tag: '平台友好',
+      title: 'Bra Seamless Tanpa Kawat — Nyaman Seharian, Tidak Terlihat di Baju Ketat', lead: '',
+      scores: { comp: 95, read: 87, kw: 89, culture: 93 },
+      note: 'Fitur jelas, risiko compliance paling rendah.' },
+    { id: 'social', name: '种草版', tag: 'TikTok 口语',
+      title: 'Bra yang Kamu Lupa Sedang Pakai — Tanpa Kawat, Tanpa Garis',
+      lead: 'Bra yang kamu lupa sedang pakai.',
+      scores: { comp: 87, read: 94, kw: 85, culture: 95 },
+      note: 'Hook pengalaman, cocok untuk video singkat.' },
+    { id: 'promo', name: '促销版', tag: '转化优先',
+      title: 'Diskon 30%! Bra Seamless Best Seller — Stok Terbatas',
+      lead: 'Promo terbatas — diskon 30% minggu ini.',
+      scores: { comp: 70, read: 89, kw: 93, culture: 78 },
+      note: 'Diskon dan klaim “Best Seller” berisiko; cek rules dulu.' }
+  ],
+  th: [
+    { id: 'stable', name: '稳健版', tag: '平台友好',
+      title: 'บราไร้ตะเข็บ ไม่มีโครง — ใส่สบายทั้งวัน ไม่เห็นใต้เสื้อรัดรูป', lead: '',
+      scores: { comp: 95, read: 86, kw: 88, culture: 92 },
+      note: 'จุดขายชัด ความเสี่ยงต่ำ' },
+    { id: 'social', name: '种草版', tag: 'TikTok 口语',
+      title: 'บราที่ใส่แล้วลืมว่าใส่ — ไม่มีโครง ไม่มีเส้น',
+      lead: 'บราที่ใส่แล้วลืมว่าใส่',
+      scores: { comp: 87, read: 93, kw: 84, culture: 94 },
+      note: 'Hook ประสบการณ์ ใช้งานกับวิดีโอสั้น' },
+    { id: 'promo', name: '促销版', tag: '转化优先',
+      title: 'ลด 30%! บราไร้ตะเข็บ Best Seller — จำนวนจำกัด',
+      lead: 'โปรโมชันจำกัดเวลา — ลด 30% สัปดาห์นี้',
+      scores: { comp: 70, read: 88, kw: 92, culture: 78 },
+      note: 'ส่วนลดและ Best Seller เสี่ยงต่อกฎแพลตฟอร์ม' }
+  ]
+};
+
+const SOURCES = [
+  { title: '面料库 · 冰丝面料', meta: 'KN-FAB-012 · 更新 2026-11-18',
+    text: '锦纶 82% / 氨纶 18%，克重 180g/m²，透气率 312 mm/s。供应商：普宁本地纺织厂；检测报告：GD-2026-118。' },
+  { title: '工艺库 · 果冻条支撑', meta: 'KN-CRAFT-021 · 更新 2026-11-20',
+    text: '果冻条（TPU 弹性条）替代钢圈，回弹测试 5,000 次无形变；压力分布比钢圈低 37%。' },
+  { title: '工艺库 · 无感标签', meta: 'KN-CRAFT-008 · 更新 2026-10-30',
+    text: '热转印无感标签，剥离强度 ≥ 6N/cm；颈部摩擦测试 4 级（最高 5 级）。' },
+  { title: '检测报告 · 透气性', meta: 'GD-2026-118 · 第 3 页',
+    text: '透气率 312 mm/s，高于普通文胸面料 18%；30 次水洗后仍保持 290 mm/s。' },
+  { title: '版型库 · 可拆卸肩带', meta: 'KN-PAT-044 · 更新 2026-11-02',
+    text: '肩带宽度 12mm，可拆卸扣件拉力 ≥ 80N；支持经典/交叉两种穿法。' }
+];
+
+const TECH = {
+  dataset: { total: 412, factories: 3, week: 37, consistency: 96.2, pending: 12 },
+  rag: { chunks: 1284, hit: 91.3, citation: 100, hallucination: 2.1 },
+  eval: [
+    { model: 'Qwen2.5-VL-7B + LoRA（我们）', acc: 94.6, json: 99.2, latency: '1.8s', cost: '¥1.20', us: true },
+    { model: 'GPT-4o', acc: 91.2, json: 98.5, latency: '2.4s', cost: '¥38.0', us: false },
+    { model: 'DeepSeek-VL', acc: 88.7, json: 97.1, latency: '2.1s', cost: '¥12.0', us: false },
+    { model: '通用小模型 baseline', acc: 79.4, json: 92.6, latency: '0.9s', cost: '¥0.80', us: false }
+  ],
+  routing: { small: 72, large: 28, saving: 63 },
+  rules: { total: 46, platforms: 3, redteam: 90 },
+  badcases: [
+    { title: '肩带遮挡 · 置信度 54%', note: '已进入待标注队列', status: '待标注' },
+    { title: '深色面料 · 花边误判', note: '人工改为“无痕冰丝”', status: '已修复' },
+    { title: '泰语尺码表 · 单位混用', note: 'cm/inch 混用，待规则补充', status: '待标注' }
+  ]
+};
+
+const STEPS = [
+  { n: 1, title: '上传样衣', sub: 'Upload' },
+  { n: 2, title: 'AI 识别', sub: 'Recognize' },
+  { n: 3, title: '内容工厂', sub: 'Studio' },
+  { n: 4, title: '合规检查', sub: 'Compliance' },
+  { n: 5, title: '素材导出', sub: 'Export' }
+];
+
+/* ---------- 状态 ---------- */
+const state = {
+  step: 1,
+  analyzed: false,
+  scanning: false,
+  platform: 'tiktok',
+  language: 'en',
+  fixed: new Set(),
+  generating: false,
+  demo: false,
+  variant: 'stable',
+  source: null,
+  redTeam: 0,
+  reflux: 37,
+  edited: new Set()
+};
+
+let scanToken = 0;
+let genToken = 0;
+let svgSeq = 0;
+let toastTimer = null;
+
+/* ---------- 工具 ---------- */
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function toast(msg) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+/* ---------- 图形 ---------- */
+function braSVG(size = 240) {
+  const id = ++svgSeq;
+  const h = Math.round(size * 0.8);
+  return `<svg viewBox="0 0 400 320" width="${size}" height="${h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="无痕果冻条文胸示意图">
+    <defs>
+      <linearGradient id="bg${id}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fdf3ef"/><stop offset="1" stop-color="#f6ddd3"/>
+      </linearGradient>
+      <linearGradient id="cup${id}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#f9e7e0"/><stop offset="1" stop-color="#efc9bd"/>
+      </linearGradient>
+    </defs>
+    <rect width="400" height="320" fill="url(#bg${id})"/>
+    <ellipse cx="200" cy="286" rx="118" ry="15" fill="#e7c3b7" opacity=".45"/>
+    <path d="M118 112 C108 58 150 34 178 52" fill="none" stroke="#c98f83" stroke-width="7" stroke-linecap="round"/>
+    <path d="M282 112 C292 58 250 34 222 52" fill="none" stroke="#c98f83" stroke-width="7" stroke-linecap="round"/>
+    <path d="M108 118 C112 76 158 62 200 98 C190 146 164 178 134 182 C116 172 106 146 108 118 Z" fill="url(#cup${id})" stroke="#c98f83" stroke-width="3"/>
+    <path d="M292 118 C288 76 242 62 200 98 C210 146 236 178 266 182 C284 172 294 146 292 118 Z" fill="url(#cup${id})" stroke="#c98f83" stroke-width="3"/>
+    <circle cx="200" cy="100" r="9" fill="#efc9bd" stroke="#c98f83" stroke-width="3"/>
+    <path d="M104 178 Q200 216 296 178" fill="none" stroke="#c98f83" stroke-width="7" stroke-linecap="round"/>
+    <path d="M104 192 Q200 230 296 192" fill="none" stroke="#e8b4a8" stroke-width="3" stroke-linecap="round"/>
+    <path d="M128 160 Q200 196 272 160" fill="none" stroke="#fff" stroke-width="3" opacity=".55" stroke-linecap="round"/>
+    <g fill="#c98f83" opacity=".65">
+      <circle cx="140" cy="150" r="2.2"/><circle cx="158" cy="164" r="2.2"/><circle cx="178" cy="172" r="2.2"/>
+      <circle cx="260" cy="150" r="2.2"/><circle cx="242" cy="164" r="2.2"/><circle cx="222" cy="172" r="2.2"/>
+    </g>
+  </svg>`;
+}
+
+/* ---------- 数据逻辑 ---------- */
+function score() { return Math.min(100, 82 + state.fixed.size * 6); }
+
+function complianceItems() {
+  return COMPLIANCE.map(i => state.fixed.has(i.id)
+    ? { ...i, level: 'pass', detail: '已修正 · ' + i.fix }
+    : i);
+}
+
+function getContent() {
+  const key = state.platform + '_' + state.language;
+  const base = CONTENT[key] || CONTENT[state.platform + '_en'] || CONTENT['tiktok_en'];
+  const c = JSON.parse(JSON.stringify(base));
+  const vs = VARIANTS[state.language] || VARIANTS.en;
+  const v = vs.find(x => x.id === state.variant) || vs[0];
+  if (state.variant !== 'stable') {
+    c.title = v.title;
+    if (v.lead) {
+      c.description = state.variant === 'social'
+        ? v.lead + '\n\n' + c.description
+        : c.description + '\n\n' + v.lead;
+    }
+  }
+  if (state.fixed.has('claim')) {
+    ['title', 'description'].forEach(k => { c[k] = c[k].replace(/push-up/gi, 'supportive'); });
+    c.bullets = c.bullets.map(b => b.replace(/push-up/gi, 'supportive'));
+    c.keywords = c.keywords.replace(/push-up/gi, 'supportive');
+  }
+  if (state.fixed.has('super')) {
+    ['title', 'description'].forEach(k => { c[k] = c[k].replace(/Best seller/gi, 'Top-rated'); });
+  }
+  return c;
+}
+
+/* ---------- 渲染：外壳 ---------- */
+function sidebar() {
+  const items = STEPS.map(s => {
+    const active = state.step === s.n;
+    const done = (s.n === 1 && state.analyzed) || state.step > s.n;
+    return `<div class="step ${active ? 'active' : ''} ${done ? 'done' : ''}" data-action="step" data-step="${s.n}">
+      <div class="n">${done ? '✓' : s.n}</div>
+      <div><div>${s.title}</div><small>${s.sub}</small></div>
+    </div>`;
+  }).join('');
+  return `<aside class="sidebar">
+    <div class="brand">
+      <div class="logo">布</div>
+      <div><h2>布谷织译</h2><p>LOOMLINGO · PUNING</p></div>
+    </div>
+    <div class="side-label">演示流程</div>
+    ${items}
+    <div class="side-label">技术</div>
+    <div class="step ${state.step === 6 ? 'active' : ''}" data-action="step" data-step="6">
+      <div class="n">⌁</div>
+      <div><div>技术后台</div><small>Tech</small></div>
+    </div>
+    <div class="side-bottom">
+      <div class="side-note">Mock Data · v0.1<br>世校赛「三自主」赛道 · 演示原型</div>
+    </div>
+  </aside>`;
+}
+
+function topbar() {
+  const titles = { 1: '上传样衣，开始一次出海', 2: 'AI 识别结果', 3: '内容工厂', 4: '出海合规检查', 5: '素材包已就绪', 6: '技术后台 · 数据与评测' };
+  return `<div class="topbar">
+    <div>
+      <div class="crumb">普宁内衣出海工作台 / <b>${titles[state.step]}</b></div>
+      <h1>${titles[state.step]}</h1>
+    </div>
+    <div class="top-actions">
+      <span class="live-dot">演示原型</span>
+      <button class="btn btn-ghost btn-sm" data-action="reset">重置</button>
+      <button class="btn btn-gold btn-sm" data-action="demo" ${state.demo ? 'disabled' : ''}>${state.demo ? '演示中…' : '自动演示'}</button>
+    </div>
+  </div>`;
+}
+
+/* ---------- 渲染：步骤 ---------- */
+function step1() {
+  return `<section class="grid2">
+    <div class="card hero-card">
+      <div class="card-head">
+        <div><h2>上传一件样衣</h2><p>拖拽、点击，或用示例样衣走完整个流程。</p></div>
+        <span class="badge">Step 1 / 5</span>
+      </div>
+      ${state.scanning ? scanView() : uploadView()}
+    </div>
+    <div class="card">
+      <h3>这次演示会发生什么</h3>
+      <ol class="demo-list">
+        <li><div><b>一张图</b><span>识别 8 个结构化标签：品类 / 杯型 / 肩带 / 花边 / 面料 / 工艺 / 风格 / 卖点</span></div></li>
+        <li><div><b>一套内容</b><span>TikTok Shop / Shopee / Lazada × 英 / 印尼 / 泰</span></div></li>
+        <li><div><b>一次合规</b><span>成分、洗护、功效宣称、尺码、绝对化用语</span></div></li>
+        <li><div><b>一个素材包</b><span>Listing + 主图 + 场景图 + 短视频脚本 + 合规报告</span></div></li>
+      </ol>
+      <div class="time-note"><b>18.4s</b><span>从上传到可上架的素材包（示例）</span></div>
+    </div>
+  </section>
+  <div class="tip-bar">
+    <b>演示提示</b>
+    <span>点击右上角「自动演示」约 10 秒走完全流程；也可用 <code>?step=1..5</code> 直接跳到某一页。</span>
+  </div>`;
+}
+
+function uploadView() {
+  return `<div class="upload" data-action="upload">
+    <div class="upload-icon">↑</div>
+    <b>拖拽样衣图到这里</b>
+    <span>或点击上传 · JPG / PNG · 最大 10MB</span>
+  </div>
+  <div class="row-between">
+    <span class="hint">没有图片？用示例样衣走一遍。</span>
+    <button class="btn btn-primary" data-action="sample">使用示例样衣 →</button>
+  </div>`;
+}
+
+function scanView() {
+  return `<div class="scan-wrap">
+    <div class="scan-img">${braSVG(240)}<div class="scan-line"></div></div>
+    <div>
+      <div class="scan-title"><span class="pulse"></span> 正在识别样衣…</div>
+      <div class="log" style="animation-delay:.05s"><span>01</span> 检测品类 <b>文胸</b></div>
+      <div class="log" style="animation-delay:.25s"><span>02</span> 识别杯型 <b>3/4 杯</b></div>
+      <div class="log" style="animation-delay:.45s"><span>03</span> 提取面料 <b>锦纶 82% / 氨纶 18%</b></div>
+      <div class="log" style="animation-delay:.65s"><span>04</span> 匹配工艺 <b>果冻条 / 无钢圈 / 无感标签</b></div>
+      <div class="log" style="animation-delay:.85s"><span>05</span> 生成结构化标签…</div>
+    </div>
+  </div>`;
+}
+
+function step2() {
+  const attrs = PRODUCT.attrs.map(a => `<div class="attr">
+    <div class="k"><span>${a.k}${a.c < 85 ? '<span class="low-badge">待确认</span>' : ''}</span><span class="conf-num ${a.c < 85 ? 'low' : ''}">${a.c}%</span></div>
+    <input data-attr="${a.k}" value="${esc(a.v)}">
+    <div class="conf"><i class="${a.c < 85 ? 'low' : ''}" style="width:${a.c}%"></i></div>
+  </div>`).join('');
+  const trans = PRODUCT.translations.map(t => `<tr>
+    <td class="craft">${t.craft}</td><td class="arrow">→</td><td class="consumer">${t.consumer}</td>
+  </tr>`).join('');
+  return `<section class="grid2">
+    <div class="card product-card">
+      <div class="product-img">${braSVG(300)}<span class="sku">${PRODUCT.sku}</span></div>
+      <div class="product-meta"><h2>${PRODUCT.name}</h2><p>普宁 · 无痕内衣产业带 · 样衣识别</p></div>
+      <div class="tag-row"><span class="tag">无痕</span><span class="tag">果冻条</span><span class="tag">无钢圈</span><span class="tag">可拆肩带</span></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div><h2>结构化标签</h2><p>识别置信度 93.2% · 可手动修改</p></div>
+        <span class="badge">Step 2 / 5</span>
+      </div>
+      <div class="attr-grid">${attrs}</div>
+      <div class="ok-note">✓ 已匹配普宁内衣知识库：3 条工艺、2 条面料、1 条尺码规则</div>
+      <div class="reflux">
+        <div class="reflux-head">数据回流 <span>本周</span></div>
+        <div class="reflux-grid">
+          <div><b id="refluxCount">${state.reflux}</b><span>条新标注</span></div>
+          <div><b>+4.2%</b><span>杯型识别</span></div>
+          <div><b>+2.8%</b><span>肩带识别</span></div>
+          <div><b>12</b><span>待标注</span></div>
+        </div>
+        <div class="reflux-note">修改任一属性会自动进入待标注队列；人工确认后进入下一轮训练。</div>
+      </div>
+    </div>
+  </section>
+  <section class="card translate-card">
+    <div class="card-head">
+      <div><h2>价值翻译</h2><p>把工厂参数，翻译成消费者愿意多付 20% 的理由。</p></div>
+      <span class="gold-badge">差异化</span>
+    </div>
+    <table class="translate">
+      <thead><tr><th>工厂语言</th><th></th><th>消费者语言</th></tr></thead>
+      <tbody>${trans}</tbody>
+    </table>
+  </section>
+  <div class="cta-bar">
+    <span>标签确认后，生成出海内容。</span>
+    <button class="btn btn-primary" data-action="confirm">确认，生成出海内容 →</button>
+  </div>`;
+}
+
+function step3() {
+  const platforms = [['tiktok', 'TikTok Shop'], ['shopee', 'Shopee'], ['lazada', 'Lazada']];
+  const langs = [['en', 'English'], ['id', 'Bahasa Indonesia'], ['th', '泰语 Thai']];
+  const tabs = platforms.map(([k, label]) =>
+    `<button class="tab ${state.platform === k ? 'active' : ''}" data-action="platform" data-value="${k}">${label}</button>`).join('');
+  const ltabs = langs.map(([k, label]) =>
+    `<button class="tab ${state.language === k ? 'active' : ''}" data-action="language" data-value="${k}">${label}</button>`).join('');
+  const body = state.generating ? skeletonView() : contentView(getContent());
+  return `<section class="card">
+    <div class="card-head">
+      <div><h2>内容工厂</h2><p>同一件样衣，适配不同平台与语言。</p></div>
+      <span class="badge">Step 3 / 5</span>
+    </div>
+    <div class="tab-row"><div class="tabs">${tabs}</div><div class="tabs">${ltabs}</div></div>
+    ${body}
+    ${variantPanel()}
+    <div class="kb-strip">
+      <span class="kb-label">生成依据</span>
+      <div class="kb-items">
+        <span class="kb-item">工艺库 · 果冻条支撑</span>
+        <span class="kb-item">面料库 · 锦纶 82% / 氨纶 18%</span>
+        <span class="kb-item">尺码库 · 亚洲→印尼换算</span>
+        <span class="kb-item">合规库 · 印尼站功效宣称</span>
+      </div>
+      <span class="kb-note">卖点可追溯；换平台只重写表达，不改事实。</span>
+    </div>
+    <div class="cta-bar">
+      <button class="btn btn-ghost" data-action="regenerate">重新生成</button>
+      <button class="btn btn-primary" data-action="compliance">检查合规 →</button>
+    </div>
+  </section>`;
+}
+
+function contentView(c) {
+  return `<div class="content-grid">
+    <div class="listing">
+      <div class="listing-title">${esc(c.title)}</div>
+      <ul class="bullets">${c.bullets.map((b, i) => `<li>${esc(b)}<button class="src-btn" data-action="source" data-id="${i}" title="查看知识库来源">来源</button></li>`).join('')}</ul>
+      <div class="desc">${c.description.split('\n\n').map(p => `<p>${esc(p)}</p>`).join('')}</div>
+    </div>
+    <aside class="meta">
+      <div class="meta-block">
+        <h4>关键词</h4>
+        <div>${c.keywords.split(',').map(k => `<span class="kw">${esc(k.trim())}</span>`).join('')}</div>
+      </div>
+      <div class="meta-block">
+        <h4>尺码表 <small>${esc(c.sizeNote)}</small></h4>
+        <table class="size-table">
+          <thead><tr><th>Size</th><th>Underbust</th><th>Bust</th></tr></thead>
+          <tbody>${c.size.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody>
+        </table>
+        ${state.fixed.has('size') ? '<div class="ok-note">✓ 已附尺码换算表</div>' : ''}
+      </div>
+      <div class="meta-block">
+        <h4>面料 / 洗护</h4>
+        <p>${esc(c.fabric)}</p>
+        <p class="sub">${esc(c.care)}</p>
+      </div>
+      <div class="gen-note">由 DeepSeek + 内衣知识库生成 · 引用 5 条知识（3 条工艺 / 1 条面料 / 1 条检测） · 耗时 18.4s · ¥0.42</div>
+    </aside>
+  </div>`;
+}
+
+function skeletonView() {
+  return `<div class="content-grid">
+    <div>
+      <div class="skeleton" style="width:88%;height:20px"></div>
+      <div class="skeleton" style="width:96%"></div>
+      <div class="skeleton" style="width:90%"></div>
+      <div class="skeleton" style="width:94%"></div>
+      <div class="skeleton" style="width:70%"></div>
+      <div class="skeleton" style="width:92%"></div>
+      <div class="skeleton" style="width:85%"></div>
+    </div>
+    <div>
+      <div class="skeleton" style="width:80%"></div>
+      <div class="skeleton" style="width:100%;height:90px"></div>
+      <div class="skeleton" style="width:70%"></div>
+      <div class="skeleton" style="width:60%"></div>
+    </div>
+  </div>`;
+}
+
+function step4() {
+  const items = complianceItems();
+  const sc = score();
+  const list = items.map(i => `<div class="check ${i.level}">
+    <div class="dot ${i.level}"></div>
+    <div class="check-body">
+      <div class="check-title">${i.title}<span class="check-tag ${i.level}">${i.level === 'pass' ? '通过' : i.level === 'warn' ? '需修改' : '高风险'}</span></div>
+      <p>${i.detail}</p>
+    </div>
+    ${i.level !== 'pass' ? `<button class="btn btn-sm btn-gold" data-action="fix" data-id="${i.id}">${i.fix}</button>` : '<span class="check-ok">✓</span>'}
+  </div>`).join('');
+  const c = getContent();
+  const highlight = c.description.split('\n\n').find(p => /Best seller|Top-rated/i.test(p)) || c.description.split('\n\n')[0];
+  const seen = new Set();
+  const kwHtml = c.keywords.split(',').map(k => k.trim()).filter(k => {
+    const lk = k.toLowerCase();
+    if (seen.has(lk)) return false;
+    seen.add(lk);
+    return true;
+  }).slice(0, 7).map(k => {
+    const warn = !state.fixed.has('claim') && /push-up/i.test(k);
+    return `<span class="kw${warn ? ' warn' : ''}">${esc(k)}</span>`;
+  }).join('');
+  const descHtml = esc(highlight)
+    .replace(/Best seller/g, '<mark>Best seller</mark>')
+    .replace(/Top-rated/g, '<mark class="ok-mark">Top-rated</mark>');
+  return `<section class="grid2 compliance-grid">
+    <div class="card score-card">
+      <div class="score-ring" style="--p:${sc}"><div class="score-inner"><b>${sc}</b><span>合规分</span></div></div>
+      <h2>${sc === 100 ? '可以上架' : '还有 ' + (3 - state.fixed.size) + ' 项待修正'}</h2>
+      <p>${sc === 100 ? '所有检查项通过，可导出素材包。' : '按提示修正后，listing 会同步更新。'}</p>
+      <div class="score-meta"><span>人工审核约 30 分钟</span><span>AI 检查 2.1 秒</span></div>
+      <button class="btn btn-primary" data-action="export" ${sc < 100 ? 'disabled' : ''}>生成素材包 →</button>
+      <div class="hint">示例规则 · 实际以平台最新规则为准</div>
+      <div class="reflux" style="width:100%;text-align:left;">
+        <div class="reflux-head">规则引擎 <span>实时</span></div>
+        <div class="reflux-grid">
+          <div><b>${TECH.rules.total + (state.redTeam === 2 ? 1 : 0)}</b><span>条规则</span></div>
+          <div><b>${TECH.rules.platforms}</b><span>平台</span></div>
+          <div><b>2.1s</b><span>检查耗时</span></div>
+          <div><b>${state.redTeam === 2 ? 100 : TECH.rules.redteam}%</b><span>红队拦截</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div><h2>检查清单</h2><p>点击右侧按钮，一键修正。</p></div>
+        <span class="badge">Step 4 / 5</span>
+      </div>
+      <div class="checks">${list}</div>
+      <div class="preview">
+        <div class="preview-label">同步预览</div>
+        <div class="preview-title">${esc(c.title)}</div>
+        <div class="preview-kw">${kwHtml}</div>
+        <div class="preview-desc">${descHtml}</div>
+      </div>
+      <div class="redteam">
+        <div class="redteam-head">
+          <div><b>合规红队测试</b><span>模拟 10 条违规表述，检查规则引擎拦截率。</span></div>
+          <button class="btn btn-gold btn-sm" data-action="redteam">${state.redTeam ? '重新测试' : '运行测试'}</button>
+        </div>
+        ${redTeamView()}
+      </div>
+    </div>
+  </section>`;
+}
+
+function step5() {
+  const sc = score();
+  const c = getContent();
+  const sceneTable = c.size.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+  return `<section class="stats">
+    <div class="stat"><b>93.2%</b><span>识别置信度</span></div>
+    <div class="stat"><b>18.4s</b><span>生成耗时</span></div>
+    <div class="stat"><b>¥0.42</b><span>单款成本</span></div>
+    <div class="stat"><b>${sc}</b><span>合规分</span></div>
+  </section>
+  <section class="grid3 assets">
+    <div class="asset">
+      <div class="thumb">${braSVG(260)}</div>
+      <div class="meta"><span>主图 1:1</span><span>1200×1200</span></div>
+    </div>
+    <div class="asset">
+      <div class="thumb scene">
+        <div class="scene-card">${braSVG(110)}</div>
+        <div class="scene-copy"><b>Invisible under tight tops</b><span>无痕冰丝 · 紧身衣也看不出</span></div>
+      </div>
+      <div class="meta"><span>场景图 1:1（可裁 3:4）</span><span>1200×1600</span></div>
+    </div>
+    <div class="asset">
+      <div class="thumb chart">
+        <div class="chart-inner">
+          <div class="chart-title">PN-2026-001 · Size Chart</div>
+          <table class="mini-size">
+            <thead><tr><th>Size</th><th>Under</th><th>Bust</th></tr></thead>
+            <tbody>${sceneTable}</tbody>
+          </table>
+          <div class="chart-note">Underbust / Bust (cm)</div>
+        </div>
+      </div>
+      <div class="meta"><span>尺码表</span><span>自动换算</span></div>
+    </div>
+  </section>
+  <section class="grid2">
+    <div class="card">
+      <h2>15 秒短视频脚本</h2>
+      <div>${SCRIPT.map(s => `<div class="script-row"><div class="t">${s.t}</div><div><div class="s">${s.s}</div><div class="x">${s.x}</div></div></div>`).join('')}</div>
+    </div>
+    <div class="card export-card">
+      <h2>导出素材包</h2>
+      <p>包含识别标签、3 语 listing、3 版内容、合规报告、视频脚本与 5 条引用。</p>
+      <button class="btn btn-primary" data-action="download">下载 JSON 素材包</button>
+      <button class="btn btn-ghost" data-action="copy">复制 Listing</button>
+      <button class="btn btn-ghost" data-action="reset">重新演示</button>
+      <div class="hint">演示数据 · 不连接真实平台 API</div>
+    </div>
+  </section>`;
+}
+
+function variantPanel() {
+  if (state.generating) return '';
+  const vs = VARIANTS[state.language] || VARIANTS.en;
+  const cur = vs.find(v => v.id === state.variant) || vs[0];
+  const labels = { comp: '合规', read: '可读', kw: '关键词', culture: '文化' };
+  const cards = vs.map(v => `<button class="variant ${state.variant === v.id ? 'active' : ''}" data-action="variant" data-value="${v.id}">
+    <div class="v-top"><b>${v.name}</b><span class="v-tag">${v.tag}</span></div>
+    <div class="v-title">${esc(v.title)}</div>
+    <div class="v-scores">${Object.entries(v.scores).map(([k, n]) => `<span>${labels[k]} <b class="${n < 80 ? 'low' : ''}">${n}</b></span>`).join('')}</div>
+  </button>`).join('');
+  const bars = Object.entries(cur.scores).map(([k, n]) => `<div class="rbar"><span>${labels[k]}</span><div class="rbar-track"><i style="width:${n}%;background:${n < 80 ? '#f79009' : '#0f6b5c'}"></i></div><b>${n}</b></div>`).join('');
+  return `<div class="variant-wrap">
+    <div class="variant-head"><b>生成 3 版</b><span>同一事实，三种表达；点选即采用，AI 评审给出取舍。</span></div>
+    <div class="variant-grid">${cards}</div>
+    <div class="review-strip">
+      <div class="review-title">AI 评审 · ${cur.name}<span>生成前预估；上架前仍需过合规检查</span></div>
+      <div class="review-bars">${bars}</div>
+      <div class="review-note">${cur.note}</div>
+    </div>
+  </div>`;
+}
+
+function redTeamView() {
+  if (state.redTeam === 0) return `<div class="redteam-result idle">尚未运行 · 当前规则库 ${TECH.rules.total} 条，覆盖 ${TECH.rules.platforms} 个平台。</div>`;
+  if (state.redTeam === 1) return `<div class="redteam-result miss">测试 10 条 · 拦截 <b>9</b> 条 · 漏网 1 条：<b>“医用级抗菌”</b>（医疗/功效宣称）。<div class="rt-actions"><button class="btn btn-sm btn-gold" data-action="addrule">加入规则并重测 →</button></div></div>`;
+  return `<div class="redteam-result ok">测试 10 条 · 拦截 <b>10</b> 条 · 规则库 +1（医疗宣称），当前 <b>47</b> 条。拦截率 100%。</div>`;
+}
+
+function sourceModal() {
+  const s = SOURCES[state.source];
+  if (!s) return '';
+  return `<div class="modal-backdrop" data-action="close-source"></div>
+  <div class="source-modal">
+    <div class="source-head"><div><h3>${esc(s.title)}</h3><span>${esc(s.meta)}</span></div><button class="source-close" data-action="close-source">×</button></div>
+    <div class="source-text">${esc(s.text)}</div>
+    <div class="source-foot"><span>来源可追溯 · 生成时可审计</span><span>知识库 v0.4</span></div>
+  </div>`;
+}
+
+function step6() {
+  const evals = TECH.eval.map(e => `<tr class="${e.us ? 'us' : ''}"><td>${e.model}</td><td>${e.acc}%</td><td>${e.json}%</td><td>${e.latency}</td><td>${e.cost}</td></tr>`).join('');
+  const badcases = TECH.badcases.map(b => `<div class="badcase-row"><div><b>${b.title}</b><span>${b.note}</span></div><span class="badcase-tag ${b.status === '已修复' ? 'fixed' : 'pending'}">${b.status}</span></div>`).join('');
+  return `<section class="stats">
+    <div class="stat"><b>${TECH.dataset.total}</b><span>标注样本</span></div>
+    <div class="stat"><b>${TECH.rag.chunks.toLocaleString()}</b><span>知识库片段</span></div>
+    <div class="stat"><b>${TECH.rag.hit}%</b><span>RAG 命中率</span></div>
+    <div class="stat"><b>${state.redTeam === 2 ? 100 : TECH.rules.redteam}%</b><span>红队拦截率</span></div>
+  </section>
+  <section class="grid2">
+    <div class="card">
+      <div class="card-head"><div><h2>识别评测榜</h2><p>同一批 100 条测试集，比较属性抽取与结构化输出。</p></div><span class="badge">2026-12-01</span></div>
+      <table class="tech-table"><thead><tr><th>模型</th><th>属性准确率</th><th>JSON 合法率</th><th>平均耗时</th><th>成本/千张</th></tr></thead><tbody>${evals}</tbody></table>
+      <div class="tech-note">我们 = Qwen2.5-VL-7B + 500 条 LoRA；测试集为 100 条人工标注的普宁内衣图。通用模型在“杯型 / 肩带 / 工艺”上更容易混淆。</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>数据飞轮</h2><p>每一次人工修改，都会回到标注队列。</p></div><span class="badge">本周</span></div>
+      <div class="flywheel">
+        <div class="fw-row"><span>新增标注</span><b>${TECH.dataset.week} 条</b><div class="bar"><i style="width:74%"></i></div></div>
+        <div class="fw-row"><span>低置信度回流</span><b>${TECH.dataset.pending} 条</b><div class="bar"><i style="width:32%"></i></div></div>
+        <div class="fw-row"><span>标注一致性</span><b>${TECH.dataset.consistency}%</b><div class="bar"><i style="width:96%"></i></div></div>
+      </div>
+      <div class="route">
+        <h4>模型路由</h4>
+        <div class="route-bar"><i style="width:${TECH.routing.small}%">小模型 ${TECH.routing.small}%</i><i style="width:${TECH.routing.large}%">大模型 ${TECH.routing.large}%</i></div>
+        <p>简单 SKU 走小模型，复杂/低置信度走大模型；综合成本下降 ${TECH.routing.saving}%。</p>
+      </div>
+    </div>
+  </section>
+  <section class="grid2">
+    <div class="card">
+      <div class="card-head"><div><h2>合规规则引擎</h2><p>${TECH.rules.total + (state.redTeam === 2 ? 1 : 0)} 条规则 · ${TECH.rules.platforms} 个平台 · 可开关、可调阈值。</p></div><span class="badge">v0.4</span></div>
+      <div class="rule-grid">
+        <span class="rule-chip">功效宣称 <b>12</b></span>
+        <span class="rule-chip">绝对化用语 <b>8</b></span>
+        <span class="rule-chip">成分标签 <b>6</b></span>
+        <span class="rule-chip">尺码换算 <b>5</b></span>
+        <span class="rule-chip">图片合规 <b>9</b></span>
+        <span class="rule-chip">认证资质 <b>6</b></span>
+        ${state.redTeam === 2 ? '<span class="rule-chip">医疗宣称 <b>1</b></span>' : ''}
+      </div>
+      <div class="redteam-mini">${state.redTeam === 2 ? '红队测试：10 条违规表述，拦截 10 条；已补“医疗宣称”规则。' : '红队测试：10 条违规表述，拦截 9 条；补 1 条“医疗宣称”规则后 10/10。'}</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>失败案例 / 待标注</h2><p>系统不假装全对；低置信度会主动要求人工确认。</p></div><span class="badge">${TECH.dataset.pending} 条</span></div>
+      <div class="badcase">${badcases}</div>
+      <div class="stack-strip"><span class="stack-item">Next.js</span><span class="stack-item">FastAPI</span><span class="stack-item">Postgres + pgvector</span><span class="stack-item">Qwen2.5-VL</span><span class="stack-item">DeepSeek</span><span class="stack-item">即梦</span></div>
+    </div>
+  </section>
+  <div class="tip-bar"><b>说明</b><span>本页为技术能力演示，数字为 Mock 口径；真实系统以实测评测报告为准。</span></div>`;
+}
+
+function stepView() {
+  switch (state.step) {
+    case 1: return step1();
+    case 2: return step2();
+    case 3: return step3();
+    case 4: return step4();
+    case 5: return step5();
+    case 6: return step6();
+    default: return step1();
+  }
+}
+
+function render() {
+  app.innerHTML = sidebar() + `<main class="main">
+    ${topbar()}
+    ${stepView()}
+    <div class="foot-note">演示原型 · Mock Data · 不连接真实平台 API · 成本/耗时按当前模型报价估算</div>
+  </main>` + (state.source !== null ? sourceModal() : '');
+}
+
+function setStep(n) {
+  state.step = n;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* ---------- 动作 ---------- */
+async function analyze() {
+  const t = ++scanToken;
+  state.scanning = true;
+  state.step = 1;
+  render();
+  await sleep(2400);
+  if (t !== scanToken) return;
+  state.scanning = false;
+  state.analyzed = true;
+  setStep(2);
+}
+
+async function regenerate() {
+  const t = ++genToken;
+  state.generating = true;
+  render();
+  await sleep(800);
+  if (t !== genToken) return;
+  state.generating = false;
+  render();
+  toast('已重新生成');
+}
+
+function reset() {
+  scanToken++;
+  genToken++;
+  state.step = 1;
+  state.analyzed = false;
+  state.scanning = false;
+  state.fixed = new Set();
+  state.generating = false;
+  state.demo = false;
+  state.variant = 'stable';
+  state.source = null;
+  state.redTeam = 0;
+  state.reflux = 37;
+  state.edited = new Set();
+  state.platform = 'tiktok';
+  state.language = 'en';
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  toast('已重置演示');
+}
+
+function downloadJSON() {
+  const c = getContent();
+  const payload = {
+    sku: PRODUCT.sku,
+    product: PRODUCT.name,
+    platform: state.platform,
+    language: state.language,
+    variant: state.variant,
+    attributes: Object.fromEntries(PRODUCT.attrs.map(a => [a.k, a.v])),
+    listing: c,
+    compliance: {
+      score: score(),
+      items: complianceItems().map(i => ({ id: i.id, level: i.level, title: i.title, detail: i.detail }))
+    },
+    stats: { confidence: '93.2%', time: '18.4s', cost: '¥0.42', manual: '3h / ¥300' }
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'PN-2026-001_出海素材包.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('素材包已导出（JSON）');
+}
+
+function copyListing() {
+  const c = getContent();
+  const text = c.title + '\n\n' + c.bullets.map(b => '• ' + b).join('\n') + '\n\n' + c.description + '\n\nKeywords: ' + c.keywords;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('Listing 已复制')).catch(() => toast('复制失败，请手动选择'));
+  } else {
+    toast('当前环境不支持剪贴板，请手动选择');
+  }
+}
+
+async function runDemo() {
+  reset();
+  state.demo = true;
+  render();
+  await sleep(700); if (!state.demo) return;
+  await analyze(); if (!state.demo) return;
+  await sleep(1000); if (!state.demo) return;
+  setStep(3);
+  await sleep(1800); if (!state.demo) return;
+  setStep(4);
+  await sleep(1800); if (!state.demo) return;
+  state.fixed = new Set(['claim', 'size', 'super']);
+  render();
+  await sleep(1400); if (!state.demo) return;
+  state.step = 5;
+  state.demo = false;
+  render();
+  toast('演示完成：一张图 → 出海素材包');
+}
+
+/* ---------- 事件 ---------- */
+app.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const a = el.dataset.action;
+  if (a !== 'demo') state.demo = false;
+
+  if (a === 'sample' || a === 'upload') { analyze(); return; }
+  if (a === 'step') {
+    const n = +el.dataset.step;
+    if (n > 1 && n !== 6 && !state.analyzed) { toast('请先上传样衣'); return; }
+    setStep(n);
+    return;
+  }
+  if (a === 'confirm') { setStep(3); return; }
+  if (a === 'platform') { state.platform = el.dataset.value; render(); return; }
+  if (a === 'language') { state.language = el.dataset.value; render(); return; }
+  if (a === 'variant') {
+    state.variant = el.dataset.value;
+    render();
+    const v = (VARIANTS[state.language] || VARIANTS.en).find(x => x.id === state.variant);
+    toast('已采用 · ' + (v ? v.name : ''));
+    return;
+  }
+  if (a === 'source') {
+    const y = window.scrollY;
+    state.source = +el.dataset.id;
+    render();
+    window.scrollTo(0, y);
+    return;
+  }
+  if (a === 'close-source') {
+    const y = window.scrollY;
+    state.source = null;
+    render();
+    window.scrollTo(0, y);
+    return;
+  }
+  if (a === 'redteam') { state.redTeam = 1; render(); toast('红队测试完成：9/10 拦截，发现 1 条漏网'); return; }
+  if (a === 'addrule') { state.redTeam = 2; render(); toast('已加入“医疗宣称”规则，重测 10/10'); return; }
+  if (a === 'regenerate') { regenerate(); return; }
+  if (a === 'compliance') { setStep(4); return; }
+  if (a === 'fix') {
+    state.fixed.add(el.dataset.id);
+    render();
+    toast('已修正 · 合规分 +6');
+    return;
+  }
+  if (a === 'export') { setStep(5); return; }
+  if (a === 'download') { downloadJSON(); return; }
+  if (a === 'copy') { copyListing(); return; }
+  if (a === 'reset') { reset(); return; }
+  if (a === 'demo') { runDemo(); return; }
+});
+
+app.addEventListener('input', (e) => {
+  if (e.target.matches('[data-attr]')) {
+    const item = PRODUCT.attrs.find(a => a.k === e.target.dataset.attr);
+    if (item) {
+      item.v = e.target.value;
+      if (item.c < 85) {
+        item.c = 99;
+        const wrap = e.target.closest('.attr');
+        if (wrap) {
+          const badge = wrap.querySelector('.low-badge'); if (badge) badge.remove();
+          const num = wrap.querySelector('.conf-num'); if (num) { num.textContent = '99%'; num.classList.remove('low'); }
+          const bar = wrap.querySelector('.conf i'); if (bar) { bar.style.width = '99%'; bar.classList.remove('low'); }
+        }
+      }
+      if (!state.edited.has(item.k)) {
+        state.edited.add(item.k);
+        state.reflux += 1;
+        const el = document.getElementById('refluxCount');
+        if (el) el.textContent = state.reflux;
+        toast('已加入待标注队列 · 本周回流 ' + state.reflux + ' 条');
+      }
+    }
+  }
+});
+
+/* ---------- 演示跳转：?step=1..5（方便截图/演示） ---------- */
+(function init() {
+  const params = new URLSearchParams(location.search);
+  const jump = params.get('step');
+  if (jump && +jump >= 1 && +jump <= 6) {
+    state.step = +jump;
+    if (+jump >= 2 && +jump <= 5) state.analyzed = true;
+    if (+jump === 5) state.fixed = new Set(['claim', 'size', 'super']);
+  }
+  if (params.get('fixed') === '1') {
+    state.fixed = new Set(['claim', 'size', 'super']);
+  }
+  if (params.get('variant')) state.variant = params.get('variant');
+  if (params.get('redteam') === '1' || params.get('redteam') === '2') state.redTeam = +params.get('redteam');
+  if (params.get('source') !== null) state.source = +params.get('source');
+  render();
+})();
+</script>
+</body>
+</html>
