@@ -1,0 +1,95 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
+
+export type AttributeValue = {
+  value: string | string[];
+  confidence: number;
+  evidence: string;
+};
+
+export type Recognition = {
+  mock: boolean;
+  items: Record<string, AttributeValue>;
+  model: string;
+  image_url?: string;
+  latency_ms: number;
+  overall_confidence: number;
+};
+
+export type Product = {
+  id: string;
+  sku: string;
+  title: string;
+  image_url: string | null;
+  status: "draft" | "recognized" | string;
+  attributes: Recognition | Record<string, never>;
+  created_at: string;
+};
+
+export const ATTRIBUTE_LABELS: Record<string, string> = {
+  category: "品类",
+  cup: "杯型",
+  strap: "肩带",
+  lace: "花边",
+  fabric: "面料",
+  craft: "工艺",
+  style: "风格",
+  selling_points: "卖点",
+};
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !(init.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const text = await res.text();
+  let data: unknown = null;
+
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+
+  if (!res.ok) {
+    const detail =
+      typeof data === "object" && data && "detail" in data
+        ? String((data as { detail: unknown }).detail)
+        : `请求失败（HTTP ${res.status}）`;
+    throw new Error(detail);
+  }
+
+  return data as T;
+}
+
+export function getHealth() {
+  return request<{ status: string; database: string }>("/api/v1/health");
+}
+
+export function uploadImage(file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return request<{ url: string; filename: string }>("/api/v1/uploads", {
+    method: "POST",
+    body,
+  });
+}
+
+export function createProduct(input: { title: string; image_url: string }) {
+  return request<Product>("/api/v1/products", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getProduct(id: string) {
+  return request<Product>(`/api/v1/products/${id}`);
+}
+
+export function recognizeProduct(id: string) {
+  return request<Product>(`/api/v1/products/${id}/recognize`, {
+    method: "POST",
+  });
+}

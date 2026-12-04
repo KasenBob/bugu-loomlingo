@@ -1,10 +1,13 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.db import check_db, init_db
+from app.routes import router
 from app.schemas import HealthResponse
 
 settings = get_settings()
@@ -12,6 +15,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
     if settings.app_env == "development":
         try:
             init_db()
@@ -29,6 +33,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=settings.storage_dir), name="media")
+app.include_router(router)
 
 
 def _health() -> HealthResponse:

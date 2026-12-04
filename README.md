@@ -57,8 +57,8 @@ pnpm dev
 - [x] Next.js + Tailwind 壳
 - [x] FastAPI + Postgres/pgvector 健康检查
 - [x] 本地 Docker 开发库
-- [ ] 上传样衣
-- [ ] 多模态识别（8 属性）
+- [x] 上传样衣
+- [x] 多模态识别（8 属性，当前为 Mock）
 - [ ] 知识库 RAG
 - [ ] 多平台/多语言 listing
 - [ ] 合规检查
