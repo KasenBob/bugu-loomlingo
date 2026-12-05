@@ -207,10 +207,10 @@ function ComplianceView() {
   }
 
   async function downloadExport() {
-    if (!generation) return;
+    if (!generation || !content) return;
     setDownloading(true);
     try {
-      const blob = await exportGeneration(generation.id);
+      const blob = await exportGeneration(generation.id, content);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;

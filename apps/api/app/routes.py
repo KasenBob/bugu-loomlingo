@@ -12,6 +12,7 @@ from app.db import get_db
 from app.models import Generation, Product
 from app.schemas import (
     ComplianceOut,
+    ExportRequest,
     GenerateRequest,
     GenerationOut,
     ProductCreate,
@@ -159,13 +160,30 @@ def check_generation(
     return result
 
 
-@router.get("/generations/{generation_id}/export")
-def export_generation(generation_id: str, db: Session = Depends(get_db)) -> Response:
+@router.post("/generations/{generation_id}/export")
+def export_generation(
+    generation_id: str,
+    payload: ExportRequest | None = None,
+    db: Session = Depends(get_db),
+) -> Response:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     product = generation.product
-    data, filename = build_export(generation, product)
+    content = payload.content if payload and payload.content else generation.content
+    snapshot = Generation(
+        id=generation.id,
+        product_id=generation.product_id,
+        platform=generation.platform,
+        language=generation.language,
+        variant=generation.variant,
+        content=content,
+        compliance_score=generation.compliance_score,
+        cost_cny=generation.cost_cny,
+        latency_ms=generation.latency_ms,
+        created_at=generation.created_at,
+    )
+    data, filename = build_export(snapshot, product)
     return Response(
         content=data,
         media_type="application/zip",

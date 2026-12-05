@@ -65,6 +65,10 @@ class ComplianceCheck(BaseModel):
     location: str
 
 
+class ExportRequest(BaseModel):
+    content: dict[str, Any] | None = None
+
+
 class ComplianceOut(BaseModel):
     generation_id: str
     score: int

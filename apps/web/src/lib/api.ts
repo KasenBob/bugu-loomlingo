@@ -191,9 +191,17 @@ export function checkCompliance(generationId: string) {
 }
 
 
-export async function exportGeneration(generationId: string): Promise<Blob> {
+export async function exportGeneration(
+  generationId: string,
+  content?: GenerationContent,
+): Promise<Blob> {
   const response = await fetch(
     `${API_BASE}/api/v1/generations/${generationId}/export`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    },
   );
   if (!response.ok) {
     throw new Error(`导出失败（HTTP ${response.status}）`);
