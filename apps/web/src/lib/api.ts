@@ -208,3 +208,57 @@ export async function exportGeneration(
   }
   return response.blob();
 }
+
+export type EvalSummary = {
+  dataset: {
+    version: string;
+    cases: number;
+    fields: number;
+    source: string;
+    built_at: string;
+    seed: number;
+  };
+  recognition: {
+    overall_accuracy: number;
+    json_valid: number;
+    per_field: { field: string; accuracy: number }[];
+    low_confidence_recall: number;
+    error_cases: number;
+  };
+  rag: { queries: number; hit_at_4: number; mrr: number };
+  compliance: {
+    samples: number;
+    violations: number;
+    normals: number;
+    tp: number;
+    fp: number;
+    fn: number;
+    tn: number;
+    recall: number;
+    precision: number;
+    false_positive_rate: number;
+    red_team: { cases: number; blocked: number; rate: number };
+  };
+  performance: { p50_ms: number; p95_ms: number; avg_cost_cny: number };
+  models: {
+    name: string;
+    accuracy: number;
+    json_valid: number;
+    p95_ms: number;
+    relative_cost: string;
+    ours: boolean;
+  }[];
+  bad_cases: {
+    id: string;
+    sku: string;
+    field: string;
+    ground_truth: string;
+    prediction: string;
+    confidence: number;
+  }[];
+  methodology: string[];
+};
+
+export function getEvalSummary() {
+  return request<EvalSummary>("/api/v1/eval/summary");
+}

@@ -18,6 +18,9 @@ export function SiteHeader() {
           <Link className="hover:text-[#0f6b5c]" href="/upload">
             上传样衣
           </Link>
+          <Link className="hover:text-[#0f6b5c]" href="/eval">
+            评测
+          </Link>
           <a
             className="hover:text-[#0f6b5c]"
             href={`${API_BASE}/docs`}

@@ -20,6 +20,7 @@ from app.schemas import (
     UploadOut,
 )
 from app.services.compliance import check_listing
+from app.eval.service import get_eval_summary
 from app.services.content import build_listing
 from app.services.export import build_export
 from app.services.recognition import recognize
@@ -192,3 +193,8 @@ def export_generation(
             "X-Export-Files": "listing,size_chart,compliance,attributes,images,manifest",
         },
     )
+
+
+@router.get("/eval/summary")
+def eval_summary() -> dict:
+    return get_eval_summary()

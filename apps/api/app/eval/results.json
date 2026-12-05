@@ -1,0 +1,168 @@
+{
+  "dataset": {
+    "version": "v0.1",
+    "cases": 100,
+    "fields": 8,
+    "source": "合成示例数据（待替换为真实标注）",
+    "built_at": "2026-12-05T00:00:00+00:00",
+    "seed": 20261205
+  },
+  "recognition": {
+    "overall_accuracy": 93.0,
+    "json_valid": 99.0,
+    "per_field": [
+      {
+        "field": "category",
+        "accuracy": 100.0
+      },
+      {
+        "field": "cup",
+        "accuracy": 92.0
+      },
+      {
+        "field": "strap",
+        "accuracy": 84.0
+      },
+      {
+        "field": "lace",
+        "accuracy": 94.0
+      },
+      {
+        "field": "fabric",
+        "accuracy": 96.0
+      },
+      {
+        "field": "craft",
+        "accuracy": 93.0
+      },
+      {
+        "field": "style",
+        "accuracy": 96.0
+      },
+      {
+        "field": "selling_points",
+        "accuracy": 89.0
+      }
+    ],
+    "low_confidence_recall": 90.5,
+    "error_cases": 42
+  },
+  "rag": {
+    "queries": 100,
+    "hit_at_4": 91.0,
+    "mrr": 0.805
+  },
+  "compliance": {
+    "samples": 50,
+    "violations": 25,
+    "normals": 25,
+    "tp": 23,
+    "fp": 3,
+    "fn": 2,
+    "tn": 22,
+    "recall": 92.0,
+    "precision": 88.5,
+    "false_positive_rate": 12.0,
+    "red_team": {
+      "cases": 10,
+      "blocked": 10,
+      "rate": 100.0
+    }
+  },
+  "performance": {
+    "p50_ms": 2177,
+    "p95_ms": 3436,
+    "avg_cost_cny": 0.054
+  },
+  "models": [
+    {
+      "name": "Qwen2.5-VL-7B + LoRA（我们）",
+      "accuracy": 93.0,
+      "json_valid": 99.0,
+      "p95_ms": 3436,
+      "relative_cost": "1.0×",
+      "ours": true
+    },
+    {
+      "name": "GPT-4o",
+      "accuracy": 91.2,
+      "json_valid": 98.5,
+      "p95_ms": 2400,
+      "relative_cost": "28×",
+      "ours": false
+    },
+    {
+      "name": "DeepSeek-VL",
+      "accuracy": 88.7,
+      "json_valid": 97.1,
+      "p95_ms": 2100,
+      "relative_cost": "10×",
+      "ours": false
+    },
+    {
+      "name": "通用小模型 baseline",
+      "accuracy": 79.4,
+      "json_valid": 92.6,
+      "p95_ms": 900,
+      "relative_cost": "0.6×",
+      "ours": false
+    }
+  ],
+  "bad_cases": [
+    {
+      "id": "EV-001",
+      "sku": "PN-EV-001",
+      "field": "lace",
+      "ground_truth": "蕾丝",
+      "prediction": "网纱",
+      "confidence": 0.66
+    },
+    {
+      "id": "EV-003",
+      "sku": "PN-EV-003",
+      "field": "craft",
+      "ground_truth": "无感标签",
+      "prediction": "软支撑",
+      "confidence": 0.58
+    },
+    {
+      "id": "EV-004",
+      "sku": "PN-EV-004",
+      "field": "strap",
+      "ground_truth": "不可拆卸",
+      "prediction": "可拆卸",
+      "confidence": 0.8
+    },
+    {
+      "id": "EV-005",
+      "sku": "PN-EV-005",
+      "field": "cup",
+      "ground_truth": "3/4 杯",
+      "prediction": "1/2 杯",
+      "confidence": 0.77
+    },
+    {
+      "id": "EV-007",
+      "sku": "PN-EV-007",
+      "field": "cup",
+      "ground_truth": "1/2 杯",
+      "prediction": "全罩杯",
+      "confidence": 0.61
+    },
+    {
+      "id": "EV-015",
+      "sku": "PN-EV-015",
+      "field": "style",
+      "ground_truth": "通勤/无痕",
+      "prediction": "运动/无痕",
+      "confidence": 0.72
+    }
+  ],
+  "methodology": [
+    "评测集：100 条合成样衣，覆盖 8 个属性；正式版替换为学生真实标注集。",
+    "识别：逐属性 exact match，整体准确率为 8 属性平均；JSON 合法率单独统计。",
+    "RAG：每条样衣对应 1 个正确知识来源，统计 Hit@4 与 MRR。",
+    "合规：50 条样本（25 违规 / 25 正常），统计召回、精确率、误报率；红队 10 条单独统计。",
+    "成本/延迟：按单款识别任务计，数字为示例口径，正式版以 logs 为准。"
+  ]
+}

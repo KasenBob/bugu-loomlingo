@@ -65,6 +65,7 @@ pnpm dev
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
 | POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图；可传修正后的 content |
+| GET | `/api/v1/eval/summary` | 评测汇总：识别/RAG/合规/成本/延迟/模型对比 |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
@@ -79,8 +80,16 @@ pnpm dev
 - [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
 - [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
-- [ ] 评测与看板
+- [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
 
 ## 部署
 
 见 [部署手册](部署手册.md) 与 `deploy/`。
+
+
+## 评测与看板
+
+- 页面：`/eval`
+- 数据：`apps/api/app/eval/results.json`
+- 重新生成：`cd apps/api && uv run python scripts/build_eval.py`
+- 当前为 100 条合成示例数据，用于验证评测链路；答辩前替换为学生真实标注集，重跑脚本即可，前端不需要改。
