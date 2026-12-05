@@ -64,6 +64,7 @@ pnpm dev
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（当前 Mock） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
+| GET | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图 |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
@@ -77,7 +78,7 @@ pnpm dev
 - [ ] 知识库 RAG
 - [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
 - [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
-- [ ] 素材导出
+- [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
 - [ ] 评测与看板
 
 ## 部署

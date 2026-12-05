@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -20,6 +20,7 @@ from app.schemas import (
 )
 from app.services.compliance import check_listing
 from app.services.content import build_listing
+from app.services.export import build_export
 from app.services.recognition import recognize
 
 router = APIRouter(prefix="/api/v1")
@@ -156,3 +157,20 @@ def check_generation(
     db.commit()
     db.refresh(generation)
     return result
+
+
+@router.get("/generations/{generation_id}/export")
+def export_generation(generation_id: str, db: Session = Depends(get_db)) -> Response:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    product = generation.product
+    data, filename = build_export(generation, product)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Files": "listing,size_chart,compliance,attributes,images,manifest",
+        },
+    )

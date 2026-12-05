@@ -189,3 +189,14 @@ export function checkCompliance(generationId: string) {
     { method: "POST" },
   );
 }
+
+
+export async function exportGeneration(generationId: string): Promise<Blob> {
+  const response = await fetch(
+    `${API_BASE}/api/v1/generations/${generationId}/export`,
+  );
+  if (!response.ok) {
+    throw new Error(`导出失败（HTTP ${response.status}）`);
+  }
+  return response.blob();
+}

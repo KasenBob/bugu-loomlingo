@@ -7,6 +7,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import {
   checkCompliance,
+  exportGeneration,
   getProduct,
   listGenerations,
   type ComplianceCheck,
@@ -59,6 +60,7 @@ function ComplianceView() {
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
   const [fixed, setFixed] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -204,46 +206,22 @@ function ComplianceView() {
     }
   }
 
-  function downloadReport() {
-    if (!product || !generation || !content || !compliance) return;
-    const report = {
-      product: {
-        id: product.id,
-        sku: product.sku,
-        title: product.title,
-        image_url: product.image_url,
-      },
-      generation: {
-        id: generation.id,
-        platform: generation.platform,
-        language: generation.language,
-        variant: generation.variant,
-      },
-      content,
-      compliance: {
-        score,
-        export_allowed: exportAllowed,
-        counts: {
-          pass: activeChecks.filter((check) => check.level === "pass").length,
-          warn: warnings,
-          high: highs,
-        },
-        checks: activeChecks,
-        rules_version: compliance.rules_version,
-      },
-      exported_at: new Date().toISOString(),
-      note: "本报告由布谷织译合规规则引擎生成；平台规则以商家后台为准。",
-    };
-
-    const blob = new Blob([JSON.stringify(report, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${product.sku}_compliance.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  async function downloadExport() {
+    if (!generation) return;
+    setDownloading(true);
+    try {
+      const blob = await exportGeneration(generation.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `bugu-export-${generation.id.slice(0, 8)}.zip`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "导出失败");
+    } finally {
+      setDownloading(false);
+    }
   }
 
   if (loading) {
@@ -317,11 +295,11 @@ function ComplianceView() {
             </button>
             <button
               className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c] disabled:opacity-50"
-              disabled={!compliance}
-              onClick={downloadReport}
+              disabled={!compliance || downloading}
+              onClick={downloadExport}
               type="button"
             >
-              下载合规报告
+              {downloading ? "打包中…" : "下载素材包 ZIP"}
             </button>
           </div>
         </div>
