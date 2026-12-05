@@ -157,3 +157,35 @@ export function generateListing(
     body: JSON.stringify(input),
   });
 }
+
+export type ComplianceLevel = "pass" | "warn" | "high";
+
+export type ComplianceCheck = {
+  rule_id: string;
+  category: string;
+  level: ComplianceLevel;
+  message: string;
+  suggestion: string;
+  location: string;
+};
+
+export type ComplianceResult = {
+  generation_id: string;
+  score: number;
+  export_allowed: boolean;
+  counts: { pass: number; warn: number; high: number };
+  checks: ComplianceCheck[];
+  rules_version: string;
+  checked_at: string;
+};
+
+export function listGenerations(id: string) {
+  return request<Generation[]>(`/api/v1/products/${id}/generations`);
+}
+
+export function checkCompliance(generationId: string) {
+  return request<ComplianceResult>(
+    `/api/v1/generations/${generationId}/compliance`,
+    { method: "POST" },
+  );
+}

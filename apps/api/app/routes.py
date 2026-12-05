@@ -11,12 +11,14 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import Generation, Product
 from app.schemas import (
+    ComplianceOut,
     GenerateRequest,
     GenerationOut,
     ProductCreate,
     ProductOut,
     UploadOut,
 )
+from app.services.compliance import check_listing
 from app.services.content import build_listing
 from app.services.recognition import recognize
 
@@ -138,3 +140,19 @@ def list_generations(
         .limit(20)
         .all()
     )
+
+
+@router.post("/generations/{generation_id}/compliance", response_model=ComplianceOut)
+def check_generation(
+    generation_id: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+
+    result = check_listing(generation)
+    generation.compliance_score = result["score"]
+    db.commit()
+    db.refresh(generation)
+    return result

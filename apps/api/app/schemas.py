@@ -54,3 +54,22 @@ class GenerationOut(BaseModel):
     cost_cny: float | None
     latency_ms: int | None
     created_at: datetime
+
+
+class ComplianceCheck(BaseModel):
+    rule_id: str
+    category: str
+    level: Literal["pass", "warn", "high"]
+    message: str
+    suggestion: str
+    location: str
+
+
+class ComplianceOut(BaseModel):
+    generation_id: str
+    score: int
+    export_allowed: bool
+    counts: dict[str, int]
+    checks: list[ComplianceCheck]
+    rules_version: str
+    checked_at: datetime

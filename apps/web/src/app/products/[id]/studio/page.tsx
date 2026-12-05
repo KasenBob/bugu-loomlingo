@@ -252,14 +252,12 @@ function StudioView() {
             >
               {copied ? "已复制" : "复制 Listing"}
             </button>
-            <button
-              className="cursor-not-allowed rounded-xl bg-[#dfe8e4] px-4 py-2.5 text-sm font-semibold text-[#7e908b]"
-              disabled
-              title="下一步：合规检查"
-              type="button"
+            <Link
+              className="rounded-xl bg-[#c8912f] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#a9771f]"
+              href={`/products/${product.id}/compliance`}
             >
-              去合规（下一步）
-            </button>
+              去合规检查
+            </Link>
           </div>
         </div>
 
