@@ -77,3 +77,45 @@ class ComplianceOut(BaseModel):
     checks: list[ComplianceCheck]
     rules_version: str
     checked_at: datetime
+
+
+class AnnotationSave(BaseModel):
+    labeler: str = Field(min_length=1, max_length=64)
+    labels: dict[str, str] = Field(default_factory=dict)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class AnnotationSubmit(AnnotationSave):
+    pass
+
+
+class AnnotationReview(BaseModel):
+    reviewer: str = Field(min_length=1, max_length=64)
+
+
+class AnnotationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_id: str
+    labels: dict[str, str]
+    status: str
+    labeler: str
+    reviewer: str | None
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AnnotationQueueItem(BaseModel):
+    product: ProductOut
+    annotation: AnnotationOut | None
+    progress: int
+
+
+class AnnotationStats(BaseModel):
+    total: int
+    pending: int
+    draft: int
+    submitted: int
+    reviewed: int

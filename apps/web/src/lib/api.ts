@@ -274,3 +274,84 @@ export type EvalSummary = {
 export function getEvalSummary() {
   return request<EvalSummary>("/api/v1/eval/summary");
 }
+
+export type AnnotationField = {
+  key: string;
+  label: string;
+  options: string[];
+};
+
+export type AnnotationRecord = {
+  id: string;
+  product_id: string;
+  labels: Record<string, string>;
+  status: "draft" | "submitted" | "reviewed" | string;
+  labeler: string;
+  reviewer: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AnnotationQueueItem = {
+  product: Product;
+  annotation: AnnotationRecord | null;
+  progress: number;
+};
+
+export type AnnotationStats = {
+  total: number;
+  pending: number;
+  draft: number;
+  submitted: number;
+  reviewed: number;
+};
+
+export function getAnnotationFields() {
+  return request<{ fields: AnnotationField[] }>("/api/v1/annotations/fields");
+}
+
+export function getAnnotationQueue(status = "all") {
+  return request<AnnotationQueueItem[]>(
+    `/api/v1/annotations/queue?status=${encodeURIComponent(status)}`,
+  );
+}
+
+export function getAnnotationStats() {
+  return request<AnnotationStats>("/api/v1/annotations/stats");
+}
+
+export function getAnnotation(productId: string) {
+  return request<{ product: Product; annotation: AnnotationRecord | null; progress: number }>(
+    `/api/v1/annotations/${productId}`,
+  );
+}
+
+export function saveAnnotation(
+  productId: string,
+  input: { labeler: string; labels: Record<string, string>; notes?: string },
+) {
+  return request<AnnotationRecord>(`/api/v1/annotations/${productId}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function submitAnnotation(
+  productId: string,
+  input: { labeler: string; labels: Record<string, string>; notes?: string },
+) {
+  return request<AnnotationRecord>(`/api/v1/annotations/${productId}/submit`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function reviewAnnotation(productId: string, reviewer: string) {
+  return request<AnnotationRecord>(`/api/v1/annotations/${productId}/review`, {
+    method: "POST",
+    body: JSON.stringify({ reviewer }),
+  });
+}
+
+export const ANNOTATION_EXPORT_URL = `${API_BASE}/api/v1/annotations/export`;

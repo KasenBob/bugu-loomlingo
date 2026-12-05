@@ -67,6 +67,11 @@ pnpm dev
 | POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图；可传修正后的 content |
 | GET | `/api/v1/eval/summary` | 评测汇总：识别/RAG/合规/成本/延迟/模型对比 |
 | GET | `/api/v1/knowledge/search?q=...` | pgvector 知识库检索，返回来源与相似度 |
+| GET | `/api/v1/annotations/queue?status=pending` | 标注队列：样衣 + 标注进度 |
+| PUT | `/api/v1/annotations/{product_id}` | 保存标注草稿 |
+| POST | `/api/v1/annotations/{product_id}/submit` | 提交标注（8 项必填） |
+| POST | `/api/v1/annotations/{product_id}/review` | 复核通过 |
+| GET | `/api/v1/annotations/export` | 导出 JSONL（已提交/已复核） |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
@@ -78,6 +83,7 @@ pnpm dev
 - [x] 上传样衣
 - [x] 多模态识别（8 属性，当前为 Mock）
 - [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
+- [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
 - [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
 - [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
@@ -103,3 +109,12 @@ pnpm dev
 - 生成时会先检索 4 条知识块，写入 `content.sources`（含 `score`）与 `content.rag`。
 - 当前向量是本地哈希 1536 维（无外部 API），可替换为 bge-m3/Qwen-Embedding，表结构不变。
 - 真实检索评测：`PYTHONPATH=. uv run python scripts/eval_rag.py`，输出 `apps/api/app/eval/rag_results.json`。
+
+
+## 内嵌标注系统
+
+- 入口：`/label`，批量上传样衣图后自动生成待标注任务。
+- 单张标注：`/label/[productId]`，8 属性选择/多选，支持保存草稿、提交、复核。
+- 数据表：`annotations`（labels JSONB、labeler、reviewer、status、notes、时间戳）。
+- 导出：`GET /api/v1/annotations/export`，JSONL 每行一个已提交/已复核样本。
+- 权限：MVP 不做登录，标注员姓名存浏览器 localStorage；正式版需接入账号与角色。
