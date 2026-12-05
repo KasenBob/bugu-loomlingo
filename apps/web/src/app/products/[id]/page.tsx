@@ -213,14 +213,12 @@ function ProductView() {
             >
               {recognizing ? "识别中…" : "重新识别"}
             </button>
-            <button
-              className="cursor-not-allowed rounded-xl bg-[#dfe8e4] px-4 py-2.5 text-sm font-semibold text-[#7e908b]"
-              disabled
-              title="下一步：内容工厂"
-              type="button"
+            <Link
+              className="rounded-xl bg-[#0f6b5c] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b5549]"
+              href={`/products/${product.id}/studio`}
             >
-              去内容工厂（下一步）
-            </button>
+              去内容工厂
+            </Link>
           </div>
         </div>
 

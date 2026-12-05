@@ -93,3 +93,67 @@ export function recognizeProduct(id: string) {
     method: "POST",
   });
 }
+
+
+export type VariantScores = {
+  comp: number;
+  read: number;
+  kw: number;
+  culture: number;
+};
+
+export type VariantPreview = {
+  id: "stable" | "social" | "promo" | string;
+  name: string;
+  tag: string;
+  title: string;
+  scores: VariantScores;
+  note: string;
+};
+
+export type Source = {
+  code: string;
+  title: string;
+  note: string;
+};
+
+export type GenerationContent = {
+  title: string;
+  bullets: string[];
+  description: string;
+  keywords: string[];
+  size_chart: { size: string; underbust: string; bust: string }[];
+  fabric: string;
+  care: string;
+  scores: VariantScores;
+  variant_previews: VariantPreview[];
+  sources: Source[];
+  model: string;
+  mock: boolean;
+  platform: string;
+  language: string;
+  variant: string;
+};
+
+export type Generation = {
+  id: string;
+  product_id: string;
+  platform: string;
+  language: string;
+  variant: string;
+  content: GenerationContent;
+  compliance_score: number | null;
+  cost_cny: number | null;
+  latency_ms: number | null;
+  created_at: string;
+};
+
+export function generateListing(
+  id: string,
+  input: { platform: string; language: string; variant: string },
+) {
+  return request<Generation>(`/api/v1/products/${id}/generate`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}

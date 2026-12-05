@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+from typing import Any
+
+from app.models import Product
+
+PLATFORM_LABELS = {"tiktok": "TikTok Shop", "shopee": "Shopee"}
+LANGUAGE_LABELS = {"en": "English", "id": "Bahasa Indonesia"}
+VARIANT_LABELS = {"stable": "稳健版", "social": "种草版", "promo": "促销版"}
+
+VARIANT_META: dict[str, dict[str, Any]] = {
+    "stable": {
+        "name": "稳健版",
+        "tag": "平台友好",
+        "note": "功能点清晰，合规风险最低；适合作为主推版本。",
+        "scores": {"comp": 96, "read": 88, "kw": 90, "culture": 92},
+    },
+    "social": {
+        "name": "种草版",
+        "tag": "TikTok 口播",
+        "note": "第一人称、场景先行；可读性最好，但需要控制夸张表达。",
+        "scores": {"comp": 88, "read": 95, "kw": 86, "culture": 94},
+    },
+    "promo": {
+        "name": "促销版",
+        "tag": "转化优先",
+        "note": "限时+从众，转化强；但 Best Seller / 30% Off 可能触发绝对化与促销规则。",
+        "scores": {"comp": 72, "read": 90, "kw": 94, "culture": 80},
+    },
+}
+
+CATEGORY = {
+    "文胸": {"en": "Seamless Support Bra", "id": "Bra Seamless Support"},
+    "内裤": {"en": "Seamless Brief", "id": "Celana Seamless"},
+}
+CUP = {"3/4 杯": {"en": "3/4 cup", "id": "cup 3/4"}}
+STRAP = {
+    "可拆卸": {"en": "removable straps", "id": "tali yang bisa dilepas"},
+    "不可拆卸": {"en": "fixed straps", "id": "tali tetap"},
+}
+FABRIC = {
+    "锦纶 82% / 氨纶 18%": {
+        "en": "Nylon 82% / Spandex 18%",
+        "id": "Nilon 82% / Spandex 18%",
+    }
+}
+LACE = {
+    "无痕冰丝": {"en": "soft ice-silk", "id": "bahan ice silk lembut"},
+    "蕾丝": {"en": "soft lace trim", "id": "detail lace lembut"},
+}
+SELLING = {
+    "聚拢": {"en": "supportive lift", "id": "angkat & bentuk"},
+    "不勒": {"en": "no digging", "id": "tidak menekan"},
+    "透气": {"en": "breathable", "id": "bernafas"},
+    "无痕": {"en": "invisible under clothes", "id": "tidak terlihat"},
+    "防滑": {"en": "stay-put fit", "id": "tidak melorot"},
+}
+
+SOURCES = [
+    {
+        "code": "KN-CRAFT-021",
+        "title": "工艺库 · 果冻条支撑结构",
+        "note": "替代钢圈，压力分散，适合日常久穿。",
+    },
+    {
+        "code": "KN-FAB-012",
+        "title": "面料库 · 冰丝面料",
+        "note": "锦纶 82% / 氨纶 18%，克重 180g/m²，透气 312 mm/s。",
+    },
+    {
+        "code": "KN-CRAFT-008",
+        "title": "工艺库 · 无感标签",
+        "note": "标签转印，避免颈后刺痒。",
+    },
+    {
+        "code": "KN-SIZE-003",
+        "title": "尺码库 · 亚洲→东南亚换算",
+        "note": "下胸围 68–88cm，罩杯按亚洲码标注并附测量方式。",
+    },
+]
+
+
+def _value(product: Product, key: str, default: str = "") -> str:
+    attributes = product.attributes or {}
+    items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
+    item = items.get(key)
+    if isinstance(item, dict):
+        value = item.get("value", default)
+        if isinstance(value, list):
+            return " / ".join(str(part) for part in value)
+        return str(value)
+    return default
+
+
+def _selling_points(product: Product, language: str) -> list[str]:
+    raw = _value(product, "selling_points", "聚拢 / 不勒 / 透气 / 无痕")
+    parts = [part.strip() for part in raw.replace("、", "/").split("/") if part.strip()]
+    return [SELLING.get(part, {}).get(language, part) for part in parts]
+
+
+def _titles(language: str, platform: str) -> dict[str, str]:
+    if language == "id":
+        titles = {
+            "stable": "Bra Seamless Support — Tanpa Kawat, Tidak Menekan, Tidak Terlihat",
+            "social": "Bra yang Terlupakan Saat Dipakai — Tanpa Kawat, Tanpa Garis",
+            "promo": "Promo Terakhir: Bra Seamless Support — Best Seller, Diskon 30%",
+        }
+    else:
+        titles = {
+            "stable": "Seamless Support Bra — No Underwire, No Digging, Invisible Under Tight Tops",
+            "social": "The Bra You Forget You're Wearing — No Underwire, No Lines",
+            "promo": "Last Chance: Seamless Support Bra — Best Seller, 30% Off",
+        }
+    if platform == "shopee":
+        suffix = {
+            "en": " | Seamless, Wire-Free, Everyday Comfort",
+            "id": " | Seamless, Tanpa Kawat, Nyaman Sehari-hari",
+        }[language]
+        return {key: value + suffix for key, value in titles.items()}
+    return titles
+
+
+def _bullets(language: str, variant: str, product: Product) -> list[str]:
+    strap = _value(product, "strap", "可拆卸")
+    raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
+    fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    points = _selling_points(product, language)
+
+    if language == "id":
+        base = [
+            "Dukungan jelly strip mengangkat tanpa kawat yang menyakitkan.",
+            "Kain ice silk lembut menghilang di balik pakaian ketat.",
+            "Tanpa label — tidak gatal, tali tidak menekan.",
+            "Cup breathable, tetap sejuk sepanjang hari.",
+            f"Tali {STRAP.get(strap, {}).get('id', strap)}: pakai klasik atau cross-back.",
+        ]
+        if variant == "social":
+            base[0] = "Aku lupa sedang memakai bra — senyaman itu, tanpa kawat."
+            base[1] = "Pakai kaus ketat pun tidak ada garis; ini yang bikin aku repurchase."
+        elif variant == "promo":
+            base[0] = "Harga promo terakhir minggu ini — stok size S–XL terbatas."
+            base[1] = f"Bahan {fabric}, tetap adem dan tidak menekan seharian."
+        return base
+
+    base = [
+        "Jelly-strip support lifts without a painful underwire.",
+        "Cloud-soft ice-silk fabric disappears under fitted clothes.",
+        "Tagless back — no itchy labels, no digging straps.",
+        "Breathable cups keep you cool from 9 to 9.",
+        f"{STRAP.get(strap, {}).get('en', strap).capitalize()}: wear it classic or cross-back.",
+    ]
+    if variant == "social":
+        base[0] = "I forgot I was wearing a bra — that is how comfortable it is, no underwire."
+        base[1] = "No lines under a tight tee. This is the one I keep repurchasing."
+    elif variant == "promo":
+        base[0] = "Last chance this week — limited S–XL stock at 30% off."
+        base[1] = f"{fabric} feels cool and pressure-free all day."
+    return base
+
+
+def _description(language: str, variant: str, product: Product) -> str:
+    category = CATEGORY.get(_value(product, "category", "文胸"), {}).get(language, "bra")
+    cup = CUP.get(_value(product, "cup", "3/4 杯"), {}).get(language, "3/4 cup")
+    lace = LACE.get(_value(product, "lace", "无痕冰丝"), {}).get(language, "ice-silk finish")
+    raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
+    fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    points = ", ".join(_selling_points(product, language))
+    sku = product.sku
+
+    if language == "id":
+        body = (
+            f"{category} dengan {cup}, {lace}. Dibuat untuk hari panjang dan atasan ketat: "
+            f"dukungan jelly strip menggantikan kawat, jadi tetap nyaman tanpa tekanan. "
+            f"Bahan {fabric}; {points}. SKU {sku}."
+        )
+        if variant == "social":
+            return "Aku cari bra yang tidak perlu dilepas saat sampai rumah. " + body
+        if variant == "promo":
+            return body + " Stok promo terbatas; cek size chart sebelum checkout."
+        return body
+
+    body = (
+        f"{category} in a {cup} fit, finished in {lace}. Built for long days and tight tops: "
+        f"a flexible jelly strip replaces the metal underwire, so you get a smooth, "
+        f"supportive shape without the pressure. {fabric}; {points}. SKU {sku}."
+    )
+    if variant == "social":
+        return "I wanted a bra I would not rush to take off at home. " + body
+    if variant == "promo":
+        return body + " Limited promo stock this week — check the size chart before checkout."
+    return body
+
+
+def _keywords(language: str) -> list[str]:
+    if language == "id":
+        return [
+            "bra seamless",
+            "bra tanpa kawat",
+            "bra nyaman",
+            "bra sehari-hari",
+            "bra support",
+            "bra tidak terlihat",
+        ]
+    return [
+        "seamless bra",
+        "no underwire bra",
+        "supportive bra",
+        "invisible bra",
+        "everyday bra",
+        "comfort bra",
+    ]
+
+
+def _size_chart() -> list[dict[str, str]]:
+    return [
+        {"size": "S", "underbust": "68–72", "bust": "78–82"},
+        {"size": "M", "underbust": "73–77", "bust": "83–87"},
+        {"size": "L", "underbust": "78–82", "bust": "88–92"},
+        {"size": "XL", "underbust": "83–88", "bust": "93–98"},
+    ]
+
+
+def build_listing(product: Product, platform: str, language: str, variant: str) -> dict[str, Any]:
+    language = language if language in LANGUAGE_LABELS else "en"
+    platform = platform if platform in PLATFORM_LABELS else "tiktok"
+    variant = variant if variant in VARIANT_LABELS else "stable"
+    titles = _titles(language, platform)
+    scores = VARIANT_META[variant]["scores"]
+
+    previews = [
+        {
+            "id": key,
+            "name": meta["name"],
+            "tag": meta["tag"],
+            "title": titles[key],
+            "scores": meta["scores"],
+            "note": meta["note"],
+        }
+        for key, meta in VARIANT_META.items()
+    ]
+
+    return {
+        "title": titles[variant],
+        "bullets": _bullets(language, variant, product),
+        "description": _description(language, variant, product),
+        "keywords": _keywords(language),
+        "size_chart": _size_chart(),
+        "fabric": FABRIC.get(_value(product, "fabric", "锦纶 82% / 氨纶 18%"), {}).get(
+            language, _value(product, "fabric", "锦纶 82% / 氨纶 18%")
+        ),
+        "care": {
+            "en": "Hand wash cold · Do not bleach · Line dry",
+            "id": "Cuci tangan air dingin · Jangan pakai pemutih · Keringkan dengan diangin-anginkan",
+        }[language],
+        "scores": scores,
+        "variant_previews": previews,
+        "sources": SOURCES,
+        "model": "deepseek-chat (mock)",
+        "mock": True,
+        "platform": platform,
+        "language": language,
+        "variant": variant,
+    }

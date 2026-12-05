@@ -61,6 +61,8 @@ pnpm dev
 | GET | `/api/v1/products` | 最近 50 条任务 |
 | GET | `/api/v1/products/{id}` | 任务详情 |
 | POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（当前 Mock） |
+| POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（当前 Mock） |
+| GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
@@ -72,7 +74,7 @@ pnpm dev
 - [x] 上传样衣
 - [x] 多模态识别（8 属性，当前为 Mock）
 - [ ] 知识库 RAG
-- [ ] 多平台/多语言 listing
+- [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
 - [ ] 合规检查
 - [ ] 素材导出
 - [ ] 评测与看板

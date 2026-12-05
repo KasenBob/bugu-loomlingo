@@ -9,8 +9,15 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.models import Product
-from app.schemas import ProductCreate, ProductOut, UploadOut
+from app.models import Generation, Product
+from app.schemas import (
+    GenerateRequest,
+    GenerationOut,
+    ProductCreate,
+    ProductOut,
+    UploadOut,
+)
+from app.services.content import build_listing
 from app.services.recognition import recognize
 
 router = APIRouter(prefix="/api/v1")
@@ -78,3 +85,56 @@ def recognize_product(product_id: str, db: Session = Depends(get_db)) -> Product
     db.commit()
     db.refresh(product)
     return product
+
+
+@router.post(
+    "/products/{product_id}/generate",
+    response_model=GenerationOut,
+    status_code=201,
+)
+def generate_listing(
+    product_id: str,
+    payload: GenerateRequest,
+    db: Session = Depends(get_db),
+) -> Generation:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    attributes = product.attributes or {}
+    if not isinstance(attributes, dict) or "items" not in attributes:
+        raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
+
+    content = build_listing(product, payload.platform, payload.language, payload.variant)
+    generation = Generation(
+        id=str(uuid4()),
+        product_id=product.id,
+        platform=payload.platform,
+        language=payload.language,
+        variant=payload.variant,
+        content=content,
+        compliance_score=content["scores"]["comp"],
+        cost_cny=0.42,
+        latency_ms=1840,
+    )
+    db.add(generation)
+    db.commit()
+    db.refresh(generation)
+    return generation
+
+
+@router.get("/products/{product_id}/generations", response_model=list[GenerationOut])
+def list_generations(
+    product_id: str,
+    db: Session = Depends(get_db),
+) -> list[Generation]:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    return (
+        db.query(Generation)
+        .filter(Generation.product_id == product_id)
+        .order_by(Generation.created_at.desc())
+        .limit(20)
+        .all()
+    )

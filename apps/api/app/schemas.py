@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,4 +32,25 @@ class ProductOut(BaseModel):
     image_url: str | None
     status: str
     attributes: dict[str, Any]
+    created_at: datetime
+
+
+class GenerateRequest(BaseModel):
+    platform: Literal["tiktok", "shopee"] = "tiktok"
+    language: Literal["en", "id"] = "en"
+    variant: Literal["stable", "social", "promo"] = "stable"
+
+
+class GenerationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_id: str
+    platform: str
+    language: str
+    variant: str
+    content: dict[str, Any]
+    compliance_score: int | None
+    cost_cny: float | None
+    latency_ms: int | None
     created_at: datetime
