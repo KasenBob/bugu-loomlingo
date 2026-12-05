@@ -485,8 +485,15 @@ function StudioView() {
               <div className="mt-3 space-y-3">
                 {(content?.sources ?? []).map((source) => (
                   <div className="border-l-2 border-[#cfe0da] pl-3" key={source.code}>
-                    <div className="text-[10px] font-semibold text-[#0f6b5c]">
-                      {source.code}
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="text-[10px] font-semibold text-[#0f6b5c]">
+                        {source.code}
+                      </div>
+                      {typeof source.score === "number" ? (
+                        <span className="text-[10px] tabular-nums text-[#8fa39e]">
+                          cos {source.score.toFixed(2)}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="text-xs font-medium">{source.title}</div>
                     <p className="mt-0.5 text-[10px] leading-5 text-[#5b6b6b]">

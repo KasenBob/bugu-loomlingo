@@ -220,7 +220,14 @@ def _size_chart() -> list[dict[str, str]]:
     ]
 
 
-def build_listing(product: Product, platform: str, language: str, variant: str) -> dict[str, Any]:
+def build_listing(
+    product: Product,
+    platform: str,
+    language: str,
+    variant: str,
+    sources: list[dict[str, Any]] | None = None,
+    rag: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     language = language if language in LANGUAGE_LABELS else "en"
     platform = platform if platform in PLATFORM_LABELS else "tiktok"
     variant = variant if variant in VARIANT_LABELS else "stable"
@@ -254,7 +261,8 @@ def build_listing(product: Product, platform: str, language: str, variant: str) 
         }[language],
         "scores": scores,
         "variant_previews": previews,
-        "sources": SOURCES,
+        "sources": sources or SOURCES,
+        "rag": rag or {"query": "", "retrieved": 0, "fallback": True},
         "model": "deepseek-chat (mock)",
         "mock": True,
         "platform": platform,

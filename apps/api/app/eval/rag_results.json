@@ -1,0 +1,336 @@
+{
+  "queries": 27,
+  "hit_at_4": 96.3,
+  "mrr": 0.935,
+  "embedding_model": "hash-1536 (demo)",
+  "mode": "pgvector-cosine",
+  "chunks": 12,
+  "source": "真实检索：pgvector + 本地哈希向量（可替换 bge-m3）",
+  "built_at": "2026-12-05T02:03:58.238462+00:00",
+  "details": [
+    {
+      "query": "果冻条 支撑 不勒",
+      "expected": "KN-CRAFT-021",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CRAFT-021",
+        "KN-PLAT-001",
+        "KN-PLAT-002",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "无感标签 颈后 刺痒",
+      "expected": "KN-CRAFT-008",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CRAFT-008",
+        "KN-COMP-001",
+        "KN-FAB-018",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "冰丝 面料 透气 克重",
+      "expected": "KN-FAB-012",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-FAB-012",
+        "KN-FAB-018",
+        "KN-PLAT-002",
+        "KN-CRAFT-021"
+      ]
+    },
+    {
+      "query": "蕾丝 网纱 花边",
+      "expected": "KN-FAB-018",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-FAB-018",
+        "KN-FAB-012",
+        "KN-SIZE-003",
+        "KN-CARE-001"
+      ]
+    },
+    {
+      "query": "亚洲 尺码 东南亚 换算",
+      "expected": "KN-SIZE-003",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-SIZE-003",
+        "KN-CRAFT-008",
+        "KN-SIZE-007",
+        "KN-PLAT-002"
+      ]
+    },
+    {
+      "query": "下胸围 罩杯 测量",
+      "expected": "KN-SIZE-007",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-SIZE-007",
+        "KN-SIZE-003",
+        "KN-FAB-018",
+        "KN-COMP-001"
+      ]
+    },
+    {
+      "query": "成分 百分比 标签",
+      "expected": "KN-COMP-001",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-COMP-001",
+        "KN-CRAFT-008",
+        "KN-PLAT-002",
+        "KN-SIZE-007"
+      ]
+    },
+    {
+      "query": "功效 宣称 抗菌 丰胸",
+      "expected": "KN-COMP-002",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-COMP-002",
+        "KN-SIZE-007",
+        "KN-FAB-012",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "原产地 认证 进口商",
+      "expected": "KN-COMP-003",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-COMP-003",
+        "KN-SIZE-003",
+        "KN-COMP-002",
+        "KN-PLAT-001"
+      ]
+    },
+    {
+      "query": "TikTok 标题 字符 主图",
+      "expected": "KN-PLAT-001",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-PLAT-001",
+        "KN-PLAT-002",
+        "KN-CRAFT-008",
+        "KN-COMP-001"
+      ]
+    },
+    {
+      "query": "Shopee 标题 属性 尺码",
+      "expected": "KN-PLAT-002",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-PLAT-002",
+        "KN-SIZE-003",
+        "KN-SIZE-007",
+        "KN-CARE-001"
+      ]
+    },
+    {
+      "query": "洗护 手洗 不可漂白 晾干",
+      "expected": "KN-CARE-001",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CARE-001",
+        "KN-FAB-012",
+        "KN-COMP-003",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "替代钢圈 压力 分散",
+      "expected": "KN-CRAFT-021",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CRAFT-021",
+        "KN-COMP-001",
+        "KN-SIZE-007",
+        "KN-COMP-003"
+      ]
+    },
+    {
+      "query": "tagless 英文 表达",
+      "expected": "KN-CRAFT-008",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CRAFT-008",
+        "KN-FAB-018",
+        "KN-PLAT-002",
+        "KN-FAB-012"
+      ]
+    },
+    {
+      "query": "锦纶 82 氨纶 18",
+      "expected": "KN-FAB-012",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-FAB-012",
+        "KN-CRAFT-008",
+        "KN-FAB-018",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "软蕾丝 扎肤 敏感",
+      "expected": "KN-FAB-018",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-FAB-018",
+        "KN-CRAFT-008",
+        "KN-FAB-012",
+        "KN-PLAT-002"
+      ]
+    },
+    {
+      "query": "S M L 不要只写",
+      "expected": "KN-SIZE-003",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-SIZE-003",
+        "KN-FAB-012",
+        "KN-COMP-002",
+        "KN-PLAT-001"
+      ]
+    },
+    {
+      "query": "退货 测量 方式",
+      "expected": "KN-SIZE-007",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-SIZE-007",
+        "KN-SIZE-003",
+        "KN-CRAFT-008",
+        "KN-COMP-001"
+      ]
+    },
+    {
+      "query": "功效 禁用 词 内衣",
+      "expected": "KN-COMP-002",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-COMP-002",
+        "KN-CARE-001",
+        "KN-FAB-012",
+        "KN-FAB-018"
+      ]
+    },
+    {
+      "query": "平台 规则 以后台为准",
+      "expected": "KN-PLAT-001",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-PLAT-001",
+        "KN-PLAT-002",
+        "KN-COMP-001",
+        "KN-CRAFT-021"
+      ]
+    },
+    {
+      "query": "穿紧身衣会不会有痕迹",
+      "expected": "KN-FAB-012",
+      "rank": null,
+      "hit": false,
+      "results": [
+        "KN-CRAFT-021",
+        "KN-CARE-001",
+        "KN-COMP-002",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "夏天穿闷不闷",
+      "expected": "KN-FAB-012",
+      "rank": 4,
+      "hit": true,
+      "results": [
+        "KN-SIZE-003",
+        "KN-SIZE-007",
+        "KN-COMP-003",
+        "KN-FAB-012"
+      ]
+    },
+    {
+      "query": "会不会勒",
+      "expected": "KN-CRAFT-021",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CRAFT-021",
+        "KN-COMP-001",
+        "KN-CARE-001",
+        "KN-SIZE-003"
+      ]
+    },
+    {
+      "query": "敏感肌能穿吗",
+      "expected": "KN-CRAFT-008",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CRAFT-008",
+        "KN-FAB-018",
+        "KN-PLAT-001",
+        "KN-PLAT-002"
+      ]
+    },
+    {
+      "query": "能不能机洗",
+      "expected": "KN-CARE-001",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CARE-001",
+        "KN-COMP-003",
+        "KN-SIZE-003",
+        "KN-COMP-001"
+      ]
+    },
+    {
+      "query": "大胸适合吗",
+      "expected": "KN-SIZE-007",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-SIZE-007",
+        "KN-COMP-002",
+        "KN-CRAFT-021",
+        "KN-CRAFT-008"
+      ]
+    },
+    {
+      "query": "洗后会不会变形",
+      "expected": "KN-CARE-001",
+      "rank": 1,
+      "hit": true,
+      "results": [
+        "KN-CARE-001",
+        "KN-CRAFT-021",
+        "KN-COMP-001",
+        "KN-SIZE-003"
+      ]
+    }
+  ]
+}

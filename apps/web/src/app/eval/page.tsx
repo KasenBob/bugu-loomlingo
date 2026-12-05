@@ -126,9 +126,9 @@ export default function EvalPage() {
         </div>
 
         <div className="mt-6 rounded-xl border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-xs leading-5 text-[#9a6512]">
-          <strong>示例数据声明：</strong>
-          当前数字由 `scripts/build_eval.py` 生成，用于验证评测链路与页面。
-          答辩前必须用学生真实标注集替换并重跑；不能把示例数字说成实测结果。
+          <strong>数据口径：</strong>
+          识别与合规为合成示例，用于验证评测链路；RAG 已接 pgvector 真实检索（12 条知识块、27 条查询）。
+          答辩前识别/合规必须用学生真实标注集替换并重跑，不能把示例数字说成实测结果。
         </div>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -146,7 +146,7 @@ export default function EvalPage() {
           <Metric
             label="RAG Hit@4"
             value={`${rag.hit_at_4.toFixed(1)}%`}
-            note={`MRR ${rag.mrr.toFixed(3)} · ${rag.queries} 条查询`}
+            note={`MRR ${rag.mrr.toFixed(3)} · ${rag.queries} 条查询${rag.source ? " · 真实检索" : ""}`}
           />
           <Metric
             label="合规召回"

@@ -8,5 +8,10 @@ from typing import Any
 
 @lru_cache
 def get_eval_summary() -> dict[str, Any]:
-    path = Path(__file__).with_name("results.json")
-    return json.loads(path.read_text(encoding="utf-8"))
+    base = Path(__file__).with_name("results.json")
+    summary = json.loads(base.read_text(encoding="utf-8"))
+
+    rag_path = Path(__file__).with_name("rag_results.json")
+    if rag_path.exists():
+        summary["rag"] = json.loads(rag_path.read_text(encoding="utf-8"))
+    return summary

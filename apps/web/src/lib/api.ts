@@ -115,6 +115,10 @@ export type Source = {
   code: string;
   title: string;
   note: string;
+  score?: number;
+  category?: string;
+  doc_id?: string;
+  source?: string;
 };
 
 export type GenerationContent = {
@@ -225,7 +229,15 @@ export type EvalSummary = {
     low_confidence_recall: number;
     error_cases: number;
   };
-  rag: { queries: number; hit_at_4: number; mrr: number };
+  rag: {
+    queries: number;
+    hit_at_4: number;
+    mrr: number;
+    source?: string;
+    chunks?: number;
+    embedding_model?: string;
+    mode?: string;
+  };
   compliance: {
     samples: number;
     violations: number;

@@ -66,6 +66,7 @@ pnpm dev
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
 | POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图；可传修正后的 content |
 | GET | `/api/v1/eval/summary` | 评测汇总：识别/RAG/合规/成本/延迟/模型对比 |
+| GET | `/api/v1/knowledge/search?q=...` | pgvector 知识库检索，返回来源与相似度 |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
@@ -76,7 +77,7 @@ pnpm dev
 - [x] 本地 Docker 开发库
 - [x] 上传样衣
 - [x] 多模态识别（8 属性，当前为 Mock）
-- [ ] 知识库 RAG
+- [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
 - [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
 - [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
@@ -93,3 +94,12 @@ pnpm dev
 - 数据：`apps/api/app/eval/results.json`
 - 重新生成：`cd apps/api && uv run python scripts/build_eval.py`
 - 当前为 100 条合成示例数据，用于验证评测链路；答辩前替换为学生真实标注集，重跑脚本即可，前端不需要改。
+
+
+## 知识库 RAG
+
+- 建表/写入种子：`cd apps/api && PYTHONPATH=. uv run python scripts/seed_knowledge.py`
+- 检索接口：`GET /api/v1/knowledge/search?q=果冻条&limit=4`
+- 生成时会先检索 4 条知识块，写入 `content.sources`（含 `score`）与 `content.rag`。
+- 当前向量是本地哈希 1536 维（无外部 API），可替换为 bge-m3/Qwen-Embedding，表结构不变。
+- 真实检索评测：`PYTHONPATH=. uv run python scripts/eval_rag.py`，输出 `apps/api/app/eval/rag_results.json`。

@@ -24,6 +24,7 @@ from app.eval.service import get_eval_summary
 from app.services.content import build_listing
 from app.services.export import build_export
 from app.services.recognition import recognize
+from app.services.retrieval import retrieve_for_product, search_knowledge
 
 router = APIRouter(prefix="/api/v1")
 settings = get_settings()
@@ -110,7 +111,15 @@ def generate_listing(
     if not isinstance(attributes, dict) or "items" not in attributes:
         raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
 
-    content = build_listing(product, payload.platform, payload.language, payload.variant)
+    sources, rag = retrieve_for_product(product, db=db)
+    content = build_listing(
+        product,
+        payload.platform,
+        payload.language,
+        payload.variant,
+        sources=sources or None,
+        rag=rag,
+    )
     generation = Generation(
         id=str(uuid4()),
         product_id=product.id,
@@ -198,3 +207,9 @@ def export_generation(
 @router.get("/eval/summary")
 def eval_summary() -> dict:
     return get_eval_summary()
+
+
+@router.get("/knowledge/search")
+def knowledge_search(q: str, limit: int = 4, db: Session = Depends(get_db)) -> dict:
+    results = search_knowledge(q, limit=limit, db=db)
+    return {"query": q, "count": len(results), "results": results}
