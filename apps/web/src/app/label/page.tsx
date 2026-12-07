@@ -8,6 +8,7 @@ import { useAuth } from "@/components/auth-provider";
 import {
   API_BASE,
   createProduct,
+  deleteProduct,
   exportAnnotations,
   getAnnotationQueue,
   getAnnotationStats,
@@ -43,12 +44,13 @@ function imageSrc(url: string | null) {
 
 export default function LabelPage() {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const { user, loading, canReview } = useAuth();
+  const { user, loading, canReview, isAdmin } = useAuth();
   const [items, setItems] = useState<AnnotationQueueItem[]>([]);
   const [stats, setStats] = useState<AnnotationStats | null>(null);
   const [filter, setFilter] = useState("pending");
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -96,6 +98,27 @@ export default function LabelPage() {
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  async function handleDelete(item: AnnotationQueueItem) {
+    const label = item.product.title || item.product.sku;
+    if (
+      !window.confirm(
+        `确定删除「${label}」？\n\n图片、标注和生成记录会一起删除，且不可恢复。`,
+      )
+    ) {
+      return;
+    }
+    setDeletingId(item.product.id);
+    setError("");
+    try {
+      await deleteProduct(item.product.id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -226,13 +249,15 @@ export default function LabelPage() {
         ) : null}
 
         <div className="mt-6 flex flex-wrap gap-2">
-          {(canReview
-            ? [
-                { key: "pending", label: "待复核" },
-                { key: "reviewed", label: "已复核" },
-                { key: "all", label: "全部" },
-              ]
-            : FILTERS
+          {(isAdmin
+            ? FILTERS
+            : canReview
+              ? [
+                  { key: "pending", label: "待复核" },
+                  { key: "reviewed", label: "已复核" },
+                  { key: "all", label: "全部" },
+                ]
+              : FILTERS
           ).map((item) => (
             <button
               className={`rounded-full border px-4 py-1.5 text-xs font-medium ${
@@ -260,42 +285,54 @@ export default function LabelPage() {
               const status = statusOf(item);
               const src = imageSrc(item.product.image_url);
               return (
-                <Link
-                  className="group overflow-hidden rounded-2xl border border-[#e1e9e6] bg-white transition hover:-translate-y-0.5 hover:border-[#bcd4cc]"
-                  href={`/label/${item.product.id}`}
+                <div
+                  className="group relative overflow-hidden rounded-2xl border border-[#e1e9e6] bg-white transition hover:-translate-y-0.5 hover:border-[#bcd4cc]"
                   key={item.product.id}
                 >
-                  <div className="relative aspect-[4/3] bg-[#f7faf9]">
-                    {src ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img alt={item.product.title} className="h-full w-full object-cover" src={src} />
-                    ) : (
-                      <div className="flex h-full items-center justify-center text-xs text-[#9aa8a5]">
-                        暂无图片
-                      </div>
-                    )}
-                    <span className={`absolute left-3 top-3 rounded-full border px-2.5 py-1 text-[10px] font-medium ${status.className}`}>
-                      {status.label}
-                    </span>
-                  </div>
-                  <div className="p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="line-clamp-1 text-sm font-semibold">{item.product.title}</h3>
-                        <p className="mt-1 font-mono text-[10px] text-[#9aa8a5]">{item.product.sku}</p>
-                      </div>
-                      <span className="text-xs font-semibold tabular-nums text-[#0f6b5c]">
-                        {item.progress}/8
+                  <Link className="block" href={`/label/${item.product.id}`}>
+                    <div className="relative aspect-[4/3] bg-[#f7faf9]">
+                      {src ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img alt={item.product.title} className="h-full w-full object-cover" src={src} />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-xs text-[#9aa8a5]">
+                          暂无图片
+                        </div>
+                      )}
+                      <span className={`absolute left-3 top-3 rounded-full border px-2.5 py-1 text-[10px] font-medium ${status.className}`}>
+                        {status.label}
                       </span>
                     </div>
-                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#eef3f1]">
-                      <div
-                        className="h-full rounded-full bg-[#0f6b5c]"
-                        style={{ width: `${(item.progress / 8) * 100}%` }}
-                      />
+                    <div className="p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="line-clamp-1 text-sm font-semibold">{item.product.title}</h3>
+                          <p className="mt-1 font-mono text-[10px] text-[#9aa8a5]">{item.product.sku}</p>
+                        </div>
+                        <span className="text-xs font-semibold tabular-nums text-[#0f6b5c]">
+                          {item.progress}/8
+                        </span>
+                      </div>
+                      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#eef3f1]">
+                        <div
+                          className="h-full rounded-full bg-[#0f6b5c]"
+                          style={{ width: `${(item.progress / 8) * 100}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                </Link>
+                  </Link>
+                  {isAdmin ? (
+                    <button
+                      className="absolute right-3 top-3 z-10 rounded-md border border-[#f0c9c0] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[#a4452e] shadow-sm hover:bg-[#fdf0ed] disabled:opacity-60"
+                      disabled={deletingId === item.product.id}
+                      onClick={() => void handleDelete(item)}
+                      title="仅管理员可删除"
+                      type="button"
+                    >
+                      {deletingId === item.product.id ? "删除中…" : "删除"}
+                    </button>
+                  ) : null}
+                </div>
               );
             })}
           </div>

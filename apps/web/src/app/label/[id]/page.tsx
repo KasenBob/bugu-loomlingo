@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
 import { useAuth } from "@/components/auth-provider";
 import {
   API_BASE,
+  deleteProduct,
   getAnnotation,
   getAnnotationFields,
   reviewAnnotation,
@@ -29,6 +30,7 @@ function splitPoints(value: string | undefined) {
 
 function LabelDetailView() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const productId = params.id;
   const { user, loading: authLoading, canReview, isAdmin } = useAuth();
   const [product, setProduct] = useState<Product | null>(null);
@@ -39,6 +41,7 @@ function LabelDetailView() {
   const [reviewNote, setReviewNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -172,6 +175,27 @@ function LabelDetailView() {
     status === "submitted" &&
     annotation?.labeler_id !== user.id;
 
+  async function handleDelete() {
+    const current = product;
+    if (!current) return;
+    if (
+      !window.confirm(
+        `确定删除「${current.title}」？\n\n图片、标注和生成记录会一起删除，且不可恢复。`,
+      )
+    ) {
+      return;
+    }
+    setDeleting(true);
+    setError("");
+    try {
+      await deleteProduct(current.id);
+      router.push("/label");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败");
+      setDeleting(false);
+    }
+  }
+
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
@@ -188,6 +212,16 @@ function LabelDetailView() {
             <h1 className="mt-2 text-2xl font-bold tracking-tight">{product.title}</h1>
           </div>
           <div className="flex items-center gap-2">
+            {isAdmin ? (
+              <button
+                className="rounded-lg border border-[#f0c9c0] bg-white px-3 py-1.5 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:opacity-60"
+                disabled={deleting}
+                onClick={() => void handleDelete()}
+                type="button"
+              >
+                {deleting ? "删除中…" : "删除样衣"}
+              </button>
+            ) : null}
             <span className="rounded-full border border-[#d9e2e0] bg-white px-3 py-1 text-[10px] text-[#5b6b6b]">
               进度 {progress}/8
             </span>

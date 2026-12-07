@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
-from sqlalchemy import or_
+from sqlalchemy import delete, or_
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_roles
@@ -95,6 +95,34 @@ def get_product(product_id: str, db: Session = Depends(get_db)) -> Product:
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     return product
+
+
+@router.delete("/products/{product_id}", status_code=204)
+def delete_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("admin")),
+) -> Response:
+    """Delete a product and everything attached to it (admin only)."""
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    image_url = product.image_url
+    db.execute(delete(Generation).where(Generation.product_id == product_id))
+    db.execute(delete(Annotation).where(Annotation.product_id == product_id))
+    db.execute(delete(Product).where(Product.id == product_id))
+    db.commit()
+
+    if image_url and image_url.startswith("/media/"):
+        filename = Path(image_url).name
+        target = Path(settings.storage_dir) / filename
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return Response(status_code=204)
 
 
 @router.post("/products/{product_id}/recognize", response_model=ProductOut)

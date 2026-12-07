@@ -117,6 +117,24 @@ export function getProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}`);
 }
 
+export async function deleteProduct(id: string): Promise<void> {
+  const headers: HeadersInit = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${API_BASE}/api/v1/products/${id}`, {
+    method: "DELETE",
+    headers,
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const detail = payload?.detail;
+    throw new Error(
+      typeof detail === "string" ? detail : detail?.message ?? `删除失败（HTTP ${response.status}）`,
+    );
+  }
+}
+
 export function recognizeProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}/recognize`, {
     method: "POST",

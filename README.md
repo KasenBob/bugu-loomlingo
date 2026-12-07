@@ -60,6 +60,7 @@ pnpm dev
 | POST | `/api/v1/products` | 创建样衣任务 |
 | GET | `/api/v1/products` | 最近 50 条任务 |
 | GET | `/api/v1/products/{id}` | 任务详情 |
+| DELETE | `/api/v1/products/{id}` | 删除样衣、标注、生成记录与图片（仅 admin） |
 | POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（DeepSeek 优先，失败回退模板） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
@@ -111,6 +112,7 @@ pnpm dev
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
 - [x] 账号/角色：管理员、标注员、复核员；登录、建账号、停用、改密码
 - [x] 标注权限：标注员只能改自己的；复核员不能自审；提交/复核状态机
+- [x] 管理员删除：标注队列/详情页可删除样衣，连带标注、生成记录与图片文件（二次确认，不可恢复）
 
 ## 账号与角色
 
@@ -121,7 +123,7 @@ pnpm dev
 - 权限规则：
   - 标注员：看未标注 + 自己的任务；只能保存/提交自己的标注。
   - 复核员：只看 `submitted` / `reviewed`；通过或驳回，驳回必须写原因；不能复核自己标的样本。
-  - 管理员：全部可见，可建/停用账号、改角色/密码；仍不能自审。
+  - 管理员：全部可见，可建/停用账号、改角色/密码、删除样衣及其标注/生成记录；仍不能自审。
 - 现有数据库升级（老库没有 `users` 表和标注新列）：
 
 ```bash
