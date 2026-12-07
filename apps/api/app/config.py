@@ -16,6 +16,12 @@ class Settings(BaseSettings):
 
     dashscope_api_key: str = ""
     deepseek_api_key: str = ""
+    deepseek_model: str = "deepseek-chat"
+    deepseek_base_url: str = "https://api.deepseek.com"
+    content_mode: str = "auto"  # auto | deepseek | template
+    content_timeout_seconds: int = 60
+    deepseek_input_price_cny_per_million: float = 2.0
+    deepseek_output_price_cny_per_million: float = 8.0
 
     # auth: demo defaults; override in .env before any real deployment.
     auth_secret_key: str = "dev-only-change-this-secret-please-32bytes"

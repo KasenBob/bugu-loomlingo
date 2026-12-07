@@ -108,8 +108,8 @@ export default function EvalPage() {
               不是感觉准，是测出来的
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b6b6b]">
-              {data.dataset.cases} 条评测集、{data.dataset.fields} 个属性、4 类指标。
-              同一批样本上比较识别、RAG、合规与成本；当前是合成示例，正式版换学生真实标注集重跑。
+              {data.dataset.cases} 条识别评测集、{data.dataset.fields} 个属性、4 类指标。
+              识别为合成示例，合规为人工校准集，RAG 已接真实检索；正式版换学生真实标注集重跑。
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -127,8 +127,9 @@ export default function EvalPage() {
 
         <div className="mt-6 rounded-xl border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-xs leading-5 text-[#9a6512]">
           <strong>数据口径：</strong>
-          识别与合规为合成示例，用于验证评测链路；RAG 已接 pgvector 真实检索（12 条知识块、27 条查询）。
-          答辩前识别/合规必须用学生真实标注集替换并重跑，不能把示例数字说成实测结果。
+          识别为合成示例，用于验证评测链路；合规为 {compliance.samples} 条人工校准集（规则 {compliance.rules_version ?? "v0.2"}），
+          RAG 已接 pgvector 真实检索（12 条知识块、27 条查询）。答辩前识别必须用学生真实标注集替换并重跑，
+          不能把示例数字说成实测结果。
         </div>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -282,7 +283,8 @@ export default function EvalPage() {
             <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
               <h2 className="text-sm font-semibold">合规混淆矩阵</h2>
               <p className="mt-1 text-xs text-[#5b6b6b]">
-                {compliance.samples} 条样本：{compliance.violations} 条违规、{compliance.normals} 条正常。
+                {compliance.samples} 条样本：{compliance.violations} 条违规、{compliance.normals} 条正常；
+                规则 {compliance.rules_version ?? "v0.2"}，精确匹配 {compliance.exact_match?.toFixed(1) ?? "-"}%。
               </p>
               <div className="mt-4 grid grid-cols-2 gap-2 text-center">
                 <div className="rounded-xl bg-[#eaf4f0] p-3">

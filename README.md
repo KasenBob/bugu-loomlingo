@@ -60,8 +60,8 @@ pnpm dev
 | POST | `/api/v1/products` | 创建样衣任务 |
 | GET | `/api/v1/products` | 最近 50 条任务 |
 | GET | `/api/v1/products/{id}` | 任务详情 |
-| POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（当前 Mock） |
-| POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（当前 Mock） |
+| POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
+| POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（DeepSeek 优先，失败回退模板） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
 | POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图；可传修正后的 content |
@@ -81,6 +81,21 @@ pnpm dev
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
+## 模型配置
+
+- 识别：`VISION_MODE=qwen` + `DASHSCOPE_API_KEY` + `QWEN_VL_MODEL=qwen3-vl-plus`；失败自动回退 Mock，并在产品页显示 `fallback_reason`。
+- 文案：`CONTENT_MODE=deepseek` + `DEEPSEEK_API_KEY` + `DEEPSEEK_MODEL`；默认官方 `https://api.deepseek.com` / `deepseek-chat`。
+  若用百炼托管的 DeepSeek，可设 `DEEPSEEK_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`、`DEEPSEEK_MODEL=deepseek-v4.1-flash`。
+- 未配置 Key 时自动回退模板，内容里 `mock=true`、`fallback_reason` 写明原因，不静默伪装成真实生成。
+
+## 合规校准
+
+- 校准集：`apps/api/app/eval/compliance_cases.json`（25 条人工标注文案片段，13 违规 / 12 正常，非平台官方判定）。
+- 规则：`apps/api/app/services/compliance.py`，`RULES_VERSION=0.2`；按 8 类规则输出 pass/warn/high，`score = 100 - 6*warn - 15*high`。
+- 重跑：`cd apps/api && uv run python scripts/eval_compliance.py`，输出 `app/eval/compliance_results.json`，评测页自动读取。
+- 当前结果：召回 92.3%、精确率 100%、精确匹配 96.0%；已知缺口 `slimming` 未覆盖，下一版补。
+- 校准集是人工样本，不代替平台后台审核；答辩时说明来源与样本量，不把 25 条人工样本说成平台官方结论。
+
 ## 当前进度
 
 - [x] Next.js + Tailwind 壳
@@ -90,8 +105,8 @@ pnpm dev
 - [x] 多模态识别（8 属性，支持 Mock / Qwen-VL，默认 Mock）
 - [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
 - [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
-- [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
-- [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
+- [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版；DeepSeek 真实生成 + 模板回退）
+- [x] 合规检查（8 类规则 v0.2、25 条人工校准集、一键修正、导出闸门）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
 - [x] 账号/角色：管理员、标注员、复核员；登录、建账号、停用、改密码

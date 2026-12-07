@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.config import get_settings
 from app.models import Product
+from app.services.llm import generate_copy
 
 PLATFORM_LABELS = {"tiktok": "TikTok Shop", "shopee": "Shopee"}
 LANGUAGE_LABELS = {"en": "English", "id": "Bahasa Indonesia"}
@@ -258,7 +260,7 @@ def _size_chart() -> list[dict[str, str]]:
     ]
 
 
-def build_listing(
+def _template_listing(
     product: Product,
     platform: str,
     language: str,
@@ -301,9 +303,69 @@ def build_listing(
         "variant_previews": previews,
         "sources": sources or SOURCES,
         "rag": rag or {"query": "", "retrieved": 0, "fallback": True},
-        "model": "deepseek-chat (mock)",
+        "model": "template-v0",
         "mock": True,
+        "cost_cny": 0.0,
         "platform": platform,
         "language": language,
         "variant": variant,
     }
+
+
+def build_listing(
+    product: Product,
+    platform: str,
+    language: str,
+    variant: str,
+    sources: list[dict[str, Any]] | None = None,
+    rag: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate copy with DeepSeek when configured; always keep a template fallback."""
+    base = _template_listing(product, platform, language, variant, sources=sources, rag=rag)
+    settings = get_settings()
+    mode = settings.content_mode.strip().lower()
+
+    if mode == "template":
+        base["fallback_reason"] = "content_mode=template"
+        return base
+    if not settings.deepseek_api_key.strip():
+        base["fallback_reason"] = "未配置 DEEPSEEK_API_KEY"
+        return base
+
+    try:
+        generated = generate_copy(
+            product,
+            platform,
+            language,
+            variant,
+            sources=base.get("sources") or [],
+        )
+        base["variant_previews"] = [
+            {
+                **preview,
+                "title": generated["title"] if preview["id"] == base["variant"] else preview["title"],
+            }
+            for preview in base["variant_previews"]
+        ]
+        base.update(
+            {
+                "title": generated["title"],
+                "bullets": generated["bullets"],
+                "description": generated["description"],
+                "keywords": generated["keywords"],
+                "model": generated["model"],
+                "mock": False,
+                "usage": generated.get("usage", {}),
+                "latency_ms": generated.get("latency_ms", 0),
+                "cost_cny": generated.get("cost_cny", 0.0),
+                "cost_note": generated.get("cost_note", ""),
+                "fallback_reason": None,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - demo must keep working
+        base["model"] = f"{settings.deepseek_model} (fallback)"
+        base["mock"] = True
+        base["latency_ms"] = 0
+        base["cost_cny"] = 0.0
+        base["fallback_reason"] = str(exc)[:300]
+    return base

@@ -1,0 +1,252 @@
+"""OpenAI-compatible LLM copywriting client.
+
+The default provider is DeepSeek's official API; any OpenAI-compatible
+endpoint (including DashScope's DeepSeek models) can be used by changing
+DEEPSEEK_BASE_URL / DEEPSEEK_MODEL.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from typing import Any
+
+import httpx
+
+from app.config import get_settings
+from app.models import Product
+
+logger = logging.getLogger(__name__)
+
+_JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
+_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+PLATFORM_LIMITS = {
+    "tiktok": {"title": 80, "bullets": 5, "keywords": 6},
+    "shopee": {"title": 120, "bullets": 5, "keywords": 6},
+}
+LANGUAGE_NAMES = {"en": "English", "id": "Bahasa Indonesia"}
+VARIANT_GUIDE = {
+    "stable": "稳健版：专业克制，先功能后证据，不制造紧迫感，不写折扣。",
+    "social": "种草版：第一人称、场景化、像真实用户分享，但不夸张、不做功效承诺。",
+    "promo": "促销版：可以有紧迫感和折扣信息，但必须真实、可证明，不能写绝对化用语。",
+}
+
+
+class CopyGenerationError(RuntimeError):
+    """Raised when the LLM call or its JSON output cannot be used."""
+
+
+def _facts(product: Product) -> dict[str, Any]:
+    attributes = product.attributes or {}
+    items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
+
+    def value(key: str, default: str = "") -> Any:
+        item = items.get(key)
+        if isinstance(item, dict):
+            return item.get("value", default)
+        return default
+
+    return {
+        "sku": product.sku,
+        "title": product.title,
+        "category": value("category"),
+        "cup": value("cup"),
+        "strap": value("strap"),
+        "lace": value("lace"),
+        "fabric": value("fabric"),
+        "craft": value("craft"),
+        "style": value("style"),
+        "selling_points": value("selling_points", []),
+    }
+
+
+def _prompt(
+    product: Product,
+    platform: str,
+    language: str,
+    variant: str,
+    sources: list[dict[str, Any]],
+    limits: dict[str, int],
+) -> str:
+    facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
+    source_lines = "\n".join(
+        f"- {item.get('code', '')} {item.get('title', '')}：{item.get('note', '')}"
+        for item in sources[:4]
+    ) or "- 无"
+    return f"""你是普宁内衣产业带的出海文案编辑。请根据商品事实和知识库，写一套 {LANGUAGE_NAMES.get(language, 'English')} 商品文案。
+
+【商品事实】
+{facts}
+
+【知识库依据】
+{source_lines}
+
+【平台与版本】
+- 平台：{platform}
+- 语言：{LANGUAGE_NAMES.get(language, 'English')}
+- 版本：{VARIANT_GUIDE.get(variant, VARIANT_GUIDE['stable'])}
+- 标题不超过 {limits['title']} 个字符；5 条卖点；6 个关键词。
+
+【硬性规则】
+1. 只能使用商品事实和知识库里出现的信息；不得编造成分比例、认证、销量、排名、专利或医疗效果。
+2. 不得写医疗/功效承诺：治疗、抗菌、丰胸、减肥、矫正、永久、100% 有效等。
+3. 不得写绝对化用语：Best Seller、No.1、Top 1、100%、顶级、最。
+4. 稳健版不得写 Last chance、30% off、限时、秒杀；促销版可以写，但必须真实可证明。
+5. 英文/印尼语文案里不得出现中文。
+6. 只输出 JSON，不要 markdown，不要解释。
+
+【输出格式】
+{{
+  "title": "标题",
+  "bullets": ["卖点1", "卖点2", "卖点3", "卖点4", "卖点5"],
+  "description": "60-90 词描述",
+  "keywords": ["kw1", "kw2", "kw3", "kw4", "kw5", "kw6"]
+}}"""
+
+
+def _parse_json(content: str) -> dict[str, Any]:
+    text = content.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text.removeprefix("json").strip()
+    match = _JSON_BLOCK.search(text)
+    if not match:
+        raise CopyGenerationError("模型输出里找不到 JSON")
+    try:
+        payload = json.loads(match.group(0))
+    except json.JSONDecodeError as exc:
+        raise CopyGenerationError(f"JSON 解析失败：{exc}") from exc
+    if not isinstance(payload, dict):
+        raise CopyGenerationError("模型输出不是 JSON 对象")
+    return payload
+
+
+def _normalize(payload: dict[str, Any], language: str, limits: dict[str, int]) -> dict[str, Any]:
+    title = payload.get("title")
+    bullets = payload.get("bullets")
+    description = payload.get("description")
+    keywords = payload.get("keywords")
+
+    if not isinstance(title, str) or not title.strip():
+        raise CopyGenerationError("缺少 title")
+    if not isinstance(bullets, list) or len(bullets) < 3:
+        raise CopyGenerationError("bullets 少于 3 条")
+    if not isinstance(description, str) or len(description.strip()) < 20:
+        raise CopyGenerationError("description 太短")
+    if not isinstance(keywords, list) or len(keywords) < 3:
+        raise CopyGenerationError("keywords 少于 3 个")
+
+    title = title.strip()
+    if len(title) > limits["title"]:
+        title = title[: limits["title"]].rstrip(" -—,，")
+    bullets = [str(item).strip() for item in bullets if str(item).strip()][: limits["bullets"]]
+    keywords = [str(item).strip().lower() for item in keywords if str(item).strip()]
+    keywords = list(dict.fromkeys(keywords))[: limits["keywords"]]
+    if len(bullets) < 3 or len(keywords) < 3:
+        raise CopyGenerationError("可用卖点或关键词不足")
+
+    combined = "\n".join([title, description, *bullets, *keywords])
+    if language in {"en", "id"} and _CJK.search(combined):
+        raise CopyGenerationError("英文/印尼语文案里出现中文")
+
+    return {
+        "title": title,
+        "bullets": bullets,
+        "description": description.strip(),
+        "keywords": keywords,
+    }
+
+
+def _post(body: dict[str, Any], settings: Any) -> dict[str, Any]:
+    url = settings.deepseek_base_url.rstrip("/") + "/chat/completions"
+    response = httpx.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {settings.deepseek_api_key}",
+            "Content-Type": "application/json",
+        },
+        json=body,
+        timeout=settings.content_timeout_seconds,
+    )
+    if response.status_code == 400 and "response_format" in body:
+        body = {k: v for k, v in body.items() if k != "response_format"}
+        response = httpx.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {settings.deepseek_api_key}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+            timeout=settings.content_timeout_seconds,
+        )
+    response.raise_for_status()
+    return response.json()
+
+
+def _message_content(payload: dict[str, Any]) -> str:
+    choices = payload.get("choices") or []
+    if not choices:
+        raise CopyGenerationError("模型没有返回 choices")
+    content = choices[0].get("message", {}).get("content", "")
+    if not isinstance(content, str) or not content.strip():
+        raise CopyGenerationError("模型返回内容为空")
+    return content
+
+
+def _cost(usage: dict[str, Any], settings: Any) -> float:
+    prompt = int(usage.get("prompt_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or 0)
+    return round(
+        prompt / 1_000_000 * settings.deepseek_input_price_cny_per_million
+        + completion / 1_000_000 * settings.deepseek_output_price_cny_per_million,
+        4,
+    )
+
+
+def generate_copy(
+    product: Product,
+    platform: str,
+    language: str,
+    variant: str,
+    sources: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    if not settings.deepseek_api_key.strip():
+        raise CopyGenerationError("DEEPSEEK_API_KEY 未配置")
+
+    limits = PLATFORM_LIMITS.get(platform, PLATFORM_LIMITS["tiktok"])
+    body: dict[str, Any] = {
+        "model": settings.deepseek_model,
+        "messages": [
+            {"role": "system", "content": "你是严谨的出海商品文案编辑，只输出 JSON。"},
+            {"role": "user", "content": _prompt(product, platform, language, variant, sources or [], limits)},
+        ],
+        "temperature": 0.6,
+        "response_format": {"type": "json_object"},
+    }
+
+    started = time.perf_counter()
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            payload = _post(body, settings)
+            copy = _normalize(_parse_json(_message_content(payload)), language, limits)
+            usage = payload.get("usage") or {}
+            return {
+                **copy,
+                "model": settings.deepseek_model,
+                "usage": usage,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "cost_cny": _cost(usage, settings),
+                "cost_note": "按 token 估算，实际以账单为准",
+            }
+        except Exception as exc:  # noqa: BLE001 - retry once, caller falls back
+            last_error = exc
+            logger.warning("DeepSeek copy attempt %s failed: %s", attempt + 1, exc)
+            if attempt == 0:
+                body["messages"][1]["content"] += "\n\n上一次输出不可用：只输出合法 JSON，字段齐全，不要解释。"
+
+    raise CopyGenerationError(f"DeepSeek 文案生成失败：{last_error}") from last_error

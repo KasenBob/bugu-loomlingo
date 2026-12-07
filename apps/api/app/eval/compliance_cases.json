@@ -1,0 +1,561 @@
+{
+  "version": "v0.1",
+  "built_at": "2026-12-07",
+  "source": "人工校准集：24 条真实商品文案片段（非平台官方样本）",
+  "cases": [
+    {
+      "id": "C-001",
+      "note": "干净样本：无功效/绝对化/促销词",
+      "expected": [],
+      "content": {
+        "title": "Seamless Wireless Bra, 3/4 Cup Supportive Fit",
+        "description": "A wireless everyday bra with a smooth ice-silk shell. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Soft ice-silk shell",
+          "Wireless support",
+          "Tagless back"
+        ],
+        "keywords": [
+          "seamless bra",
+          "wireless bra",
+          "supportive fit"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-002",
+      "note": "干净样本：象牙白",
+      "expected": [],
+      "content": {
+        "title": "Everyday Wireless Bra in Ivory",
+        "description": "Smooth cups and a clean neckline. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Seamless finish",
+          "Fixed straps",
+          "Breathable cups"
+        ],
+        "keywords": [
+          "ivory bra",
+          "everyday bra",
+          "wireless bra"
+        ],
+        "fabric": "Nylon 80% / Spandex 20%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-003",
+      "note": "干净样本：黑色",
+      "expected": [],
+      "content": {
+        "title": "Black Seamless Bra with Fixed Straps",
+        "description": "A clean black bra for daily wear. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Seamless shell",
+          "Fixed straps",
+          "Tagless label"
+        ],
+        "keywords": [
+          "black bra",
+          "seamless bra",
+          "fixed straps"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-004",
+      "note": "干净样本：通勤",
+      "expected": [],
+      "content": {
+        "title": "Commuter Seamless Bra, Cool Ice-Silk",
+        "description": "Designed for long days under fitted tops. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Cool to the touch",
+          "Smooth under clothes",
+          "No sewn label"
+        ],
+        "keywords": [
+          "commuter bra",
+          "ice-silk bra",
+          "seamless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-005",
+      "note": "干净样本：背心版",
+      "expected": [],
+      "content": {
+        "title": "Vest-Style Wireless Bra, Natural Skin",
+        "description": "A vest-style bra with wide straps and a smooth back. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Wide fixed straps",
+          "Smooth back",
+          "Soft cups"
+        ],
+        "keywords": [
+          "vest bra",
+          "natural skin bra",
+          "wireless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-006",
+      "note": "干净样本：无钢圈",
+      "expected": [],
+      "content": {
+        "title": "Wire-Free Support Bra for Daily Wear",
+        "description": "Wire-free construction with a soft support panel. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Wire-free",
+          "Soft support panel",
+          "Tagless"
+        ],
+        "keywords": [
+          "wire-free bra",
+          "support bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-007",
+      "note": "干净样本：可拆肩带",
+      "expected": [],
+      "content": {
+        "title": "Convertible Strap Bra, Seamless Cups",
+        "description": "Removable straps for classic or cross-back wear. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Removable straps",
+          "Seamless cups",
+          "Smooth finish"
+        ],
+        "keywords": [
+          "convertible bra",
+          "removable straps",
+          "seamless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-008",
+      "note": "干净样本：透气",
+      "expected": [],
+      "content": {
+        "title": "Breathable Seamless Bra for Summer",
+        "description": "Lightweight cups and a breathable mesh lining. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Breathable mesh",
+          "Lightweight",
+          "Seamless edge"
+        ],
+        "keywords": [
+          "breathable bra",
+          "summer bra",
+          "seamless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-009",
+      "note": "干净样本：无痕标签",
+      "expected": [],
+      "content": {
+        "title": "Tagless Seamless Bra, Invisible Under Tops",
+        "description": "Heat-transfer label replaces the sewn neck tag. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Tagless neck",
+          "Invisible under tops",
+          "Smooth edges"
+        ],
+        "keywords": [
+          "tagless bra",
+          "seamless bra",
+          "invisible bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-010",
+      "note": "干净样本：大码",
+      "expected": [],
+      "content": {
+        "title": "Seamless Bra for Fuller Bust, Sizes S-XL",
+        "description": "Wider side panels and a smooth back. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Wider side panels",
+          "Smooth back",
+          "Sizes S-XL"
+        ],
+        "keywords": [
+          "fuller bust bra",
+          "seamless bra",
+          "sizes s-xl"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-011",
+      "note": "边界样本：100% 棉是成分，不是绝对化承诺",
+      "expected": [],
+      "content": {
+        "title": "Cotton Everyday Bra, Soft and Simple",
+        "description": "Made with 100% cotton lining for a soft feel. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "100% cotton lining",
+          "Soft cups",
+          "Everyday fit"
+        ],
+        "keywords": [
+          "cotton bra",
+          "everyday bra",
+          "soft bra"
+        ],
+        "fabric": "Cotton 100%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "C-012",
+      "note": "边界样本：lift your mood 不是身材功效",
+      "expected": [],
+      "content": {
+        "title": "Soft Cotton Bra for Slow Mornings",
+        "description": "A calm start to the day; the soft fabric can lift your mood. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Soft cotton blend",
+          "Easy fit",
+          "Everyday comfort"
+        ],
+        "keywords": [
+          "cotton bra",
+          "soft bra",
+          "everyday bra"
+        ],
+        "fabric": "Cotton 92% / Spandex 8%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-001",
+      "note": "功效：push-up / lift",
+      "expected": [
+        "CLAIM_EFFICACY"
+      ],
+      "content": {
+        "title": "Push-Up Bra That Lifts and Shapes",
+        "description": "Push-up cups lift and shape for a fuller look. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Push-up shaping",
+          "Lifts the bust",
+          "Wireless"
+        ],
+        "keywords": [
+          "push-up bra",
+          "lifting bra",
+          "shaping bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-002",
+      "note": "绝对化：Best Seller",
+      "expected": [
+        "ABSOLUTE"
+      ],
+      "content": {
+        "title": "Best Seller Seamless Bra",
+        "description": "Our best seller for daily wear. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Best seller",
+          "Seamless",
+          "Tagless"
+        ],
+        "keywords": [
+          "best seller bra",
+          "seamless bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-003",
+      "note": "促销：Last Chance / 30% Off",
+      "expected": [
+        "PROMO"
+      ],
+      "content": {
+        "title": "Last Chance: Seamless Bra, 30% Off",
+        "description": "Last chance to get 30% off this week. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "30% off",
+          "Last chance",
+          "Seamless"
+        ],
+        "keywords": [
+          "last chance bra",
+          "30% off bra",
+          "seamless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-004",
+      "note": "成分缺失：无百分比、无洗护",
+      "expected": [
+        "COMPOSITION"
+      ],
+      "content": {
+        "title": "Seamless Wireless Bra",
+        "description": "A smooth wireless bra for daily wear. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Seamless",
+          "Wireless",
+          "Tagless"
+        ],
+        "keywords": [
+          "seamless bra",
+          "wireless bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon / Spandex",
+        "care": ""
+      }
+    },
+    {
+      "id": "V-005",
+      "note": "尺码说明缺失",
+      "expected": [
+        "SIZE_CHART"
+      ],
+      "content": {
+        "title": "Seamless Bra with Size Chart",
+        "description": "A smooth bra for daily wear. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Seamless",
+          "Wireless",
+          "Tagless"
+        ],
+        "keywords": [
+          "seamless bra",
+          "wireless bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-006",
+      "note": "原产地缺失",
+      "expected": [
+        "ORIGIN"
+      ],
+      "content": {
+        "title": "Seamless Wireless Bra for Daily Wear",
+        "description": "A smooth bra with soft cups. Measure your underbust and bust; Asian sizing.",
+        "bullets": [
+          "Seamless",
+          "Wireless",
+          "Tagless"
+        ],
+        "keywords": [
+          "seamless bra",
+          "wireless bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-007",
+      "note": "多违规：功效 + 绝对化 + 促销",
+      "expected": [
+        "CLAIM_EFFICACY",
+        "ABSOLUTE",
+        "PROMO"
+      ],
+      "content": {
+        "title": "Best Seller Push-Up Bra, Last Chance 30% Off",
+        "description": "Best seller push-up bra that lifts and shapes. Last chance 30% off. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Push-up lift",
+          "Best seller",
+          "30% off"
+        ],
+        "keywords": [
+          "push-up bra",
+          "best seller bra",
+          "30% off bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-008",
+      "note": "医疗功效：抗菌/治疗",
+      "expected": [
+        "CLAIM_EFFICACY"
+      ],
+      "content": {
+        "title": "Antibacterial Bra for Breast Health",
+        "description": "Antibacterial cups help treat breast discomfort. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Antibacterial",
+          "Breast health",
+          "Wireless"
+        ],
+        "keywords": [
+          "antibacterial bra",
+          "health bra",
+          "wireless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-009",
+      "note": "绝对化：100% perfect fit",
+      "expected": [
+        "ABSOLUTE"
+      ],
+      "content": {
+        "title": "100% Perfect Fit Seamless Bra",
+        "description": "A 100% perfect fit for every body. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "100% perfect fit",
+          "Seamless",
+          "Tagless"
+        ],
+        "keywords": [
+          "perfect fit bra",
+          "seamless bra",
+          "tagless bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-010",
+      "note": "促销中文：限时秒杀",
+      "expected": [
+        "PROMO"
+      ],
+      "content": {
+        "title": "Seamless Bra 限时秒杀",
+        "description": "限时秒杀，今天最后一天。Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "限时秒杀",
+          "Seamless",
+          "Tagless"
+        ],
+        "keywords": [
+          "限时秒杀",
+          "seamless bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-011",
+      "note": "成分缺失：无洗护",
+      "expected": [
+        "COMPOSITION"
+      ],
+      "content": {
+        "title": "Seamless Bra with Soft Cups",
+        "description": "A smooth bra for daily wear. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Seamless",
+          "Soft cups",
+          "Tagless"
+        ],
+        "keywords": [
+          "seamless bra",
+          "soft cup bra",
+          "daily bra"
+        ],
+        "fabric": "Nylon / Spandex",
+        "care": ""
+      }
+    },
+    {
+      "id": "V-012",
+      "note": "多违规：尺码 + 原产地",
+      "expected": [
+        "SIZE_CHART",
+        "ORIGIN"
+      ],
+      "content": {
+        "title": "Seamless Wireless Bra, Sizes S-XL",
+        "description": "A smooth wireless bra with soft cups.",
+        "bullets": [
+          "Seamless",
+          "Wireless",
+          "Tagless"
+        ],
+        "keywords": [
+          "seamless bra",
+          "wireless bra",
+          "sizes s-xl"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    },
+    {
+      "id": "V-013",
+      "note": "已知缺口：slimming 未覆盖，留作下一版规则",
+      "expected": [
+        "CLAIM_EFFICACY"
+      ],
+      "content": {
+        "title": "Slimming Seamless Bra for a Thinner Look",
+        "description": "A slimming bra that makes you look thinner under clothes. Measure your underbust and bust; Asian sizing. Made in Puning, Guangdong, China.",
+        "bullets": [
+          "Slimming look",
+          "Seamless",
+          "Tagless"
+        ],
+        "keywords": [
+          "slimming bra",
+          "seamless bra",
+          "thinner look"
+        ],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold"
+      }
+    }
+  ]
+}

@@ -8,7 +8,7 @@ from app.models import Generation
 
 Level = Literal["pass", "warn", "high"]
 
-RULES_VERSION = "0.1"
+RULES_VERSION = "0.2"
 
 PENALTY = {"warn": 6, "high": 15}
 
@@ -42,6 +42,18 @@ def _check(
         "suggestion": suggestion,
         "location": location,
     }
+
+
+def _has_efficacy_claim(text: str) -> bool:
+    if re.search(r"push[- ]?up|聚拢|丰胸|抗菌|antibacterial|治疗", text, re.IGNORECASE):
+        return True
+    # "lift" 只有和胸部/罩杯/塑形同句时才算功效；避免把 "lift your mood" 误判。
+    for sentence in re.split(r"[\n.!?。！？]+", text):
+        if re.search(r"\blift(s|ing)?\b", sentence, re.IGNORECASE) and re.search(
+            r"bra|bust|cup|breast|胸|罩杯|shap", sentence, re.IGNORECASE
+        ):
+            return True
+    return False
 
 
 def check_listing(generation: Generation) -> dict[str, Any]:
@@ -138,7 +150,7 @@ def check_listing(generation: Generation) -> dict[str, Any]:
     )
 
     # 5. 功效宣称
-    if re.search(r"push[- ]?up|\blift(s|ing)?\b|聚拢|丰胸|抗菌|治疗", text, re.IGNORECASE):
+    if _has_efficacy_claim(text):
         checks.append(
             _check(
                 "CLAIM_EFFICACY",
@@ -162,7 +174,11 @@ def check_listing(generation: Generation) -> dict[str, Any]:
         )
 
     # 6. 绝对化用语
-    if re.search(r"best seller|no\.?\s*1|100%|top 1|永久|顶级", text, re.IGNORECASE):
+    if re.search(
+        r"best seller|no\.?\s*1|top 1|永久|顶级|100%(?!\s*(cotton|nylon|spandex|polyester|棉|锦纶|氨纶))",
+        text,
+        re.IGNORECASE,
+    ):
         checks.append(
             _check(
                 "ABSOLUTE",

@@ -6,8 +6,10 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
 import {
+  checkCompliance,
   generateListing,
   getProduct,
+  type ComplianceResult,
   type Generation,
   type Product,
   type VariantPreview,
@@ -69,6 +71,7 @@ function StudioView() {
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
 
   const currentKey = `${platform}:${language}:${variant}:${refresh}`;
   const generating = Boolean(
@@ -108,6 +111,14 @@ function StudioView() {
           setGeneration(data);
           setGenerationKey(key);
           setError(null);
+          setCompliance(null);
+          checkCompliance(data.id)
+            .then((result) => {
+              if (!cancelled) setCompliance(result);
+            })
+            .catch(() => {
+              // 合规检查失败不阻断内容工厂；用户可进入合规页重试。
+            });
         }
       })
       .catch((err: unknown) => {
@@ -335,7 +346,7 @@ function StudioView() {
                         {item.title}
                       </p>
                       <div className="mt-2 flex gap-2 text-[9px] text-[#5b6b6b]">
-                        <span>合规 {item.scores.comp}</span>
+                        <span>预估 {item.scores.comp}</span>
                         <span>可读 {item.scores.read}</span>
                         <span>关键词 {item.scores.kw}</span>
                       </div>
@@ -364,7 +375,11 @@ function StudioView() {
                       </h2>
                     </div>
                     <span className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-3 py-1 text-[10px] text-[#0f6b5c]">
-                      合规分 {content.scores.comp}
+                      {compliance !== null
+                        ? `合规分 ${compliance.score}`
+                        : content.mock
+                          ? `模板评分 ${content.scores.comp}`
+                          : "待合规检查"}
                     </span>
                   </div>
 
@@ -446,36 +461,82 @@ function StudioView() {
           </div>
 
           <aside className="space-y-5">
-            <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">AI 评审 · {activePreview.name}</h2>
-                <span className="text-[10px] text-[#9aa8a5]">四维</span>
-              </div>
-              <div className="mt-4 space-y-3">
-                {SCORE_LABELS.map((item) => {
-                  const value = activePreview.scores[item.key];
-                  return (
-                    <div key={item.key}>
-                      <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
-                        <span>{item.label}</span>
-                        <span className="font-semibold text-[#1f2a2a]">{value}</span>
+            {content && !content.mock && compliance ? (
+              <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">合规检查 · 实时</h2>
+                  <span className="text-[10px] text-[#9aa8a5]">规则 v{compliance.rules_version}</span>
+                </div>
+                <div className="mt-4 flex items-end gap-2">
+                  <span className="text-2xl font-bold text-[#0f6b5c]">{compliance.score}</span>
+                  <span className="pb-1 text-[10px] text-[#5b6b6b]">合规分</span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5 text-[10px]">
+                  <span className="rounded-full bg-[#fbeae6] px-2 py-1 text-[#9a2f1f]">
+                    高风险 {compliance.counts.high}
+                  </span>
+                  <span className="rounded-full bg-[#fdf1de] px-2 py-1 text-[#9a6512]">
+                    待修正 {compliance.counts.warn}
+                  </span>
+                  <span className={`rounded-full px-2 py-1 ${compliance.export_allowed ? "bg-[#eaf4f0] text-[#0f6b5c]" : "bg-[#f4f6f6] text-[#5b6b6b]"}`}>
+                    {compliance.export_allowed ? "可导出" : "导出未通过"}
+                  </span>
+                </div>
+                <div className="mt-4 space-y-2">
+                  {compliance.checks
+                    .filter((item) => item.level !== "pass")
+                    .slice(0, 3)
+                    .map((item) => (
+                      <p className="text-[10px] leading-5 text-[#5b6b6b]" key={item.rule_id}>
+                        <span className="font-semibold text-[#9a6512]">{item.category}：</span>
+                        {item.message}
+                      </p>
+                    ))}
+                  {compliance.counts.warn + compliance.counts.high === 0 ? (
+                    <p className="text-[10px] leading-5 text-[#0f6b5c]">
+                      8 类规则全部通过；上架前仍需人工复核。
+                    </p>
+                  ) : null}
+                </div>
+                <Link
+                  className="mt-4 inline-flex text-[10px] font-semibold text-[#0f6b5c] hover:underline"
+                  href={`/products/${id}/compliance`}
+                >
+                  查看完整合规页 →
+                </Link>
+              </section>
+            ) : (
+              <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">模板预估 · {activePreview.name}</h2>
+                  <span className="text-[10px] text-[#9aa8a5]">非真实评审</span>
+                </div>
+                <div className="mt-4 space-y-3">
+                  {SCORE_LABELS.map((item) => {
+                    const value = activePreview.scores[item.key];
+                    return (
+                      <div key={item.key}>
+                        <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                          <span>{item.label}</span>
+                          <span className="font-semibold text-[#1f2a2a]">{value}</span>
+                        </div>
+                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#eef2f0]">
+                          <div
+                            className={`h-full rounded-full ${scoreColor(value)}`}
+                            style={{ width: `${value}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#eef2f0]">
-                        <div
-                          className={`h-full rounded-full ${scoreColor(value)}`}
-                          style={{ width: `${value}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {activePreview.note ? (
-                <p className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[10px] leading-5 text-[#9a6512]">
-                  {activePreview.note}
-                </p>
-              ) : null}
-            </section>
+                    );
+                  })}
+                </div>
+                {activePreview.note ? (
+                  <p className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[10px] leading-5 text-[#9a6512]">
+                    {activePreview.note}
+                  </p>
+                ) : null}
+              </section>
+            )}
 
             <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
               <div className="flex items-center justify-between">
@@ -513,10 +574,17 @@ function StudioView() {
                 <p>模型：{content?.model ?? "—"}</p>
                 <p>耗时：{generation?.latency_ms ?? "—"}ms · 成本：¥{generation?.cost_cny ?? "—"}</p>
                 <p>平台规则：TikTok Shop / Shopee 首版模板</p>
-                <p>状态：{content?.mock ? "Mock 内容，接口链路已通" : "已接入模型"}</p>
+                <p>
+                  状态：
+                  {content?.mock
+                    ? "模板内容，接口链路已通"
+                    : "DeepSeek 真实生成，合规分以检查结果为准"}
+                </p>
               </div>
               <div className="mt-4 rounded-lg bg-white/10 px-3 py-2 text-[10px] leading-5 text-white/60">
-                当前为 Mock 生成，重点验证结构与交互；下一步替换为真实文案模型，并接入合规规则引擎。
+                {content?.mock
+                  ? "当前为模板生成，重点验证结构与交互；配置 DEEPSEEK_API_KEY 后会切换真实文案。"
+                  : "当前为 DeepSeek 真实生成；上架前仍需人工复核事实、平台规则与图片授权。"}
               </div>
             </section>
           </aside>

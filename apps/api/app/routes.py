@@ -145,8 +145,8 @@ def generate_listing(
         variant=payload.variant,
         content=content,
         compliance_score=content["scores"]["comp"],
-        cost_cny=0.42,
-        latency_ms=1840,
+        cost_cny=float(content.get("cost_cny") or 0.0),
+        latency_ms=int(content.get("latency_ms") or 0),
     )
     db.add(generation)
     db.commit()
@@ -210,6 +210,16 @@ def export_generation(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
+    check = check_listing(snapshot)
+    if not check["export_allowed"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "合规未通过，无法导出素材包；请先修正风险项。",
+                "score": check["score"],
+                "counts": check["counts"],
+            },
+        )
     data, filename = build_export(snapshot, product)
     return Response(
         content=data,

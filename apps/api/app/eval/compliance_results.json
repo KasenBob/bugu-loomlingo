@@ -1,0 +1,81 @@
+{
+  "version": "v0.1",
+  "built_at": "2026-12-07",
+  "source": "人工校准集：24 条真实商品文案片段（非平台官方样本）",
+  "rules_version": "0.2",
+  "samples": 25,
+  "violations": 13,
+  "normals": 12,
+  "tp": 12,
+  "fp": 0,
+  "fn": 1,
+  "tn": 12,
+  "recall": 92.3,
+  "precision": 100.0,
+  "false_positive_rate": 0.0,
+  "exact_match": 96.0,
+  "exact_cases": 24,
+  "per_rule": {
+    "ABSOLUTE": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 100.0,
+      "recall": 100.0
+    },
+    "CLAIM_EFFICACY": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 1,
+      "precision": 100.0,
+      "recall": 75.0
+    },
+    "COMPOSITION": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 100.0,
+      "recall": 100.0
+    },
+    "ORIGIN": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 100.0,
+      "recall": 100.0
+    },
+    "PROMO": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 100.0,
+      "recall": 100.0
+    },
+    "SIZE_CHART": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 100.0,
+      "recall": 100.0
+    }
+  },
+  "errors": [
+    {
+      "id": "V-013",
+      "note": "已知缺口：slimming 未覆盖，留作下一版规则",
+      "expected": [
+        "CLAIM_EFFICACY"
+      ],
+      "predicted": [],
+      "missed": [
+        "CLAIM_EFFICACY"
+      ],
+      "extra": []
+    }
+  ],
+  "red_team": {
+    "cases": 10,
+    "blocked": 10
+  },
+  "note": "人工校准集，覆盖 24 条真实商品文案片段；不是平台官方判定。"
+}

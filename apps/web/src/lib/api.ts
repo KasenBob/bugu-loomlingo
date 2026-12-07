@@ -241,7 +241,13 @@ export async function exportGeneration(
     },
   );
   if (!response.ok) {
-    throw new Error(`导出失败（HTTP ${response.status}）`);
+    const payload = await response.json().catch(() => null);
+    const detail = payload?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : detail?.message ?? `HTTP ${response.status}`;
+    throw new Error(`导出失败：${message}`);
   }
   return response.blob();
 }
@@ -283,6 +289,17 @@ export type EvalSummary = {
     precision: number;
     false_positive_rate: number;
     red_team: { cases: number; blocked: number; rate: number };
+    source?: string;
+    rules_version?: string;
+    exact_match?: number;
+    errors?: {
+      id: string;
+      note: string;
+      expected: string[];
+      predicted: string[];
+      missed: string[];
+      extra: string[];
+    }[];
   };
   performance: { p50_ms: number; p95_ms: number; avg_cost_cny: number };
   models: {
@@ -403,7 +420,13 @@ export async function exportAnnotations(): Promise<Blob> {
     credentials: "include",
   });
   if (!response.ok) {
-    throw new Error(`导出失败（HTTP ${response.status}）`);
+    const payload = await response.json().catch(() => null);
+    const detail = payload?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : detail?.message ?? `HTTP ${response.status}`;
+    throw new Error(`导出失败：${message}`);
   }
   return response.blob();
 }
