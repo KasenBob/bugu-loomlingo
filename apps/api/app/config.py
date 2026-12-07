@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     dashscope_api_key: str = ""
     deepseek_api_key: str = ""
 
+    # vision: "mock" keeps the demo offline; "qwen" calls DashScope Qwen-VL.
+    vision_mode: str = "mock"
+    qwen_vl_model: str = "qwen-vl-max"
+    qwen_vl_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    vision_timeout_seconds: int = 60
+
     model_config = SettingsConfigDict(
         env_file=("../../.env", ".env"),
         env_file_encoding="utf-8",

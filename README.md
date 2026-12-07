@@ -81,13 +81,46 @@ pnpm dev
 - [x] FastAPI + Postgres/pgvector 健康检查
 - [x] 本地 Docker 开发库
 - [x] 上传样衣
-- [x] 多模态识别（8 属性，当前为 Mock）
+- [x] 多模态识别（8 属性，支持 Mock / Qwen-VL，默认 Mock）
 - [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
 - [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
 - [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版，当前 Mock）
 - [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
+
+## 接入 Qwen-VL
+
+识别服务已经写好双模式适配，默认 `mock`，填 Key 后切 `qwen` 即可。
+
+1. 打开阿里云百炼 / DashScope，创建 API Key，确认已开通 Qwen-VL 模型。
+2. 在根目录 `.env` 填：
+
+```bash
+DASHSCOPE_API_KEY=sk-你的Key
+VISION_MODE=qwen
+QWEN_VL_MODEL=qwen-vl-max
+# 可选：qwen-vl-plus / qwen2.5-vl-72b-instruct
+```
+
+3. 重启后端（`uv run uvicorn ...`），调用识别：
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
+```
+
+4. 返回里看两个字段：
+
+- `attributes.mock=false`、`attributes.model=qwen-vl-max`：调用成功
+- `attributes.mock=true`、`attributes.fallback_reason=...`：调用失败，已自动回退 Mock
+
+实现细节：
+
+- `apps/api/app/services/recognition.py` 的 `recognize_with_qwen()`。
+- 本地 `/media/...` 图会转成 base64，不需要公网图片 URL；上传图会先缩到 1280px、压成 JPEG，控制请求体积。
+- 模型输出先解析 JSON，失败重试一次，再失败回退 Mock；页面会显示回退原因。
+- 单张图约 1–3 秒；Qwen-VL 按 token 计费，先拿 20 张跑通，不要一次跑 200 张。
+- 识别结果仍写入 `products.attributes`，后续内容工厂/合规/导出不变。
 
 ## 部署
 

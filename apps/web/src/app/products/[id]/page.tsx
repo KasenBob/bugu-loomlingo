@@ -315,7 +315,9 @@ function ProductView() {
 
             <div className="mt-5 rounded-xl border border-[#eef2f0] bg-[#f7faf9] px-4 py-3 text-[11px] leading-5 text-[#5b6b6b]">
               {recognition?.mock
-                ? "当前为 Mock 识别结果：接口、数据结构和页面链路已通；下一步替换为真实多模态模型，并加入置信度校准。"
+                ? recognition.fallback_reason
+                  ? `Qwen-VL 调用失败，已回退 Mock：${recognition.fallback_reason}`
+                  : "当前为 Mock 识别结果：接口、数据结构和页面链路已通；下一步替换为真实多模态模型，并加入置信度校准。"
                 : "识别结果已写入 products.attributes；修改属性后会进入待标注队列。"}
             </div>
           </section>

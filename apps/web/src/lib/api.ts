@@ -14,6 +14,7 @@ export type Recognition = {
   image_url?: string;
   latency_ms: number;
   overall_confidence: number;
+  fallback_reason?: string;
 };
 
 export type Product = {
