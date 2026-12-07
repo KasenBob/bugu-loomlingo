@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,9 +8,11 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.auth import get_current_user, require_roles
 from app.config import get_settings
 from app.db import get_db
-from app.models import Annotation, Generation, Product
+from app.eval.service import get_eval_summary
+from app.models import Annotation, Generation, Product, User
 from app.schemas import (
     AnnotationOut,
     AnnotationQueueItem,
@@ -28,6 +30,7 @@ from app.schemas import (
 )
 from app.services.annotation import (
     ANNOTATION_FIELDS,
+    AnnotationPermissionError,
     normalize_labels,
     progress,
     submitted_jsonl,
@@ -35,7 +38,6 @@ from app.services.annotation import (
     validate_for_submit,
 )
 from app.services.compliance import check_listing
-from app.eval.service import get_eval_summary
 from app.services.content import build_listing
 from app.services.export import build_export
 from app.services.recognition import recognize
@@ -231,18 +233,22 @@ def knowledge_search(q: str, limit: int = 4, db: Session = Depends(get_db)) -> d
 
 
 @router.get("/annotations/fields")
-def annotation_fields() -> dict:
+def annotation_fields(_: User = Depends(get_current_user)) -> dict:
     return {"fields": ANNOTATION_FIELDS}
 
 
 @router.get("/annotations/stats", response_model=AnnotationStats)
-def annotation_stats(db: Session = Depends(get_db)) -> AnnotationStats:
+def annotation_stats(
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AnnotationStats:
     total = db.query(Product).count()
     submitted = db.query(Annotation).filter(Annotation.status == "submitted").count()
     reviewed = db.query(Annotation).filter(Annotation.status == "reviewed").count()
     draft = (
         db.query(Annotation).filter(Annotation.status == "draft").count()
-        + db.query(Product).outerjoin(Annotation, Annotation.product_id == Product.id)
+        + db.query(Product)
+        .outerjoin(Annotation, Annotation.product_id == Product.id)
         .filter(Annotation.id.is_(None))
         .count()
     )
@@ -259,23 +265,49 @@ def annotation_stats(db: Session = Depends(get_db)) -> AnnotationStats:
 def annotation_queue(
     status: str = "all",
     limit: int = 100,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     query = db.query(Product, Annotation).outerjoin(
         Annotation, Annotation.product_id == Product.id
     )
-    if status == "pending":
-        query = query.filter(or_(Annotation.id.is_(None), Annotation.status == "draft"))
-    elif status in {"draft", "submitted", "reviewed"}:
-        query = query.filter(Annotation.status == status)
-    rows = query.order_by(Product.created_at.desc()).limit(max(1, min(limit, 200))).all()
+
+    if user.role == "labeler":
+        # Unannotated tasks plus the labeler's own tasks.
+        query = query.filter(
+            or_(Annotation.id.is_(None), Annotation.labeler_id == user.id)
+        )
+    elif user.role == "reviewer":
+        # Reviewers work on submitted items; reviewed is history.
+        if status in {"pending", "draft", "submitted"}:
+            query = query.filter(Annotation.status == "submitted")
+        elif status == "reviewed":
+            query = query.filter(Annotation.status == "reviewed")
+        else:
+            query = query.filter(Annotation.status.in_(("submitted", "reviewed")))
+
+    if user.role != "reviewer":
+        if status == "pending":
+            query = query.filter(
+                or_(Annotation.id.is_(None), Annotation.status == "draft")
+            )
+        elif status in {"draft", "submitted", "reviewed"}:
+            query = query.filter(Annotation.status == status)
+
+    rows = (
+        query.order_by(Product.created_at.desc())
+        .limit(max(1, min(limit, 200)))
+        .all()
+    )
 
     items: list[dict] = []
     for product, annotation in rows:
         items.append(
             {
                 "product": ProductOut.model_validate(product),
-                "annotation": AnnotationOut.model_validate(annotation) if annotation else None,
+                "annotation": AnnotationOut.model_validate(annotation)
+                if annotation
+                else None,
                 "progress": progress(annotation.labels) if annotation else 0,
             }
         )
@@ -283,7 +315,10 @@ def annotation_queue(
 
 
 @router.get("/annotations/export")
-def annotation_export(db: Session = Depends(get_db)) -> Response:
+def annotation_export(
+    _: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+) -> Response:
     data = submitted_jsonl(db)
     count = data.count("\n")
     return Response(
@@ -297,13 +332,28 @@ def annotation_export(db: Session = Depends(get_db)) -> Response:
 
 
 @router.get("/annotations/{product_id}")
-def get_annotation(product_id: str, db: Session = Depends(get_db)) -> dict:
+def get_annotation(
+    product_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     annotation = (
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
     )
+
+    if annotation is not None:
+        if (
+            user.role == "labeler"
+            and annotation.labeler_id is not None
+            and annotation.labeler_id != user.id
+        ):
+            raise HTTPException(status_code=403, detail="只能查看自己标注的样本")
+        if user.role == "reviewer" and annotation.status not in {"submitted", "reviewed"}:
+            raise HTTPException(status_code=403, detail="该样本尚未提交复核")
+
     return {
         "product": ProductOut.model_validate(product),
         "annotation": AnnotationOut.model_validate(annotation) if annotation else None,
@@ -315,30 +365,7 @@ def get_annotation(product_id: str, db: Session = Depends(get_db)) -> dict:
 def save_annotation(
     product_id: str,
     payload: AnnotationSave,
-    db: Session = Depends(get_db),
-) -> Annotation:
-    product = db.get(Product, product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    annotation = upsert_annotation(
-        db,
-        product,
-        labeler=payload.labeler,
-        labels=payload.labels,
-        notes=payload.notes,
-    )
-    if annotation.status in {"submitted", "reviewed"}:
-        annotation.status = "draft"
-        annotation.reviewer = None
-        db.commit()
-        db.refresh(annotation)
-    return annotation
-
-
-@router.post("/annotations/{product_id}/submit", response_model=AnnotationOut)
-def submit_annotation(
-    product_id: str,
-    payload: AnnotationSubmit,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Annotation:
     product = db.get(Product, product_id)
@@ -348,20 +375,68 @@ def submit_annotation(
     annotation = (
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
     )
-    if annotation is None:
+    if annotation is not None and annotation.status in {"submitted", "reviewed"}:
+        raise HTTPException(status_code=409, detail="已提交或已复核的样本不能直接修改")
+
+    try:
         annotation = upsert_annotation(
             db,
             product,
-            labeler=payload.labeler,
+            user=user,
             labels=payload.labels,
             notes=payload.notes,
         )
-    else:
-        annotation.labeler = payload.labeler
+    except AnnotationPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if annotation.status == "rejected":
+        annotation.status = "draft"
+        annotation.reviewer = None
+        annotation.reviewer_id = None
+        annotation.review_note = None
+        annotation.reviewed_at = None
+        db.commit()
+        db.refresh(annotation)
+    return annotation
+
+
+@router.post("/annotations/{product_id}/submit", response_model=AnnotationOut)
+def submit_annotation(
+    product_id: str,
+    payload: AnnotationSubmit,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Annotation:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    annotation = (
+        db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
+    )
+    if annotation is not None:
+        if annotation.labeler_id != user.id and user.role != "admin":
+            raise HTTPException(status_code=403, detail="只能提交自己标注的样本")
+        if annotation.status in {"submitted", "reviewed"}:
+            raise HTTPException(status_code=409, detail="该样本已提交，无需重复提交")
         if payload.labels:
             annotation.labels = normalize_labels(payload.labels)
         if payload.notes is not None:
             annotation.notes = payload.notes
+        if annotation.labeler_id is None:
+            annotation.labeler_id = user.id
+            annotation.labeler = user.display_name
+    else:
+        # Build the row in this transaction; do not commit before validation.
+        annotation = Annotation(
+            id=str(uuid4()),
+            product_id=product.id,
+            labels=normalize_labels(payload.labels),
+            notes=payload.notes,
+            labeler=user.display_name,
+            labeler_id=user.id,
+        )
+        db.add(annotation)
 
     missing = validate_for_submit(annotation.labels)
     if missing:
@@ -373,6 +448,10 @@ def submit_annotation(
 
     annotation.labels = normalize_labels(annotation.labels)
     annotation.status = "submitted"
+    annotation.reviewer = None
+    annotation.reviewer_id = None
+    annotation.review_note = None
+    annotation.reviewed_at = None
     product.status = "annotated"
     db.commit()
     db.refresh(annotation)
@@ -383,6 +462,7 @@ def submit_annotation(
 def review_annotation(
     product_id: str,
     payload: AnnotationReview,
+    user: User = Depends(require_roles("reviewer", "admin")),
     db: Session = Depends(get_db),
 ) -> Annotation:
     annotation = (
@@ -392,8 +472,16 @@ def review_annotation(
         raise HTTPException(status_code=404, detail="标注记录不存在")
     if annotation.status != "submitted":
         raise HTTPException(status_code=409, detail="只有已提交的标注可以复核")
-    annotation.reviewer = payload.reviewer
-    annotation.status = "reviewed"
+    if annotation.labeler_id == user.id:
+        raise HTTPException(status_code=403, detail="不能复核自己标注的样本")
+    if payload.decision == "rejected" and not (payload.note or "").strip():
+        raise HTTPException(status_code=422, detail="驳回必须填写原因")
+
+    annotation.reviewer = user.display_name
+    annotation.reviewer_id = user.id
+    annotation.review_note = payload.note
+    annotation.reviewed_at = datetime.now(UTC)
+    annotation.status = payload.decision
     db.commit()
     db.refresh(annotation)
     return annotation

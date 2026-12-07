@@ -5,7 +5,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -239,7 +239,7 @@ def build_export(generation: Generation, product: Product) -> tuple[bytes, str]:
     manifest = {
         "app": "布谷织译",
         "version": "0.1.0",
-        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "exported_at": datetime.now(UTC).isoformat(),
         "product": {
             "id": product.id,
             "sku": product.sku,

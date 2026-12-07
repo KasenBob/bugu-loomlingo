@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
+import { useAuth } from "@/components/auth-provider";
 import {
-  ANNOTATION_EXPORT_URL,
   API_BASE,
   createProduct,
+  exportAnnotations,
   getAnnotationQueue,
   getAnnotationStats,
   uploadImage,
@@ -29,6 +30,9 @@ function statusOf(item: AnnotationQueueItem) {
   if (item.annotation.status === "submitted") {
     return { label: "已提交", className: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" };
   }
+  if (item.annotation.status === "rejected") {
+    return { label: "已驳回", className: "border-[#f0c9c0] bg-[#fdf0ed] text-[#a4452e]" };
+  }
   return { label: "已复核", className: "border-[#cfe0da] bg-[#e8f1ee] text-[#0f6b5c]" };
 }
 
@@ -39,22 +43,22 @@ function imageSrc(url: string | null) {
 
 export default function LabelPage() {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const { user, loading, canReview } = useAuth();
   const [items, setItems] = useState<AnnotationQueueItem[]>([]);
   const [stats, setStats] = useState<AnnotationStats | null>(null);
-  const [labeler, setLabeler] = useState("学生A");
   const [filter, setFilter] = useState("pending");
   const [uploading, setUploading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (!user) return;
     let cancelled = false;
     Promise.all([getAnnotationQueue(filter), getAnnotationStats()])
       .then(([queue, nextStats]) => {
         if (cancelled) return;
         setItems(queue);
         setStats(nextStats);
-        const saved = window.localStorage.getItem("bugu-labeler");
-        if (saved) setLabeler(saved);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "加载标注队列失败");
@@ -62,7 +66,7 @@ export default function LabelPage() {
     return () => {
       cancelled = true;
     };
-  }, [filter]);
+  }, [filter, user]);
 
   async function refresh() {
     const [queue, nextStats] = await Promise.all([
@@ -95,9 +99,48 @@ export default function LabelPage() {
     }
   }
 
-  function rememberLabeler(value: string) {
-    setLabeler(value);
-    window.localStorage.setItem("bugu-labeler", value);
+  async function handleExport() {
+    setExporting(true);
+    setError("");
+    try {
+      const blob = await exportAnnotations();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "bugu-annotations.jsonl";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导出失败");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">加载中…</div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <h1 className="text-xl font-bold">请先登录</h1>
+          <p className="mt-2 text-sm text-[#5b6b6b]">
+            标注和复核都需要账号；请用老师分配的账号登录。
+          </p>
+          <Link className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline" href="/login">
+            去登录 →
+          </Link>
+        </div>
+      </main>
+    );
   }
 
   return (
@@ -115,21 +158,22 @@ export default function LabelPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 rounded-lg border border-[#d9e2e0] bg-white px-3 py-2 text-xs">
-              标注员
-              <input
-                className="w-24 bg-transparent font-medium outline-none"
-                value={labeler}
-                onChange={(event) => rememberLabeler(event.target.value)}
-                placeholder="姓名"
-              />
-            </label>
-            <a
-              className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
-              href={ANNOTATION_EXPORT_URL}
-            >
-              导出 JSONL
-            </a>
+            <span className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-2 text-xs">
+              {user.display_name}
+              <span className="ml-2 text-[10px] text-[#8a9a9a]">
+                {user.role === "admin" ? "管理员" : user.role === "reviewer" ? "复核员" : "标注员"}
+              </span>
+            </span>
+            {canReview ? (
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-60"
+                disabled={exporting}
+                onClick={() => void handleExport()}
+                type="button"
+              >
+                {exporting ? "导出中…" : "导出 JSONL"}
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -182,7 +226,14 @@ export default function LabelPage() {
         ) : null}
 
         <div className="mt-6 flex flex-wrap gap-2">
-          {FILTERS.map((item) => (
+          {(canReview
+            ? [
+                { key: "pending", label: "待复核" },
+                { key: "reviewed", label: "已复核" },
+                { key: "all", label: "全部" },
+              ]
+            : FILTERS
+          ).map((item) => (
             <button
               className={`rounded-full border px-4 py-1.5 text-xs font-medium ${
                 filter === item.key

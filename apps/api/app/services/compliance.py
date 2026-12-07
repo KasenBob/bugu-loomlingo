@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from app.models import Generation
@@ -235,5 +235,5 @@ def check_listing(generation: Generation) -> dict[str, Any]:
         "counts": counts,
         "checks": checks,
         "rules_version": RULES_VERSION,
-        "checked_at": datetime.now(timezone.utc),
+        "checked_at": datetime.now(UTC),
     }

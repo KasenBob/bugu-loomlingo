@@ -5,8 +5,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import ensure_admin
+from app.auth_routes import auth_router, users_router
 from app.config import get_settings
-from app.db import check_db, init_db
+from app.db import SessionLocal, check_db, init_db
 from app.routes import router
 from app.schemas import HealthResponse
 
@@ -19,6 +21,8 @@ async def lifespan(_: FastAPI):
     if settings.app_env == "development":
         try:
             init_db()
+            with SessionLocal() as db:
+                ensure_admin(db)
         except Exception as exc:  # DB may not be up yet; /health will report it.
             print(f"[startup] init_db skipped: {exc}")
     yield
@@ -37,6 +41,8 @@ app.add_middleware(
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=settings.storage_dir), name="media")
 app.include_router(router)
+app.include_router(auth_router)
+app.include_router(users_router)
 
 
 def _health() -> HealthResponse:

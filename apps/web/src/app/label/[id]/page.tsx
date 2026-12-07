@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
+import { useAuth } from "@/components/auth-provider";
 import {
   API_BASE,
   getAnnotation,
@@ -29,13 +30,13 @@ function splitPoints(value: string | undefined) {
 function LabelDetailView() {
   const params = useParams<{ id: string }>();
   const productId = params.id;
+  const { user, loading: authLoading, canReview, isAdmin } = useAuth();
   const [product, setProduct] = useState<Product | null>(null);
   const [annotation, setAnnotation] = useState<AnnotationRecord | null>(null);
   const [fields, setFields] = useState<AnnotationField[]>([]);
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
-  const [labeler, setLabeler] = useState("学生A");
-  const [reviewer, setReviewer] = useState("教师");
+  const [reviewNote, setReviewNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -51,8 +52,6 @@ function LabelDetailView() {
         setLabels(detail.annotation?.labels ?? {});
         setNotes(detail.annotation?.notes ?? "");
         setFields(fieldData.fields);
-        const saved = window.localStorage.getItem("bugu-labeler");
-        if (saved) setLabeler(saved);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "加载标注任务失败");
@@ -81,16 +80,12 @@ function LabelDetailView() {
     setField("selling_points", next.join(" / "));
   }
 
-  function rememberLabeler(value: string) {
-    setLabeler(value);
-    window.localStorage.setItem("bugu-labeler", value);
-  }
 
   async function handleSave() {
     setSaving(true);
     setError("");
     try {
-      const saved = await saveAnnotation(productId, { labeler, labels, notes });
+      const saved = await saveAnnotation(productId, { labels, notes });
       setAnnotation(saved);
       setMessage("草稿已保存");
     } catch (err) {
@@ -104,7 +99,7 @@ function LabelDetailView() {
     setSaving(true);
     setError("");
     try {
-      const saved = await submitAnnotation(productId, { labeler, labels, notes });
+      const saved = await submitAnnotation(productId, { labels, notes });
       setAnnotation(saved);
       setMessage("已提交，等待复核");
     } catch (err) {
@@ -114,13 +109,16 @@ function LabelDetailView() {
     }
   }
 
-  async function handleReview() {
+  async function handleReview(decision: "reviewed" | "rejected") {
     setSaving(true);
     setError("");
     try {
-      const saved = await reviewAnnotation(productId, reviewer);
+      const saved = await reviewAnnotation(productId, {
+        decision,
+        note: reviewNote || undefined,
+      });
       setAnnotation(saved);
-      setMessage("复核通过，可用于评测");
+      setMessage(decision === "reviewed" ? "复核通过，可用于评测" : "已驳回，标注员可修改后重新提交");
     } catch (err) {
       setError(err instanceof Error ? err.message : "复核失败");
     } finally {
@@ -128,11 +126,26 @@ function LabelDetailView() {
     }
   }
 
-  if (loading) {
+  if (loading || authLoading) {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">
         <SiteHeader />
         <div className="mx-auto max-w-6xl px-6 py-20 text-sm text-[#5b6b6b]">加载中...</div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <h1 className="text-xl font-bold">请先登录</h1>
+          <p className="mt-2 text-sm text-[#5b6b6b]">请用老师分配的账号登录后再标注或复核。</p>
+          <Link className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline" href="/login">
+            去登录 →
+          </Link>
+        </div>
       </main>
     );
   }
@@ -149,6 +162,15 @@ function LabelDetailView() {
   }
 
   const src = imageSrc(product.image_url);
+  const editable =
+    status !== "submitted" &&
+    status !== "reviewed" &&
+    (user.role !== "reviewer" || isAdmin) &&
+    (annotation?.labeler_id == null || annotation.labeler_id === user.id || isAdmin);
+  const canReviewThis =
+    canReview &&
+    status === "submitted" &&
+    annotation?.labeler_id !== user.id;
 
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
@@ -175,10 +197,18 @@ function LabelDetailView() {
                   ? "border-[#cfe0da] bg-[#e8f1ee] text-[#0f6b5c]"
                   : status === "submitted"
                     ? "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
-                    : "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]"
+                    : status === "rejected"
+                      ? "border-[#f0c9c0] bg-[#fdf0ed] text-[#a4452e]"
+                      : "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]"
               }`}
             >
-              {status === "reviewed" ? "已复核" : status === "submitted" ? "已提交" : "待标注"}
+              {status === "reviewed"
+                ? "已复核"
+                : status === "submitted"
+                  ? "已提交"
+                  : status === "rejected"
+                    ? "已驳回"
+                    : "待标注"}
             </span>
           </div>
         </div>
@@ -214,7 +244,15 @@ function LabelDetailView() {
                 </div>
                 <div className="mt-2 flex justify-between gap-3">
                   <span>状态</span>
-                  <span>{status === "reviewed" ? "已复核" : status === "submitted" ? "已提交" : "草稿"}</span>
+                  <span>
+                    {status === "reviewed"
+                      ? "已复核"
+                      : status === "submitted"
+                        ? "已提交"
+                        : status === "rejected"
+                          ? "已驳回"
+                          : "草稿"}
+                  </span>
                 </div>
               </div>
             </div>
@@ -238,14 +276,10 @@ function LabelDetailView() {
                   选择最接近的允许值；不确定时选“其他”并备注。
                 </p>
               </div>
-              <label className="flex items-center gap-2 text-xs text-[#5b6b6b]">
-                标注员
-                <input
-                  className="w-24 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs text-[#1f2a2a] outline-none focus:border-[#0f6b5c]"
-                  value={labeler}
-                  onChange={(event) => rememberLabeler(event.target.value)}
-                />
-              </label>
+              <span className="rounded-md border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-xs text-[#5b6b6b]">
+                {user.display_name}
+                {annotation?.labeler_id === user.id ? " · 本人" : ""}
+              </span>
             </div>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -265,6 +299,7 @@ function LabelDetailView() {
                                 ? "border-[#0f6b5c] bg-[#eaf4f0] text-[#0f6b5c]"
                                 : "border-[#d9e2e0] bg-white text-[#5b6b6b]"
                             }`}
+                            disabled={!editable}
                             key={option}
                             onClick={() => togglePoint(option)}
                             type="button"
@@ -276,7 +311,8 @@ function LabelDetailView() {
                     </div>
                   ) : (
                     <select
-                      className="mt-1.5 w-full rounded-md border border-[#d9e2e0] bg-white px-3 py-2 text-xs outline-none focus:border-[#0f6b5c]"
+                      className="mt-1.5 w-full rounded-md border border-[#d9e2e0] bg-white px-3 py-2 text-xs outline-none focus:border-[#0f6b5c] disabled:bg-[#f7faf9] disabled:text-[#8a9a9a]"
+                      disabled={!editable}
                       onChange={(event) => setField(field.key, event.target.value)}
                       value={labels[field.key] ?? ""}
                     >
@@ -297,7 +333,8 @@ function LabelDetailView() {
                 备注（可选）
               </label>
               <textarea
-                className="mt-1.5 w-full rounded-md border border-[#d9e2e0] px-3 py-2 text-xs outline-none focus:border-[#0f6b5c]"
+                className="mt-1.5 w-full rounded-md border border-[#d9e2e0] px-3 py-2 text-xs outline-none focus:border-[#0f6b5c] disabled:bg-[#f7faf9]"
+                disabled={!editable}
                 onChange={(event) => setNotes(event.target.value)}
                 placeholder="例如：肩带扣看不清，按可拆卸处理；图片来自 2026 秋季样衣。"
                 rows={3}
@@ -305,49 +342,75 @@ function LabelDetailView() {
               />
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[#e1e9e6] pt-5">
-              <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-5 py-2.5 text-sm font-medium text-[#0f6b5c] disabled:opacity-50"
-                disabled={saving}
-                onClick={() => void handleSave()}
-                type="button"
-              >
-                {saving ? "保存中..." : "保存草稿"}
-              </button>
-              <button
-                className="rounded-lg bg-[#0f6b5c] px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={saving || progress < 8 || status === "reviewed"}
-                onClick={() => void handleSubmit()}
-                type="button"
-              >
-                提交标注
-              </button>
-              <span className="text-[11px] text-[#9aa8a5]">
-                {progress < 8 ? `还差 ${8 - progress} 项` : "8 项已齐"}
-              </span>
-            </div>
+            {editable ? (
+              <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[#e1e9e6] pt-5">
+                <button
+                  className="rounded-lg border border-[#d9e2e0] bg-white px-5 py-2.5 text-sm font-medium text-[#0f6b5c] disabled:opacity-50"
+                  disabled={saving}
+                  onClick={() => void handleSave()}
+                  type="button"
+                >
+                  {saving ? "保存中..." : "保存草稿"}
+                </button>
+                <button
+                  className="rounded-lg bg-[#0f6b5c] px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={saving || progress < 8}
+                  onClick={() => void handleSubmit()}
+                  type="button"
+                >
+                  提交标注
+                </button>
+                <span className="text-[11px] text-[#9aa8a5]">
+                  {progress < 8 ? `还差 ${8 - progress} 项` : "8 项已齐"}
+                </span>
+              </div>
+            ) : !canReviewThis ? (
+              <div className="mt-6 border-t border-[#e1e9e6] pt-5 text-xs text-[#5b6b6b]">
+                {status === "submitted"
+                  ? "已提交，等待复核；复核前不能再改。"
+                  : status === "reviewed"
+                    ? "已复核，标注已锁定。"
+                    : "当前账号没有编辑权限。"}
+              </div>
+            ) : null}
 
-            {status === "submitted" ? (
+            {canReviewThis ? (
               <div className="mt-5 rounded-xl border border-[#cfe0da] bg-[#f7faf9] p-4">
                 <h3 className="text-xs font-semibold">复核</h3>
                 <p className="mt-1 text-[11px] text-[#5b6b6b]">
-                  复核通过后，这条标注才进入评测/训练数据集。
+                  复核通过后，这条标注才进入评测/训练数据集。驳回必须写原因。
                 </p>
+                <textarea
+                  className="mt-3 w-full rounded-md border border-[#d9e2e0] px-3 py-2 text-xs outline-none focus:border-[#0f6b5c]"
+                  onChange={(event) => setReviewNote(event.target.value)}
+                  placeholder="复核意见（驳回时必填）"
+                  rows={2}
+                  value={reviewNote}
+                />
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <input
-                    className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1.5 text-xs outline-none focus:border-[#0f6b5c]"
-                    onChange={(event) => setReviewer(event.target.value)}
-                    value={reviewer}
-                  />
                   <button
                     className="rounded-lg border border-[#0f6b5c] px-4 py-1.5 text-xs font-medium text-[#0f6b5c] disabled:opacity-50"
                     disabled={saving}
-                    onClick={() => void handleReview()}
+                    onClick={() => void handleReview("reviewed")}
                     type="button"
                   >
                     复核通过
                   </button>
+                  <button
+                    className="rounded-lg border border-[#d9a08e] px-4 py-1.5 text-xs font-medium text-[#a4452e] disabled:opacity-50"
+                    disabled={saving || !reviewNote.trim()}
+                    onClick={() => void handleReview("rejected")}
+                    type="button"
+                  >
+                    驳回
+                  </button>
                 </div>
+              </div>
+            ) : null}
+
+            {annotation?.review_note ? (
+              <div className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[11px] text-[#9a6512]">
+                复核意见：{annotation.review_note}
               </div>
             ) : null}
 

@@ -70,8 +70,14 @@ pnpm dev
 | GET | `/api/v1/annotations/queue?status=pending` | 标注队列：样衣 + 标注进度 |
 | PUT | `/api/v1/annotations/{product_id}` | 保存标注草稿 |
 | POST | `/api/v1/annotations/{product_id}/submit` | 提交标注（8 项必填） |
-| POST | `/api/v1/annotations/{product_id}/review` | 复核通过 |
-| GET | `/api/v1/annotations/export` | 导出 JSONL（已提交/已复核） |
+| POST | `/api/v1/annotations/{product_id}/review` | 复核通过/驳回（仅 reviewer/admin，禁止自审） |
+| GET | `/api/v1/annotations/export` | 导出 JSONL（仅已复核） |
+| POST | `/api/v1/auth/login` | 登录，返回 token 并写 HttpOnly cookie |
+| POST | `/api/v1/auth/logout` | 退出 |
+| GET | `/api/v1/auth/me` | 当前用户 |
+| GET | `/api/v1/users` | 用户列表（仅 admin） |
+| POST | `/api/v1/users` | 新建账号（仅 admin） |
+| PATCH | `/api/v1/users/{id}` | 改密码/角色/启停（仅 admin） |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
@@ -88,6 +94,33 @@ pnpm dev
 - [x] 合规检查（8 类规则、一键修正、导出闸门，当前 Mock）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图）
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
+- [x] 账号/角色：管理员、标注员、复核员；登录、建账号、停用、改密码
+- [x] 标注权限：标注员只能改自己的；复核员不能自审；提交/复核状态机
+
+## 账号与角色
+
+- 角色：`admin`（管理员）、`labeler`（标注员）、`reviewer`（复核员）。
+- 不开放注册；管理员在 `/admin/users` 建账号。
+- 首次启动自动创建管理员，默认 `admin` / `admin12345`（在 `.env` 用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 覆盖）。
+- 登录页 `/login`；登录后 token 存 localStorage，同时后端写 HttpOnly cookie。
+- 权限规则：
+  - 标注员：看未标注 + 自己的任务；只能保存/提交自己的标注。
+  - 复核员：只看 `submitted` / `reviewed`；通过或驳回，驳回必须写原因；不能复核自己标的样本。
+  - 管理员：全部可见，可建/停用账号、改角色/密码；仍不能自审。
+- 现有数据库升级（老库没有 `users` 表和标注新列）：
+
+```bash
+cd /Users/kasenbob/Documents/DSH/Workplace/布谷织译
+docker exec bugu-db psql -U bugu -d bugu -c "\
+alter table annotations add column if not exists labeler_id varchar(36);\
+alter table annotations add column if not exists reviewer_id varchar(36);\
+alter table annotations add column if not exists review_note varchar(1000);\
+alter table annotations add column if not exists reviewed_at timestamp with time zone;\
+create index if not exists ix_annotations_labeler_id on annotations(labeler_id);\
+create index if not exists ix_annotations_reviewer_id on annotations(reviewer_id);"
+```
+
+`users` 表由后端启动时的 `create_all` 创建；首次启动会建 admin。
 
 ## 接入 Qwen-VL
 
@@ -148,6 +181,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
 
 - 入口：`/label`，批量上传样衣图后自动生成待标注任务。
 - 单张标注：`/label/[productId]`，8 属性选择/多选，支持保存草稿、提交、复核。
-- 数据表：`annotations`（labels JSONB、labeler、reviewer、status、notes、时间戳）。
-- 导出：`GET /api/v1/annotations/export`，JSONL 每行一个已提交/已复核样本。
-- 权限：MVP 不做登录，标注员姓名存浏览器 localStorage；正式版需接入账号与角色。
+- 数据表：`annotations`（labels JSONB、labeler_id/reviewer_id、status、notes、review_note、reviewed_at、时间戳）。
+- 导出：`GET /api/v1/annotations/export`，JSONL 每行一个**已复核**样本。
+- 权限：已接入账号/角色（见上）；标注员与复核员分离，后端强制不能自审。
+- 状态机：`draft → submitted → reviewed`；驳回为 `rejected`，标注员修改后回到 `draft`。

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.models import Annotation, Product
+from app.models import Annotation, Product, User
 
 ANNOTATION_FIELDS: list[dict[str, Any]] = [
     {"key": "category", "label": "品类", "options": ["文胸", "内裤", "套装", "背心", "其他"]},
@@ -47,11 +47,15 @@ def validate_for_submit(labels: dict[str, str] | None) -> list[str]:
     return [field["label"] for field in ANNOTATION_FIELDS if not normalized.get(field["key"])]
 
 
+class AnnotationPermissionError(PermissionError):
+    """Raised when a labeler touches someone else's annotation."""
+
+
 def upsert_annotation(
     db: Session,
     product: Product,
     *,
-    labeler: str,
+    user: User,
     labels: dict[str, str] | None,
     notes: str | None,
 ) -> Annotation:
@@ -61,9 +65,21 @@ def upsert_annotation(
     if annotation is None:
         from uuid import uuid4
 
-        annotation = Annotation(id=str(uuid4()), product_id=product.id, labeler=labeler)
+        annotation = Annotation(
+            id=str(uuid4()),
+            product_id=product.id,
+            labeler=user.display_name,
+            labeler_id=user.id,
+        )
         db.add(annotation)
-    annotation.labeler = labeler
+    elif annotation.labeler_id is None:
+        # Legacy row from before auth: first authenticated labeler claims it.
+        annotation.labeler_id = user.id
+        annotation.labeler = user.display_name
+    elif annotation.labeler_id != user.id and user.role != "admin":
+        raise AnnotationPermissionError("只能修改自己标注的样本")
+
+    annotation.labeler = annotation.labeler or user.display_name
     annotation.labels = normalize_labels(labels)
     annotation.notes = notes
     db.commit()
@@ -75,7 +91,7 @@ def submitted_jsonl(db: Session) -> str:
     rows = (
         db.query(Product, Annotation)
         .join(Annotation, Annotation.product_id == Product.id)
-        .filter(Annotation.status.in_(("submitted", "reviewed")))
+        .filter(Annotation.status == "reviewed")
         .order_by(Annotation.updated_at.asc())
         .all()
     )
@@ -91,7 +107,7 @@ def submitted_jsonl(db: Session) -> str:
             "reviewer": annotation.reviewer,
             "status": annotation.status,
             "notes": annotation.notes,
-            "updated_at": annotation.updated_at.astimezone(timezone.utc).isoformat()
+            "updated_at": annotation.updated_at.astimezone(UTC).isoformat()
             if annotation.updated_at
             else None,
         }

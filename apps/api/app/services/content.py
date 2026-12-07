@@ -124,7 +124,6 @@ def _bullets(language: str, variant: str, product: Product) -> list[str]:
     strap = _value(product, "strap", "可拆卸")
     raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
-    points = _selling_points(product, language)
 
     if language == "id":
         base = [

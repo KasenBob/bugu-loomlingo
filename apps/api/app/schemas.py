@@ -80,7 +80,6 @@ class ComplianceOut(BaseModel):
 
 
 class AnnotationSave(BaseModel):
-    labeler: str = Field(min_length=1, max_length=64)
     labels: dict[str, str] = Field(default_factory=dict)
     notes: str | None = Field(default=None, max_length=1000)
 
@@ -90,7 +89,8 @@ class AnnotationSubmit(AnnotationSave):
 
 
 class AnnotationReview(BaseModel):
-    reviewer: str = Field(min_length=1, max_length=64)
+    decision: Literal["reviewed", "rejected"] = "reviewed"
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class AnnotationOut(BaseModel):
@@ -101,8 +101,12 @@ class AnnotationOut(BaseModel):
     labels: dict[str, str]
     status: str
     labeler: str
+    labeler_id: str | None = None
     reviewer: str | None
+    reviewer_id: str | None = None
     notes: str | None
+    review_note: str | None = None
+    reviewed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -119,3 +123,39 @@ class AnnotationStats(BaseModel):
     draft: int
     submitted: int
     reviewed: int
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    username: str
+    display_name: str
+    role: str
+    is_active: bool
+    created_at: datetime
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    display_name: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=6, max_length=128)
+    role: Literal["admin", "labeler", "reviewer"] = "labeler"
+
+
+class UserUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=64)
+    password: str | None = Field(default=None, min_length=6, max_length=128)
+    role: Literal["admin", "labeler", "reviewer"] | None = None
+    is_active: bool | None = None

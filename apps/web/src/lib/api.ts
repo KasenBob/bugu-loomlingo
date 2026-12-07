@@ -1,6 +1,28 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
 
+const TOKEN_KEY = "bugu_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null) {
+  if (typeof window === "undefined") return;
+  if (token) window.localStorage.setItem(TOKEN_KEY, token);
+  else window.localStorage.removeItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export type AttributeValue = {
   value: string | string[];
   confidence: number;
@@ -43,8 +65,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
   const text = await res.text();
   let data: unknown = null;
 
@@ -59,7 +87,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       typeof data === "object" && data && "detail" in data
         ? String((data as { detail: unknown }).detail)
         : `请求失败（HTTP ${res.status}）`;
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
 
   return data as T;
@@ -200,12 +228,16 @@ export async function exportGeneration(
   generationId: string,
   content?: GenerationContent,
 ): Promise<Blob> {
+  const headers: HeadersInit = { "Content-Type": "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(
     `${API_BASE}/api/v1/generations/${generationId}/export`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ content }),
+      credentials: "include",
     },
   );
   if (!response.ok) {
@@ -286,10 +318,14 @@ export type AnnotationRecord = {
   id: string;
   product_id: string;
   labels: Record<string, string>;
-  status: "draft" | "submitted" | "reviewed" | string;
+  status: "draft" | "submitted" | "reviewed" | "rejected" | string;
   labeler: string;
+  labeler_id?: string | null;
   reviewer: string | null;
+  reviewer_id?: string | null;
   notes: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -330,7 +366,7 @@ export function getAnnotation(productId: string) {
 
 export function saveAnnotation(
   productId: string,
-  input: { labeler: string; labels: Record<string, string>; notes?: string },
+  input: { labels: Record<string, string>; notes?: string },
 ) {
   return request<AnnotationRecord>(`/api/v1/annotations/${productId}`, {
     method: "PUT",
@@ -340,7 +376,7 @@ export function saveAnnotation(
 
 export function submitAnnotation(
   productId: string,
-  input: { labeler: string; labels: Record<string, string>; notes?: string },
+  input: { labels: Record<string, string>; notes?: string },
 ) {
   return request<AnnotationRecord>(`/api/v1/annotations/${productId}/submit`, {
     method: "POST",
@@ -348,11 +384,78 @@ export function submitAnnotation(
   });
 }
 
-export function reviewAnnotation(productId: string, reviewer: string) {
+export function reviewAnnotation(
+  productId: string,
+  input: { decision: "reviewed" | "rejected"; note?: string },
+) {
   return request<AnnotationRecord>(`/api/v1/annotations/${productId}/review`, {
     method: "POST",
-    body: JSON.stringify({ reviewer }),
+    body: JSON.stringify(input),
   });
 }
 
-export const ANNOTATION_EXPORT_URL = `${API_BASE}/api/v1/annotations/export`;
+export async function exportAnnotations(): Promise<Blob> {
+  const headers: HeadersInit = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${API_BASE}/api/v1/annotations/export`, {
+    headers,
+    credentials: "include",
+  });
+  if (!response.ok) {
+    throw new Error(`导出失败（HTTP ${response.status}）`);
+  }
+  return response.blob();
+}
+
+export type Role = "admin" | "labeler" | "reviewer";
+
+export type User = {
+  id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+};
+
+export function login(username: string, password: string) {
+  return request<{ access_token: string; token_type: string; user: User }>(
+    "/api/v1/auth/login",
+    { method: "POST", body: JSON.stringify({ username, password }) },
+  );
+}
+
+export function logout() {
+  return request<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" });
+}
+
+export function getMe() {
+  return request<User>("/api/v1/auth/me");
+}
+
+export function listUsers() {
+  return request<User[]>("/api/v1/users");
+}
+
+export function createUser(input: {
+  username: string;
+  display_name: string;
+  password: string;
+  role: Role;
+}) {
+  return request<User>("/api/v1/users", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateUser(
+  id: string,
+  input: Partial<{ display_name: string; password: string; role: Role; is_active: boolean }>,
+) {
+  return request<User>(`/api/v1/users/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}

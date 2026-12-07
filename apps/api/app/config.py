@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     dashscope_api_key: str = ""
     deepseek_api_key: str = ""
 
+    # auth: demo defaults; override in .env before any real deployment.
+    auth_secret_key: str = "dev-only-change-this-secret-please-32bytes"
+    auth_token_expire_minutes: int = 480
+    auth_cookie_name: str = "bugu_session"
+    admin_username: str = "admin"
+    admin_password: str = "admin12345"
+    admin_display_name: str = "指导教师"
+
     # vision: "mock" keeps the demo offline; "qwen" calls DashScope Qwen-VL.
     vision_mode: str = "mock"
     qwen_vl_model: str = "qwen-vl-max"
