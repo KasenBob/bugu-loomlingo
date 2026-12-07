@@ -36,13 +36,21 @@ CATEGORY = {
 CUP = {"3/4 杯": {"en": "3/4 cup", "id": "cup 3/4"}}
 STRAP = {
     "可拆卸": {"en": "removable straps", "id": "tali yang bisa dilepas"},
+    "固定": {"en": "fixed straps", "id": "tali tetap"},
     "不可拆卸": {"en": "fixed straps", "id": "tali tetap"},
+    "交叉": {"en": "cross-back straps", "id": "tali silang"},
+    "无肩带": {"en": "strapless", "id": "tanpa tali"},
 }
 FABRIC = {
     "锦纶 82% / 氨纶 18%": {
         "en": "Nylon 82% / Spandex 18%",
         "id": "Nilon 82% / Spandex 18%",
-    }
+    },
+    "锦纶/氨纶": {"en": "Nylon / Spandex", "id": "Nilon / Spandex"},
+    "棉/氨纶": {"en": "Cotton / Spandex", "id": "Katun / Spandex"},
+    "莫代尔": {"en": "Modal", "id": "Modal"},
+    "蕾丝/网纱": {"en": "Lace / Mesh", "id": "Lace / Mesh"},
+    "其他": {"en": "soft stretch fabric", "id": "bahan stretch lembut"},
 }
 LACE = {
     "无痕冰丝": {"en": "soft ice-silk", "id": "bahan ice silk lembut"},
@@ -54,6 +62,7 @@ SELLING = {
     "透气": {"en": "breathable", "id": "bernafas"},
     "无痕": {"en": "invisible under clothes", "id": "tidak terlihat"},
     "防滑": {"en": "stay-put fit", "id": "tidak melorot"},
+    "舒适": {"en": "all-day comfort", "id": "nyaman sepanjang hari"},
 }
 
 SOURCES = [
@@ -122,16 +131,31 @@ def _titles(language: str, platform: str) -> dict[str, str]:
 
 def _bullets(language: str, variant: str, product: Product) -> list[str]:
     strap = _value(product, "strap", "可拆卸")
+    craft = _value(product, "craft", "")
+    has_jelly = "果冻条" in craft
     raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
 
     if language == "id":
+        if strap == "可拆卸":
+            strap_line = "Tali bisa dilepas: pakai klasik atau cross-back."
+        elif strap == "固定":
+            strap_line = "Tali tetap, tidak melorot seharian."
+        elif strap == "交叉":
+            strap_line = "Tali silang, tidak terlihat di atasan racerback."
+        elif strap == "无肩带":
+            strap_line = "Tanpa tali, cocok untuk atasan terbuka."
+        else:
+            strap_line = f"Tali {STRAP.get(strap, {}).get('id', strap)}."
+
         base = [
-            "Dukungan jelly strip mengangkat tanpa kawat yang menyakitkan.",
+            "Dukungan jelly strip mengangkat tanpa kawat yang menyakitkan."
+            if has_jelly
+            else "Dukungan tanpa kawat, tanpa tekanan yang menyakitkan.",
             "Kain ice silk lembut menghilang di balik pakaian ketat.",
             "Tanpa label — tidak gatal, tali tidak menekan.",
             "Cup breathable, tetap sejuk sepanjang hari.",
-            f"Tali {STRAP.get(strap, {}).get('id', strap)}: pakai klasik atau cross-back.",
+            strap_line,
         ]
         if variant == "social":
             base[0] = "Aku lupa sedang memakai bra — senyaman itu, tanpa kawat."
@@ -141,12 +165,25 @@ def _bullets(language: str, variant: str, product: Product) -> list[str]:
             base[1] = f"Bahan {fabric}, tetap adem dan tidak menekan seharian."
         return base
 
+    if strap == "可拆卸":
+        strap_line = "Removable straps: wear it classic or cross-back."
+    elif strap == "固定":
+        strap_line = "Fixed straps stay put all day."
+    elif strap == "交叉":
+        strap_line = "Cross-back straps stay hidden under racerback tops."
+    elif strap == "无肩带":
+        strap_line = "Strapless design for open necklines."
+    else:
+        strap_line = f"{STRAP.get(strap, {}).get('en', strap).capitalize()}."
+
     base = [
-        "Jelly-strip support lifts without a painful underwire.",
+        "Jelly-strip support lifts without a painful underwire."
+        if has_jelly
+        else "Wire-free support without a rigid, painful underwire.",
         "Cloud-soft ice-silk fabric disappears under fitted clothes.",
         "Tagless back — no itchy labels, no digging straps.",
         "Breathable cups keep you cool from 9 to 9.",
-        f"{STRAP.get(strap, {}).get('en', strap).capitalize()}: wear it classic or cross-back.",
+        strap_line,
     ]
     if variant == "social":
         base[0] = "I forgot I was wearing a bra — that is how comfortable it is, no underwire."
@@ -163,13 +200,15 @@ def _description(language: str, variant: str, product: Product) -> str:
     lace = LACE.get(_value(product, "lace", "无痕冰丝"), {}).get(language, "ice-silk finish")
     raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    craft = _value(product, "craft", "")
+    has_jelly = "果冻条" in craft
     points = ", ".join(_selling_points(product, language))
     sku = product.sku
 
     if language == "id":
         body = (
             f"{category} dengan {cup}, {lace}. Dibuat untuk hari panjang dan atasan ketat: "
-            f"dukungan jelly strip menggantikan kawat, jadi tetap nyaman tanpa tekanan. "
+            f"{'dukungan jelly strip menggantikan kawat' if has_jelly else 'konstruksi tanpa kawat menjaga bentuk'}, jadi tetap nyaman tanpa tekanan. "
             f"Bahan {fabric}; {points}. SKU {sku}."
         )
         if variant == "social":
@@ -180,7 +219,7 @@ def _description(language: str, variant: str, product: Product) -> str:
 
     body = (
         f"{category} in a {cup} fit, finished in {lace}. Built for long days and tight tops: "
-        f"a flexible jelly strip replaces the metal underwire, so you get a smooth, "
+        f"{'a flexible jelly strip replaces the metal underwire' if has_jelly else 'a wire-free construction keeps its shape'}, so you get a smooth, "
         f"supportive shape without the pressure. {fabric}; {points}. SKU {sku}."
     )
     if variant == "social":

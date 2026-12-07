@@ -132,8 +132,8 @@ create index if not exists ix_annotations_reviewer_id on annotations(reviewer_id
 ```bash
 DASHSCOPE_API_KEY=sk-你的Key
 VISION_MODE=qwen
-QWEN_VL_MODEL=qwen-vl-max
-# 可选：qwen-vl-plus / qwen2.5-vl-72b-instruct
+QWEN_VL_MODEL=qwen3-vl-plus
+# 可选：按账号可用模型调整，先 GET /compatible-mode/v1/models 确认
 ```
 
 3. 重启后端（`uv run uvicorn ...`），调用识别：
@@ -144,7 +144,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
 
 4. 返回里看两个字段：
 
-- `attributes.mock=false`、`attributes.model=qwen-vl-max`：调用成功
+- `attributes.mock=false`、`attributes.model=qwen3-vl-plus`：调用成功
 - `attributes.mock=true`、`attributes.fallback_reason=...`：调用失败，已自动回退 Mock
 
 实现细节：
