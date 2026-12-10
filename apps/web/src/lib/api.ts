@@ -207,6 +207,8 @@ export type ProductImage = {
   product_id: string;
   image_url: string;
   filename: string;
+  kind: "main" | "selling" | "material" | "size" | "scene" | "upload" | string;
+  source: "generated" | "upload" | string;
   sort_order: number;
   created_at: string;
 };
@@ -292,6 +294,34 @@ export function deleteProductImage(productId: string, imageId: string) {
   });
 }
 
+export async function generateImageSet(
+  productId: string,
+  content?: GenerationContent,
+) {
+  const headers: HeadersInit = { "Content-Type": "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(
+    `${API_BASE}/api/v1/products/${productId}/image-set/generate`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ content }),
+      credentials: "include",
+    },
+  );
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const detail = payload?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : detail?.message ?? `HTTP ${response.status}`;
+    throw new Error(`生成套图失败：${message}`);
+  }
+  return (await response.json()) as ProductImage[];
+}
+
 export function imageSetExportUrl(productId: string) {
   return `${API_BASE}/api/v1/products/${productId}/images/export`;
 }
@@ -302,6 +332,16 @@ export function detailPageUrl(generationId: string) {
 
 export function listGenerations(id: string) {
   return request<Generation[]>(`/api/v1/products/${id}/generations`);
+}
+
+export function saveGenerationContent(
+  generationId: string,
+  content: GenerationContent,
+) {
+  return request<Generation>(`/api/v1/generations/${generationId}/content`, {
+    method: "PATCH",
+    body: JSON.stringify({ content }),
+  });
 }
 
 export function checkCompliance(generationId: string) {

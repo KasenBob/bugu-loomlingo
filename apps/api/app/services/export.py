@@ -201,7 +201,9 @@ def _compose_scene(main_bytes: bytes) -> bytes | None:
     return buffer.getvalue()
 
 
-def build_image_set_export(product: Product, images: list[Any]) -> tuple[bytes, str]:
+def build_image_set_export(
+    product: Product, images: list[Any], detail_png: bytes | None = None
+) -> tuple[bytes, str]:
     files: dict[str, bytes] = {}
     main = _load_main_image(product)
     if main:
@@ -216,11 +218,14 @@ def build_image_set_export(product: Product, images: list[Any]) -> tuple[bytes, 
             continue
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", getattr(image, "filename", path.name))
         files[f"images/{index:02d}-{safe}"] = path.read_bytes()
+    if detail_png:
+        files["images/detail-page.png"] = detail_png
     files["README.txt"] = (
         "布谷织译 · 套图素材包\n"
         "========================\n\n"
         "- images/00-main.*：样衣主图\n"
-        "- images/01-*：自行上传的套图\n"
+        "- images/01-*：套图（生成图在前，自定义图在后）\n"
+        "- images/detail-page.png：详情长图（如有）\n"
         "- manifest.json：文件清单与来源\n\n"
         "注意：上传图片前请确认你拥有该图片的版权或授权。\n"
     ).encode()

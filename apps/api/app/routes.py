@@ -26,6 +26,8 @@ from app.schemas import (
     GenerateRequest,
     GenerationOut,
     ProductCreate,
+    ContentUpdate,
+    ImageSetRequest,
     ProductImageOut,
     ProductOut,
     SizeChartUpdate,
@@ -44,6 +46,7 @@ from app.services.compliance import check_listing
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
+from app.services.image_set import build_image_set
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
 
@@ -112,7 +115,9 @@ async def add_product_image(
         product_id=product_id,
         image_url=f"/media/sets/{product_id}/{filename}",
         filename=file.filename or filename,
-        sort_order=count,
+        kind="upload",
+        source="upload",
+        sort_order=100 + count,
     )
     db.add(image)
     db.commit()
@@ -139,6 +144,91 @@ def delete_product_image(
     return Response(status_code=204)
 
 
+@router.post("/products/{product_id}/image-set/generate", response_model=list[ProductImageOut])
+def generate_image_set(
+    product_id: str,
+    payload: ImageSetRequest | None = None,
+    db: Session = Depends(get_db),
+) -> list[ProductImage]:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    generation = (
+        db.query(Generation)
+        .filter(Generation.product_id == product_id)
+        .order_by(Generation.created_at.desc())
+        .first()
+    )
+    if not generation:
+        raise HTTPException(status_code=409, detail="请先生成宣传内容")
+    content = payload.content if payload and payload.content else generation.content
+    snapshot = Generation(
+        id=generation.id,
+        product_id=generation.product_id,
+        platform=generation.platform,
+        language=generation.language,
+        variant=generation.variant,
+        content=content,
+        compliance_score=generation.compliance_score,
+        cost_cny=generation.cost_cny,
+        latency_ms=generation.latency_ms,
+        created_at=generation.created_at,
+    )
+    check = check_listing(snapshot)
+    if not check["export_allowed"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "合规未通过，不能生成套图；请先修正风险项。",
+                "score": check["score"],
+                "counts": check["counts"],
+            },
+        )
+
+    uploads = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id, ProductImage.source == "upload")
+        .count()
+    )
+    if uploads + 5 > 20:
+        raise HTTPException(status_code=400, detail="套图最多 20 张，请先删除一些已上传图片")
+
+    for old in (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id, ProductImage.source == "generated")
+        .all()
+    ):
+        target = Path(settings.storage_dir) / old.image_url.removeprefix("/media/")
+        db.delete(old)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+    db.commit()
+
+    directory = Path(settings.storage_dir) / "sets" / product_id
+    directory.mkdir(parents=True, exist_ok=True)
+    created: list[ProductImage] = []
+    for index, (kind, data) in enumerate(build_image_set(snapshot, product)):
+        filename = f"generated-{kind}-{uuid4().hex[:8]}.png"
+        (directory / filename).write_bytes(data)
+        image = ProductImage(
+            id=str(uuid4()),
+            product_id=product_id,
+            image_url=f"/media/sets/{product_id}/{filename}",
+            filename=f"{kind}.png",
+            kind=kind,
+            source="generated",
+            sort_order=index,
+        )
+        db.add(image)
+        created.append(image)
+    db.commit()
+    for image in created:
+        db.refresh(image)
+    return created
+
+
 @router.get("/products/{product_id}/images/export")
 def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Response:
     product = db.get(Product, product_id)
@@ -150,7 +240,14 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
         .order_by(ProductImage.sort_order, ProductImage.created_at)
         .all()
     )
-    data, filename = build_image_set_export(product, images)
+    generation = (
+        db.query(Generation)
+        .filter(Generation.product_id == product_id)
+        .order_by(Generation.created_at.desc())
+        .first()
+    )
+    detail_png = build_detail_page(generation, product) if generation else None
+    data, filename = build_image_set_export(product, images, detail_png)
     return Response(
         content=data,
         media_type="application/zip",
@@ -424,6 +521,22 @@ def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Respon
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.patch("/generations/{generation_id}/content", response_model=GenerationOut)
+def update_generation_content(
+    generation_id: str,
+    payload: ContentUpdate,
+    db: Session = Depends(get_db),
+) -> Generation:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    generation.content = payload.content
+    generation.compliance_score = check_listing(generation)["score"]
+    db.commit()
+    db.refresh(generation)
+    return generation
 
 
 @router.post("/generations/{generation_id}/compliance", response_model=ComplianceOut)

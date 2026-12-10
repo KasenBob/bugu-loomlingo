@@ -42,6 +42,8 @@ class ProductImageOut(BaseModel):
     product_id: str
     image_url: str
     filename: str
+    kind: str
+    source: str
     sort_order: int
     created_at: datetime
 
@@ -94,6 +96,14 @@ class ComplianceCheck(BaseModel):
 
 class ExportRequest(BaseModel):
     content: dict[str, Any] | None = None
+
+
+class ImageSetRequest(BaseModel):
+    content: dict[str, Any] | None = None
+
+
+class ContentUpdate(BaseModel):
+    content: dict[str, Any]
 
 
 class ComplianceOut(BaseModel):

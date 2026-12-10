@@ -65,11 +65,13 @@ pnpm dev
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（DeepSeek 优先，失败回退模板） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
+| PATCH | `/api/v1/generations/{id}/content` | 保存合规修正后的 listing 内容 |
 | GET | `/api/v1/generations/{id}/detail-page.png` | 生成图文详情页长图（1200px 宽，含卖点/材质/尺码/洗护） |
 | GET | `/api/v1/products/{id}/images` | 列出套图（不含主图） |
 | POST | `/api/v1/products/{id}/images` | 上传套图（单张 multipart，最多 20 张） |
+| POST | `/api/v1/products/{id}/image-set/generate` | 按最新合规文案生成 5 张套图（主图/卖点/材质/尺码/场景） |
 | DELETE | `/api/v1/products/{id}/images/{image_id}` | 删除套图 |
-| GET | `/api/v1/products/{id}/images/export` | 导出套图 ZIP（主图 + 套图 + manifest） |
+| GET | `/api/v1/products/{id}/images/export` | 导出套图 ZIP（主图 + 套图 + 长图 + manifest） |
 | POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图/详情页/套图；可传修正后的 content |
 | GET | `/api/v1/eval/summary` | 评测汇总：识别/RAG/合规/成本/延迟/模型对比 |
 | GET | `/api/v1/knowledge/search?q=...` | pgvector 知识库检索，返回来源与相似度 |
@@ -118,7 +120,7 @@ pnpm dev
 - [x] 合规检查（8 类规则 v0.2、25 条人工校准集、一键修正、导出闸门）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
 - [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
-- [x] 套图管理（`/products/[id]/gallery`，上传/删除/导出 ZIP）
+- [x] 合规后生成 5 张套图（`/products/[id]/gallery`，可插入/删除/导出，含长图）
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
 - [x] 账号/角色：管理员、标注员、复核员；登录、建账号、停用、改密码
 - [x] 标注权限：标注员只能改自己的；复核员不能自审；提交/复核状态机

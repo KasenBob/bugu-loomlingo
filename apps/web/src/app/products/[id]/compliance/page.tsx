@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
@@ -11,6 +11,7 @@ import {
   exportGeneration,
   getProduct,
   listGenerations,
+  saveGenerationContent,
   type ComplianceCheck,
   type ComplianceResult,
   type Generation,
@@ -186,6 +187,21 @@ function ComplianceView() {
   const highs = activeChecks.filter((check) => check.level === "high").length;
   const score = Math.max(0, 100 - warnings * 6 - highs * 15);
   const exportAllowed = warnings === 0 && highs === 0;
+
+  const savedContentRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!product || !generation || !content || !exportAllowed) return;
+    window.sessionStorage.setItem(
+      `bugu:compliance:${product.id}`,
+      JSON.stringify({ generationId: generation.id, content }),
+    );
+    if (savedContentRef.current === generation.id) return;
+    savedContentRef.current = generation.id;
+    saveGenerationContent(generation.id, content).catch(() => {
+      savedContentRef.current = null;
+    });
+  }, [content, exportAllowed, generation, product]);
   const pending = warnings + highs;
 
   function openFixDialog(check: ComplianceCheck) {
@@ -438,6 +454,14 @@ function ComplianceView() {
               >
                 重新检查
               </button>
+              {exportAllowed ? (
+                <Link
+                  className="rounded-lg bg-[#c8912f] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#a9751f]"
+                  href={`/products/${product.id}/gallery`}
+                >
+                  生成套图 →
+                </Link>
+              ) : null}
               <button
                 className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d] disabled:opacity-50"
                 disabled={!compliance || downloading}

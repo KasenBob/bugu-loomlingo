@@ -64,6 +64,8 @@ class ProductImage(Base):
     )
     image_url: Mapped[str] = mapped_column(String(500))
     filename: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
+    source: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
