@@ -78,15 +78,15 @@ LABELS: dict[str, dict[str, str]] = {
         "generated": "Draf berbantuan AI · tinjau sebelum publikasi",
     },
     "th": {
-        "why": "WHY IT WORKS",
-        "fabric": "FABRIC & CRAFT",
-        "size": "SIZE",
-        "care": "CARE",
-        "fabric_label": "Fabric",
-        "craft_label": "Craft",
-        "lace_label": "Trim",
-        "size_note": "Underbust / Bust (cm)",
-        "generated": "AI-assisted draft · human review before publishing",
+        "why": "จุดเด่น",
+        "fabric": "เนื้อผ้าและงานตัดเย็บ",
+        "size": "ขนาด",
+        "care": "การดูแล",
+        "fabric_label": "เนื้อผ้า",
+        "craft_label": "งานตัดเย็บ",
+        "lace_label": "ขอบลูกไม้",
+        "size_note": "รอบใต้หน้าอก / รอบอก (ซม.)",
+        "generated": "ร่างโดย AI · โปรดตรวจสอบก่อนเผยแพร่",
     },
 }
 
@@ -97,7 +97,12 @@ def _text(value: Any) -> str:
 
 def _font(size: int, language: str, bold: bool = False) -> ImageFont.FreeTypeFont:
     if language == "th":
-        candidates = ["/System/Library/Fonts/Supplemental/Thonburi.ttc"]
+        candidates = [
+            "/System/Library/Fonts/Supplemental/Ayuthaya.ttf",
+            "/System/Library/Fonts/Supplemental/Thonburi.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
+        ]
     elif bold:
         candidates = [
             "/System/Library/Fonts/STHeiti Medium.ttc",
@@ -209,7 +214,7 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     body_font = _font(24, language)
     small_font = _font(19, language)
     tiny_font = _font(16, language)
-    brand_font = _font(26, language, bold=True)
+    brand_font = _font(26, "zh", bold=True)
 
     # Brand header.
     draw.text((PAD, 42), "布谷织译", font=brand_font, fill=GREEN)

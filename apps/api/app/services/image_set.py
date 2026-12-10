@@ -52,10 +52,10 @@ KIND_LABELS: dict[str, dict[str, str]] = {
     },
     "th": {
         "main": "ภาพหลัก",
-        "selling": "WHY IT WORKS",
-        "material": "FABRIC & CRAFT",
-        "size": "SIZE GUIDE",
-        "scene": "EVERYDAY SCENE",
+        "selling": "จุดเด่น",
+        "material": "เนื้อผ้าและงานตัดเย็บ",
+        "size": "คู่มือขนาด",
+        "scene": "ภาพการใช้งาน",
     },
 }
 
@@ -87,8 +87,8 @@ def _product_image(product: Product, box: tuple[int, int]) -> Image.Image | None
 def _frame(language: str, height: int = 1200) -> tuple[Image.Image, ImageDraw.ImageDraw]:
     canvas = Image.new("RGB", (W, height), BG)
     draw = ImageDraw.Draw(canvas)
-    brand = _font(25, language, bold=True)
-    tiny = _font(15, language)
+    brand = _font(25, "zh", bold=True)
+    tiny = _font(15, "en")
     draw.text((PAD, 42), "布谷织译", font=brand, fill=GREEN)
     draw.text((PAD + 148, 49), "LOOMLINGO · PUNING", font=tiny, fill=MUTED)
     draw.line((PAD, 96, W - PAD, 96), fill=LINE, width=2)
@@ -99,7 +99,7 @@ def _footer(draw: ImageDraw.ImageDraw, product: Product, language: str, y: int =
     small = _font(16, language)
     draw.line((PAD, y, W - PAD, y), fill=LINE, width=2)
     draw.text((PAD, y + 16), f"SKU {product.sku}", font=small, fill=MUTED)
-    note = {"zh": "AI 辅助生成 · 上架前请人工复核", "en": "AI-assisted draft · human review", "id": "Draf AI · tinjau sebelum publikasi", "th": "AI-assisted draft · human review"}.get(language, "AI-assisted draft · human review")
+    note = {"zh": "AI 辅助生成 · 上架前请人工复核", "en": "AI-assisted draft · human review", "id": "Draf AI · tinjau sebelum publikasi", "th": "ร่างโดย AI · โปรดตรวจสอบก่อนเผยแพร่"}.get(language, "AI-assisted draft · human review")
     draw.text((W - PAD - 330, y + 16), note, font=small, fill=MUTED)
 
 
@@ -183,9 +183,9 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
             "Tepi halus, tidak mudah terlihat di pakaian ketat.",
         ],
         "th": [
-            "Soft, stretchy hand-feel; breathable for daily wear.",
-            "No hard underwire; pressure spread across the underband.",
-            "Smooth edge sits flat under fitted clothing.",
+            "เนื้อผ้านุ่มยืดหยุ่น ระบายอากาศ ใส่สบายทุกวัน",
+            "ไม่มีโครงเหล็กแข็ง แรงกดกระจายทั่วฐานบรา",
+            "ขอบเรียบแนบเนื้อ ไม่เห็นรอยใต้เสื้อรัดรูป",
         ],
     }[language]
     facts = [
@@ -234,7 +234,7 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
         "zh": "请按实际下胸围与上胸围选择；亚洲尺码与欧美尺码不同。",
         "en": "Measure your underbust and bust; Asian sizing differs from EU/US sizing.",
         "id": "Ukur underbust dan bust; ukuran Asia berbeda dari EU/US.",
-        "th": "Measure your underbust and bust; Asian sizing differs.",
+        "th": "วัดรอบใต้หน้าอกและรอบอก; ขนาดเอเชียแตกต่างจาก EU/US",
     }.get(language, "Measure your underbust and bust.")
     draw.text((PAD, top + row_h * (len(rows) + 1) + 34), note, font=small, fill=MUTED)
     _footer(draw, product, language)
@@ -246,8 +246,8 @@ def build_scene_card(generation: Generation, product: Product) -> bytes:
     labels = KIND_LABELS[language]
     canvas = Image.new("RGB", (W, 1500), (234, 242, 239))
     draw = ImageDraw.Draw(canvas)
-    brand = _font(25, language, bold=True)
-    tiny = _font(15, language)
+    brand = _font(25, "zh", bold=True)
+    tiny = _font(15, "en")
     draw.text((PAD, 46), "布谷织译", font=brand, fill=GREEN)
     draw.text((PAD + 148, 53), "LOOMLINGO · PUNING", font=tiny, fill=MUTED)
 

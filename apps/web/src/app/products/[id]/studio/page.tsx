@@ -137,6 +137,7 @@ function StudioView() {
       .then((data) => {
         if (!cancelled) {
           setGeneration(data);
+          window.sessionStorage.setItem(`bugu:studio:${product.id}`, data.id);
           setGenerationKey(key);
           setGenerateProgress(100);
           setError(null);

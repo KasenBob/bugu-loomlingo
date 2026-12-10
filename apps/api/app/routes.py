@@ -156,12 +156,17 @@ def generate_image_set(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    generation = (
-        db.query(Generation)
-        .filter(Generation.product_id == product_id)
-        .order_by(Generation.created_at.desc())
-        .first()
-    )
+    if payload and payload.generation_id:
+        generation = db.get(Generation, payload.generation_id)
+        if not generation or generation.product_id != product_id:
+            raise HTTPException(status_code=404, detail="指定的文案不存在")
+    else:
+        generation = (
+            db.query(Generation)
+            .filter(Generation.product_id == product_id)
+            .order_by(Generation.created_at.desc())
+            .first()
+        )
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成宣传内容")
     content = payload.content if payload and payload.content else generation.content

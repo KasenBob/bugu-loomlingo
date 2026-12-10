@@ -100,6 +100,7 @@ class ExportRequest(BaseModel):
 
 class ImageSetRequest(BaseModel):
     content: dict[str, Any] | None = None
+    generation_id: str | None = None
 
 
 class ContentUpdate(BaseModel):

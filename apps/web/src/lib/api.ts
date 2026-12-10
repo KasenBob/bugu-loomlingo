@@ -297,6 +297,7 @@ export function deleteProductImage(productId: string, imageId: string) {
 export async function generateImageSet(
   productId: string,
   content?: GenerationContent,
+  generationId?: string,
 ) {
   const headers: HeadersInit = { "Content-Type": "application/json" };
   const token = getToken();
@@ -306,7 +307,7 @@ export async function generateImageSet(
     {
       method: "POST",
       headers,
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, generation_id: generationId }),
       credentials: "include",
     },
   );

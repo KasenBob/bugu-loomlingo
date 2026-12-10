@@ -23,6 +23,13 @@ import {
   type ProductImage,
 } from "@/lib/api";
 
+const LANGUAGE_LABELS: Record<string, string> = {
+  en: "English",
+  id: "Bahasa Indonesia",
+  th: "ภาษาไทย",
+  zh: "中文原版",
+};
+
 const KIND_LABELS: Record<string, string> = {
   main: "主图",
   selling: "卖点图",
@@ -59,6 +66,8 @@ function GalleryView() {
   const [product, setProduct] = useState<Product | null>(null);
   const [images, setImages] = useState<ProductImage[]>([]);
   const [generation, setGeneration] = useState<Generation | null>(null);
+  const [generations, setGenerations] = useState<Generation[]>([]);
+  const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -79,7 +88,15 @@ function GalleryView() {
     ]);
     setProduct(nextProduct);
     setImages(nextImages);
-    setGeneration(generations[0] ?? null);
+    setGenerations(generations);
+    setSelectedId((current) =>
+      current && generations.some((item) => item.id === current)
+        ? current
+        : generations[0]?.id ?? "",
+    );
+    setGeneration((current) =>
+      generations.find((item) => item.id === current?.id) ?? generations[0] ?? null,
+    );
   }
 
   useEffect(() => {
@@ -94,7 +111,16 @@ function GalleryView() {
         if (!active) return;
         setProduct(nextProduct);
         setImages(nextImages);
-        setGeneration(generations[0] ?? null);
+        setGenerations(generations);
+        const corrected = readCorrected(id);
+        const preferred =
+          window.sessionStorage.getItem(`bugu:studio:${id}`) ??
+          corrected?.generationId ??
+          generations[0]?.id ??
+          "";
+        const nextSelected = generations.find((item) => item.id === preferred) ?? generations[0];
+        setSelectedId(nextSelected?.id ?? "");
+        setGeneration(nextSelected ?? null);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "加载失败");
       } finally {
@@ -111,8 +137,11 @@ function GalleryView() {
     setError("");
     setNotice("");
     try {
+      const active = generations.find((item) => item.id === selectedId) ?? generation;
       const corrected = readCorrected(id);
-      await generateImageSet(id, corrected?.content);
+      const content =
+        corrected && corrected.generationId === active?.id ? corrected.content : undefined;
+      await generateImageSet(id, content, active?.id);
       await refresh();
       setNotice("已根据当前合规文案生成 5 张套图；可以继续插入或删除图片。");
     } catch (err) {
@@ -236,7 +265,8 @@ function GalleryView() {
   }
 
   async function downloadBundle() {
-    if (!generation) {
+    const active = generations.find((item) => item.id === selectedId) ?? generation;
+    if (!active) {
       setError("还没有生成宣传内容，无法导出完整素材包");
       return;
     }
@@ -245,8 +275,8 @@ function GalleryView() {
     try {
       const corrected = readCorrected(id);
       const content =
-        corrected?.generationId === generation.id ? corrected.content : undefined;
-      const blob = await exportGeneration(generation.id, content);
+        corrected?.generationId === active.id ? corrected.content : undefined;
+      const blob = await exportGeneration(active.id, content);
       saveBlob(blob, `bundle-${product?.sku ?? id}.zip`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "导出失败");
@@ -335,6 +365,35 @@ function GalleryView() {
             <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b6b6b]">
               根据已通过合规的文案生成主图、卖点图、材质图、尺码图、场景图；可以继续插入自己的图片，最后连同详情长图一起导出。
             </p>
+            {generations.length ? (
+              <label className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#5b6b6b]">
+                <span>基于哪一版文案</span>
+                <select
+                  className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-1.5 text-xs text-[#1f2a2a] outline-none focus:border-[#0f6b5c]"
+                  onChange={(event) => {
+                    const next = generations.find((item) => item.id === event.target.value);
+                    setSelectedId(event.target.value);
+                    setGeneration(next ?? null);
+                  }}
+                  value={selectedId}
+                >
+                  {generations.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {LANGUAGE_LABELS[item.language] ?? item.language} · {item.platform} ·{" "}
+                      {item.variant} · {new Date(item.created_at).toLocaleTimeString("zh-CN", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {generations.length ? (
+              <p className="mt-1 text-[11px] text-[#7a8a88]">
+                切换版本只改变生成依据；已生成的图片需点“重新生成套图”才会更新。
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             <Link
