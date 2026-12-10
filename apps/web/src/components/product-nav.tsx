@@ -36,6 +36,7 @@ export function ProductNav({
       ? [
           { href: `${base}/studio`, label: "内容工厂", active: pathname.endsWith("/studio") },
           { href: `${base}/compliance`, label: "合规检查", active: pathname.endsWith("/compliance") },
+          { href: `${base}/detail`, label: "详情页", active: pathname.endsWith("/detail") },
         ]
       : []),
   ];

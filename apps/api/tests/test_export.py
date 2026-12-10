@@ -91,3 +91,40 @@ def test_export_reflects_corrected_content() -> None:
         report = json.loads(archive.read("compliance_report.json"))
     assert report["score"] == 100
     assert report["export_allowed"] is True
+
+
+def test_export_contains_detail_page_png() -> None:
+    product = Product(
+        id="p-detail",
+        sku="PN-DETAIL-001",
+        title="详情页测试样衣",
+        image_url=None,
+        attributes={"items": {"craft": {"value": "无钢圈", "confidence": 0.9}}},
+    )
+    generation = Generation(
+        id="g-detail",
+        product_id=product.id,
+        platform="tiktok",
+        language="zh",
+        variant="stable",
+        content={
+            "title": "无钢圈运动文胸 透气固定肩带",
+            "bullets": ["无钢圈结构，减少压迫感。", "固定肩带，日常通勤不滑落。", "透气面料，适合久穿。"],
+            "description": "无钢圈运动文胸，适合日常通勤和轻运动。",
+            "keywords": ["无钢圈文胸"],
+            "size_chart": [{"size": "M", "underbust": "73–77", "bust": "83–87"}],
+            "fabric": "锦纶 82% / 氨纶 18%",
+            "care": "手洗冷水，不可漂白，阴凉处晾干。",
+            "sources": [],
+            "model": "test",
+            "mock": True,
+        },
+    )
+
+    data, _ = build_export(generation, product)
+    with ZipFile(BytesIO(data)) as archive:
+        names = set(archive.namelist())
+        assert "images/detail-page.png" in names
+        png = archive.read("images/detail-page.png")
+        assert png.startswith(b"\x89PNG")
+        assert len(png) > 10_000

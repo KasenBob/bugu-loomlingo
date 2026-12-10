@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from app.config import get_settings
 from app.models import Generation, Product
 from app.services.compliance import check_listing
+from app.services.detail_page import build_detail_page
 
 settings = get_settings()
 
@@ -141,7 +142,7 @@ def _media_path(image_url: str | None) -> Path | None:
         return None
     if image_url.startswith("/media/"):
         path = Path(settings.storage_dir) / image_url.removeprefix("/media/")
-    elif image_url.startswith("http://") or image_url.startswith("https://"):
+    elif image_url.startswith(("http://", "https://")):
         return None
     else:
         path = Path(image_url)
@@ -161,7 +162,7 @@ def _load_main_image(product: Product) -> tuple[bytes, str] | None:
 def _compose_scene(main_bytes: bytes) -> bytes | None:
     try:
         product = Image.open(io.BytesIO(main_bytes)).convert("RGBA")
-    except Exception:
+    except (OSError, ValueError):
         return None
 
     width, height = 1200, 1600
@@ -219,6 +220,11 @@ def build_export(generation: Generation, product: Product) -> tuple[bytes, str]:
         if scene:
             files["images/scene.png"] = scene
 
+    try:
+        files["images/detail-page.png"] = build_detail_page(generation, product)
+    except (OSError, ValueError):
+        pass
+
     files["README.txt"] = (
         "布谷织译 · 出海素材包\n"
         "========================\n\n"
@@ -229,12 +235,13 @@ def build_export(generation: Generation, product: Product) -> tuple[bytes, str]:
         "- attributes.json：识别出的 8 个结构化属性\n"
         "- images/main.*：原样衣图（如有）\n"
         "- images/scene.png：自动合成的场景图（如有原图）\n"
+        "- images/detail-page.png：图文详情页长图（如有原图）\n"
         "- manifest.json：本次导出的元数据\n\n"
         "注意：\n"
         "1. 当前为 Mock 生成内容，上架前必须人工复核事实、平台规则与图片授权。\n"
         "2. 场景图为程序合成的示意素材，不是真实模特图；如需投放，请替换为有授权的实拍图。\n"
         "3. 合规报告只覆盖首版 8 类规则，不替代平台后台审核。\n"
-    ).encode("utf-8")
+    ).encode()
 
     manifest = {
         "app": "布谷织译",

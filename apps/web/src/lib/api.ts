@@ -264,6 +264,10 @@ export type ComplianceResult = {
   checked_at: string;
 };
 
+export function detailPageUrl(generationId: string) {
+  return `${API_BASE}/api/v1/generations/${generationId}/detail-page.png`;
+}
+
 export function listGenerations(id: string) {
   return request<Generation[]>(`/api/v1/products/${id}/generations`);
 }

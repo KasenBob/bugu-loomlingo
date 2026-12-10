@@ -41,6 +41,7 @@ from app.services.annotation import (
 )
 from app.services.compliance import check_listing
 from app.services.content import build_listing
+from app.services.detail_page import build_detail_page
 from app.services.export import build_export
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
@@ -305,6 +306,25 @@ def list_generations(
         .order_by(Generation.created_at.desc())
         .limit(20)
         .all()
+    )
+
+
+@router.get("/generations/{generation_id}/detail-page.png")
+def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Response:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="generation not found")
+    product = db.get(Product, generation.product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="product not found")
+    png = build_detail_page(generation, product)
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": f'inline; filename="detail-{generation.id[:8]}.png"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
