@@ -158,7 +158,7 @@ export default function Home() {
                         {status.label}
                       </span>
                       <span className="hidden text-xs text-[#c8912f] sm:block">
-                        {product.status === "draft" ? "去识别 →" : "进内容 →"}
+                        {product.status === "draft" ? "去识别 →" : product.status === "recognized" ? "进内容 →" : "查看 →"}
                       </span>
                     </Link>
                   );

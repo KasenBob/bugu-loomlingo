@@ -194,7 +194,7 @@ export default function ProductsPage() {
                       >
                         {product.status === "draft" ? "去识别" : "查看"}
                       </Link>
-                      {product.status !== "draft" ? (
+                      {product.status === "recognized" ? (
                         <Link
                           className="rounded-lg bg-[#0f6b5c] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0c5a4d]"
                           href={`/products/${product.id}/studio`}
