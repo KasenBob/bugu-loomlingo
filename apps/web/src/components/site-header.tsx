@@ -1,4 +1,8 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { API_BASE } from "@/lib/api";
@@ -9,73 +13,133 @@ const ROLE_LABEL: Record<string, string> = {
   reviewer: "复核员",
 };
 
+type NavItem = {
+  href: string;
+  label: string;
+  match: (path: string) => boolean;
+};
+
+const NAV: NavItem[] = [
+  { href: "/", label: "工作台", match: (path: string) => path === "/" },
+  {
+    href: "/products",
+    label: "样衣任务",
+    match: (path: string) => path.startsWith("/products"),
+  },
+  {
+    href: "/label",
+    label: "标注",
+    match: (path: string) => path.startsWith("/label"),
+  },
+  {
+    href: "/eval",
+    label: "评测",
+    match: (path: string) => path.startsWith("/eval"),
+  },
+];
+
+function HeaderNav({ items }: { items: NavItem[] }) {
+  const pathname = usePathname();
+  return (
+    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto text-sm">
+      {items.map((item) => {
+        const active = item.match(pathname);
+        return (
+          <Link
+            className={`shrink-0 rounded-lg px-3 py-1.5 transition ${
+              active
+                ? "bg-[#eaf4f0] font-medium text-[#0f6b5c]"
+                : "text-[#5b6b6b] hover:bg-[#f4f7f6] hover:text-[#1f2a2a]"
+            }`}
+            href={item.href}
+            key={item.href}
+          >
+            {item.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function SiteHeader() {
   const { user, loading, logout, isAdmin } = useAuth();
 
+  const items: NavItem[] = isAdmin
+    ? [
+        ...NAV,
+        {
+          href: "/admin/users",
+          label: "用户",
+          match: (path: string) => path.startsWith("/admin"),
+        },
+      ]
+    : NAV;
+
   return (
-    <header className="border-b border-[#d9e2e0] bg-white/80 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-        <Link className="flex items-baseline gap-3" href="/">
-          <span className="text-xl font-bold tracking-tight text-[#0f6b5c]">
-            布谷织译
-          </span>
-          <span className="text-[10px] font-semibold tracking-[0.22em] text-[#5b6b6b]">
-            LOOMLINGO · PUNING
-          </span>
-        </Link>
-        <nav className="flex items-center gap-5 text-sm text-[#5b6b6b]">
-          <Link className="hover:text-[#0f6b5c]" href="/upload">
-            上传样衣
+    <header className="sticky top-0 z-40 border-b border-[#d9e2e0] bg-white/95 backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-5">
+        <div className="flex min-w-0 items-center gap-6">
+          <Link className="flex shrink-0 items-center gap-2.5" href="/">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0f6b5c] text-sm font-bold text-white">
+              布
+            </span>
+            <span className="leading-none">
+              <span className="block text-[15px] font-bold tracking-tight text-[#173b36]">
+                布谷织译
+              </span>
+              <span className="mt-1 block text-[8px] font-semibold tracking-[0.18em] text-[#8a9a9a]">
+                LOOMLINGO
+              </span>
+            </span>
           </Link>
-          <Link className="hover:text-[#0f6b5c]" href="/label">
-            标注
-          </Link>
-          <Link className="hover:text-[#0f6b5c]" href="/eval">
-            评测
-          </Link>
-          {isAdmin ? (
-            <Link className="hover:text-[#0f6b5c]" href="/admin/users">
-              用户
-            </Link>
-          ) : null}
+
+          <Suspense fallback={<div className="h-8 w-56 rounded-lg bg-[#f4f7f6]" />}>
+            <HeaderNav items={items} />
+          </Suspense>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3">
           <a
-            className="hover:text-[#0f6b5c]"
+            className="hidden text-xs text-[#8a9a9a] hover:text-[#0f6b5c] sm:block"
             href={`${API_BASE}/docs`}
-            target="_blank"
             rel="noreferrer"
+            target="_blank"
           >
-            API
+            接口文档
           </a>
           {loading ? (
-            <span className="text-xs text-[#8a9a9a]">…</span>
+            <span className="h-8 w-20 animate-pulse rounded-lg bg-[#eef2f0]" />
           ) : user ? (
-            <span className="flex items-center gap-2">
-              <span className="text-xs text-[#1f2a2a]">
-                {user.display_name}
-                <span className="ml-1 text-[10px] text-[#8a9a9a]">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#eaf4f0] text-xs font-semibold text-[#0f6b5c]">
+                {user.display_name.slice(0, 1)}
+              </span>
+              <span className="hidden leading-tight sm:block">
+                <span className="block text-xs font-medium text-[#1f2a2a]">
+                  {user.display_name}
+                </span>
+                <span className="block text-[10px] text-[#8a9a9a]">
                   {ROLE_LABEL[user.role] ?? user.role}
                 </span>
               </span>
               <button
-                className="rounded-full border border-[#d9e2e0] px-3 py-1 text-xs text-[#5b6b6b] hover:border-[#0f6b5c] hover:text-[#0f6b5c]"
+                className="rounded-lg px-2 py-1 text-xs text-[#8a9a9a] hover:bg-[#f4f7f6] hover:text-[#1f2a2a]"
                 onClick={() => void logout()}
                 type="button"
               >
                 退出
               </button>
-            </span>
+            </div>
           ) : (
             <Link
-              className="rounded-full bg-[#0f6b5c] px-3 py-1 text-xs text-white hover:bg-[#0c5a4d]"
+              className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d]"
               href="/login"
             >
               登录
             </Link>
           )}
-          <span className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-3 py-1 text-xs text-[#0f6b5c]">
-            MVP v0.1
-          </span>
-        </nav>
+        </div>
       </div>
     </header>
   );

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
+import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   checkCompliance,
@@ -259,49 +260,38 @@ function ComplianceView() {
       <SiteHeader />
 
       <section className="mx-auto max-w-6xl px-6 py-10">
-        <div className="mb-6 flex flex-wrap items-center gap-2 text-xs text-[#5b6b6b]">
-          <Link className="hover:text-[#0f6b5c]" href="/">
-            工作台
-          </Link>
-          <span>/</span>
-          <Link className="hover:text-[#0f6b5c]" href={`/products/${product.id}`}>
-            识别结果
-          </Link>
-          <span>/</span>
-          <Link className="hover:text-[#0f6b5c]" href={`/products/${product.id}/studio`}>
-            内容工厂
-          </Link>
-          <span>/</span>
-          <span className="text-[#1f2a2a]">合规检查</span>
-        </div>
+        <ProductNav
+          id={product.id}
+          title={product.title}
+          sku={product.sku}
+          status={product.status}
+          actions={
+            <>
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+                onClick={recheck}
+                type="button"
+              >
+                重新检查
+              </button>
+              <button
+                className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d] disabled:opacity-50"
+                disabled={!compliance || downloading}
+                onClick={downloadExport}
+                type="button"
+              >
+                {downloading ? "打包中…" : "下载素材包"}
+              </button>
+            </>
+          }
+        />
 
-        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold tracking-[0.22em] text-[#0f6b5c]">
-              STEP 04 · 合规
-            </p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight">出海合规检查</h1>
-            <p className="mt-2 text-sm text-[#5b6b6b]">
-              {product.title} · {generation.platform} · {generation.language} · {generation.variant}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c]"
-              onClick={recheck}
-              type="button"
-            >
-              重新检查
-            </button>
-            <button
-              className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c] disabled:opacity-50"
-              disabled={!compliance || downloading}
-              onClick={downloadExport}
-              type="button"
-            >
-              {downloading ? "打包中…" : "下载素材包 ZIP"}
-            </button>
-          </div>
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-[11px] text-[#8a9a9a]">
+          <span>{generation.platform}</span>
+          <span>·</span>
+          <span>{generation.language}</span>
+          <span>·</span>
+          <span>{generation.variant}</span>
         </div>
 
         {error ? (
@@ -399,7 +389,7 @@ function ComplianceView() {
                 </div>
               </div>
               <p className="mt-4 text-[10px] leading-5 text-white/50">
-                当前为规则引擎演示。正式版会接入平台规则库、图片审核与人工复核记录；导出前必须全部通过。
+                导出前需通过全部平台规则；高风险项需人工处理。
               </p>
             </section>
           </div>
@@ -483,9 +473,6 @@ function ComplianceView() {
         </div>
       </section>
 
-      <footer className="border-t border-[#d9e2e0] py-8 text-center text-xs text-[#5b6b6b]">
-        布谷织译 · 出海合规检查 · 演示版
-      </footer>
     </main>
   );
 }

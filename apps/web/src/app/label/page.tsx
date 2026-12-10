@@ -170,34 +170,21 @@ export default function LabelPage() {
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
       <div className="mx-auto max-w-6xl px-6 py-10">
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-[10px] font-semibold tracking-[0.2em] text-[#0f6b5c]">
-              STEP 02 · 数据标注
-            </p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight">标注工作台</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-7 text-[#5b6b6b]">
-              学生上传真实样衣图，按 8 个属性标注；提交后进入复核，导出 JSONL 用于评测与训练。
-            </p>
+            <h1 className="text-xl font-semibold tracking-tight">标注工作台</h1>
+            <p className="mt-1 text-xs text-[#8a9a9a]">上传样衣，完成 8 属性标注与复核。</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-2 text-xs">
-              {user.display_name}
-              <span className="ml-2 text-[10px] text-[#8a9a9a]">
-                {user.role === "admin" ? "管理员" : user.role === "reviewer" ? "复核员" : "标注员"}
-              </span>
-            </span>
-            {canReview ? (
-              <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-60"
-                disabled={exporting}
-                onClick={() => void handleExport()}
-                type="button"
-              >
-                {exporting ? "导出中…" : "导出 JSONL"}
-              </button>
-            ) : null}
-          </div>
+          {canReview ? (
+            <button
+              className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-60"
+              disabled={exporting}
+              onClick={() => void handleExport()}
+              type="button"
+            >
+              {exporting ? "导出中…" : "导出 JSONL"}
+            </button>
+          ) : null}
         </div>
 
         <section className="mt-6 grid gap-3 sm:grid-cols-4">
@@ -215,16 +202,14 @@ export default function LabelPage() {
           ))}
         </section>
 
-        <section className="mt-6 rounded-2xl border border-dashed border-[#bcd4cc] bg-white p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
+        <section className="mt-5 rounded-xl border border-dashed border-[#bcd4cc] bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold">批量上传样衣图</h2>
-              <p className="mt-1 text-xs text-[#5b6b6b]">
-                支持 JPG / PNG / WebP，单张 ≤10MB；上传后会生成待标注任务。
-              </p>
+              <h2 className="text-sm font-semibold">上传样衣</h2>
+              <p className="mt-0.5 text-[11px] text-[#8a9a9a]">JPG / PNG / WebP，单张 ≤10MB。</p>
             </div>
             <button
-              className="rounded-lg bg-[#0f6b5c] px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
               disabled={uploading}
               onClick={() => inputRef.current?.click()}
               type="button"

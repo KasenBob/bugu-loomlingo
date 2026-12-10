@@ -118,13 +118,8 @@ export default function AdminUsersPage() {
       <div className="mx-auto max-w-6xl px-6 py-10">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <div className="text-[10px] font-semibold tracking-[0.18em] text-[#0f6b5c]">
-              ADMIN · 账号与角色
-            </div>
-            <h1 className="mt-2 text-2xl font-bold text-[#1f2a2a]">用户管理</h1>
-            <p className="mt-1 text-sm text-[#5b6b6b]">
-              只建内部账号，不开放注册。标注员与复核员分开，后端强制不能自审。
-            </p>
+            <h1 className="text-xl font-semibold tracking-tight text-[#1f2a2a]">用户管理</h1>
+            <p className="mt-1 text-xs text-[#8a9a9a]">内部账号；标注员与复核员分开，不能自审。</p>
           </div>
           <Link className="text-sm text-[#0f6b5c] hover:underline" href="/label">
             ← 回标注队列
@@ -137,7 +132,7 @@ export default function AdminUsersPage() {
           </div>
         ) : null}
 
-        <section className="mt-6 rounded-2xl border border-[#d9e2e0] bg-white p-5">
+        <section className="mt-5 rounded-xl border border-[#d9e2e0] bg-white p-4">
           <h2 className="text-sm font-bold text-[#1f2a2a]">新建账号</h2>
           <form className="mt-4 grid gap-3 md:grid-cols-5" onSubmit={handleCreate}>
             <input

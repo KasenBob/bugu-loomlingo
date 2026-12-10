@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
+import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   API_BASE,
@@ -179,48 +180,30 @@ function ProductView() {
       <SiteHeader />
 
       <section className="mx-auto max-w-6xl px-6 py-10">
-        <div className="mb-6 flex items-center gap-2 text-xs text-[#5b6b6b]">
-          <Link className="hover:text-[#0f6b5c]" href="/">
-            工作台
-          </Link>
-          <span>/</span>
-          <Link className="hover:text-[#0f6b5c]" href="/upload">
-            上传样衣
-          </Link>
-          <span>/</span>
-          <span className="text-[#1f2a2a]">识别结果</span>
-        </div>
-
-        <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="text-xs font-semibold tracking-[0.22em] text-[#0f6b5c]">
-              STEP 02 · 结构化理解
-            </p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight">
-              {product.title}
-            </h1>
-            <p className="mt-2 text-sm text-[#5b6b6b]">
-              款号 {product.sku} ·{" "}
-              {product.status === "recognized" ? "已识别" : "待识别"}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-60"
-              disabled={recognizing}
-              onClick={onRecognize}
-              type="button"
-            >
-              {recognizing ? "识别中…" : "重新识别"}
-            </button>
-            <Link
-              className="rounded-xl bg-[#0f6b5c] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b5549]"
-              href={`/products/${product.id}/studio`}
-            >
-              去内容工厂
-            </Link>
-          </div>
-        </div>
+        <ProductNav
+          id={product.id}
+          title={product.title}
+          sku={product.sku}
+          status={product.status}
+          actions={
+            <>
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={recognizing}
+                onClick={onRecognize}
+                type="button"
+              >
+                {recognizing ? "识别中…" : "重新识别"}
+              </button>
+              <Link
+                className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d]"
+                href={`/products/${product.id}/studio`}
+              >
+                内容工厂
+              </Link>
+            </>
+          }
+        />
 
         {error ? (
           <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
@@ -270,12 +253,12 @@ function ProductView() {
                   style={{ width: `${Math.round(overall * 100)}%` }}
                 />
               </div>
-              <p className="mt-3 text-[11px] leading-5 text-[#5b6b6b]">
+              <p className="mt-2 text-[10px] text-[#8a9a9a]">
                 {recognition
                   ? lowCount > 0
-                    ? `有 ${lowCount} 个属性置信度低于 80%，建议人工确认后再生成内容。`
-                    : "8 个属性均高于 80%，可直接进入内容工厂。"
-                  : "点击“重新识别”开始抽取属性。"}
+                    ? `${lowCount} 个字段低于 80%，建议确认。`
+                    : "全部字段高于 80%。"
+                  : "尚未识别。"}
               </p>
             </div>
           </section>
@@ -283,10 +266,7 @@ function ProductView() {
           <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold">结构化标签</h2>
-                <p className="mt-1 text-xs text-[#5b6b6b]">
-                  可编辑、可追溯；低置信度属性会被标黄。
-                </p>
+                <h2 className="text-sm font-semibold">结构化标签</h2>
               </div>
               <span className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-3 py-1 text-[10px] text-[#0f6b5c]">
                 {recognition ? `${ordered.length + extra.length} 个属性` : "尚未识别"}
@@ -313,20 +293,17 @@ function ProductView() {
               </div>
             )}
 
-            <div className="mt-5 rounded-xl border border-[#eef2f0] bg-[#f7faf9] px-4 py-3 text-[11px] leading-5 text-[#5b6b6b]">
+            <p className="mt-4 text-[10px] text-[#8a9a9a]">
               {recognition?.mock
                 ? recognition.fallback_reason
-                  ? `Qwen-VL 调用失败，已回退 Mock：${recognition.fallback_reason}`
-                  : "当前为 Mock 识别结果：接口、数据结构和页面链路已通；下一步替换为真实多模态模型，并加入置信度校准。"
-                : "识别结果已写入 products.attributes；修改属性后会进入待标注队列。"}
-            </div>
+                  ? `识别服务已回退：${recognition.fallback_reason}`
+                  : "当前为示例识别结果。"
+                : "识别结果已保存。"}
+            </p>
           </section>
         </div>
       </section>
 
-      <footer className="border-t border-[#d9e2e0] py-8 text-center text-xs text-[#5b6b6b]">
-        布谷织译 · 识别结果 · 演示版
-      </footer>
     </main>
   );
 }

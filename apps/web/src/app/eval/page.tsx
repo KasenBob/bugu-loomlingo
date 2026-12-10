@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
@@ -90,46 +89,26 @@ export default function EvalPage() {
   }
 
   const { recognition, rag, compliance, performance } = data;
-  const complianceTotal = compliance.tp + compliance.fp + compliance.fn + compliance.tn;
 
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
       <div className="mx-auto max-w-6xl px-6 py-10">
-        <p className="text-xs text-[#5b6b6b]">
-          工作台 / 评测与证据
-        </p>
-        <div className="mt-4 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold tracking-[0.22em] text-[#0f6b5c]">
-              STEP 05 · 评测
-            </p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight">
-              不是感觉准，是测出来的
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b6b6b]">
-              {data.dataset.cases} 条识别评测集、{data.dataset.fields} 个属性、4 类指标。
-              识别为合成示例，合规为人工校准集，RAG 已接真实检索；正式版换学生真实标注集重跑。
+            <h1 className="text-xl font-semibold tracking-tight">评测看板</h1>
+            <p className="mt-1 text-xs text-[#8a9a9a]">
+              {data.dataset.cases} 条评测集 · {data.dataset.fields} 个属性 · 4 类指标
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Link
-              className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c]"
-              href="/"
-            >
-              回到工作台
-            </Link>
-            <span className="rounded-xl border border-[#efd3a3] bg-[#fdf1de] px-4 py-2.5 text-sm font-semibold text-[#9a6512]">
-              评测集 {data.dataset.version} · {data.dataset.cases} 条
-            </span>
-          </div>
+          <span className="rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-1.5 text-xs font-medium text-[#9a6512]">
+            评测集 {data.dataset.version} · {data.dataset.cases} 条
+          </span>
         </div>
 
-        <div className="mt-6 rounded-xl border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-xs leading-5 text-[#9a6512]">
-          <strong>数据口径：</strong>
-          识别为合成示例，用于验证评测链路；合规为 {compliance.samples} 条人工校准集（规则 {compliance.rules_version ?? "v0.2"}），
-          RAG 已接 pgvector 真实检索（12 条知识块、27 条查询）。答辩前识别必须用学生真实标注集替换并重跑，
-          不能把示例数字说成实测结果。
+        <div className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[11px] leading-5 text-[#9a6512]">
+          识别为合成示例；合规为 {compliance.samples} 条人工校准集（规则 {compliance.rules_version ?? "v0.2"}）；RAG 为真实检索。
+          答辩前用学生真实标注集重跑。
         </div>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -323,33 +302,26 @@ export default function EvalPage() {
             <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
               <h2 className="text-sm font-semibold">评测口径</h2>
               <ul className="mt-3 space-y-2 text-xs leading-5 text-[#5b6b6b]">
-                {data.methodology.map((item) => (
-                  <li key={item} className="flex gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#c8912f]" />
-                    <span>{item}</span>
-                  </li>
-                ))}
+                <li className="flex gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#c8912f]" />
+                  识别：8 属性 exact match，取逐属性平均。
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#c8912f]" />
+                  RAG：{rag.queries} 条查询，统计 Hit@4 与 MRR。
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#c8912f]" />
+                  合规：{compliance.samples} 条人工校准，规则 {compliance.rules_version ?? "v0.2"}。
+                </li>
               </ul>
             </section>
 
-            <section className="rounded-2xl border border-[#d9e2e0] bg-[#0e1b21] p-5 text-white">
-              <h2 className="text-sm font-semibold">怎么换成真实数据</h2>
-              <ol className="mt-3 space-y-2 text-xs leading-5 text-[#b9c9c5]">
-                <li>1. 学生按标注指南完成 100+ 条真实样衣标注。</li>
-                <li>2. 替换 `scripts/build_eval.py` 里的合成数据源。</li>
-                <li>3. 重跑脚本，生成新的 `results.json`。</li>
-                <li>4. 页面不变，数字换成实测；把报告导出进答辩证据包。</li>
-              </ol>
-              <p className="mt-3 text-[10px] leading-4 text-[#8fa39e]">
-                当前 {complianceTotal} 条合规样本、{data.dataset.cases} 条识别样本；版本{" "}
-                {data.dataset.version}，种子 {data.dataset.seed}。
-              </p>
-            </section>
           </div>
         </div>
 
-        <p className="mt-6 text-center text-[11px] text-[#8fa39e]">
-          布谷织译 · 评测与证据 · 示例数据，正式报告以学生真实标注集为准
+        <p className="mt-6 text-[10px] text-[#8fa39e]">
+          当前为示例数据；正式评测以学生真实标注集为准。
         </p>
       </div>
     </main>

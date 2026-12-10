@@ -113,6 +113,10 @@ export function createProduct(input: { title: string; image_url: string }) {
   });
 }
 
+export function listProducts() {
+  return request<Product[]>("/api/v1/products");
+}
+
 export function getProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}`);
 }

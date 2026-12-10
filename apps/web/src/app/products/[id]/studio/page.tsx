@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
+import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   checkCompliance,
@@ -225,52 +226,37 @@ function StudioView() {
       <SiteHeader />
 
       <section className="mx-auto max-w-6xl px-6 py-10">
-        <div className="mb-6 flex flex-wrap items-center gap-2 text-xs text-[#5b6b6b]">
-          <Link className="hover:text-[#0f6b5c]" href="/">
-            工作台
-          </Link>
-          <span>/</span>
-          <Link className="hover:text-[#0f6b5c]" href={`/products/${product.id}`}>
-            识别结果
-          </Link>
-          <span>/</span>
-          <span className="text-[#1f2a2a]">内容工厂</span>
-        </div>
-
-        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold tracking-[0.22em] text-[#0f6b5c]">
-              STEP 03 · 生成
-            </p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight">{product.title}</h1>
-            <p className="mt-2 text-sm text-[#5b6b6b]">
-              同一件样衣，适配不同平台与语言；每条卖点都可追溯到知识库。
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c]"
-              onClick={() => setRefresh((value) => value + 1)}
-              type="button"
-            >
-              重新生成
-            </button>
-            <button
-              className="rounded-xl border border-[#cfe0da] bg-white px-4 py-2.5 text-sm font-semibold text-[#0f6b5c] transition hover:border-[#0f6b5c] disabled:opacity-50"
-              disabled={!content || generating}
-              onClick={copyListing}
-              type="button"
-            >
-              {copied ? "已复制" : "复制 Listing"}
-            </button>
-            <Link
-              className="rounded-xl bg-[#c8912f] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#a9771f]"
-              href={`/products/${product.id}/compliance`}
-            >
-              去合规检查
-            </Link>
-          </div>
-        </div>
+        <ProductNav
+          id={product.id}
+          title={product.title}
+          sku={product.sku}
+          status={product.status}
+          actions={
+            <>
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+                onClick={() => setRefresh((value) => value + 1)}
+                type="button"
+              >
+                重新生成
+              </button>
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-50"
+                disabled={!content || generating}
+                onClick={copyListing}
+                type="button"
+              >
+                {copied ? "已复制" : "复制 Listing"}
+              </button>
+              <Link
+                className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d]"
+                href={`/products/${product.id}/compliance`}
+              >
+                去合规
+              </Link>
+            </>
+          }
+        />
 
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-[#e1e9e6] bg-white px-4 py-3">
           <div className="flex flex-wrap gap-1">
@@ -321,8 +307,8 @@ function StudioView() {
           <div className="space-y-5">
             <section className="rounded-2xl border border-[#e1e9e6] bg-white p-4">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-sm font-semibold">生成 3 版</h2>
-                <span className="text-[10px] text-[#9aa8a5]">点选即采用，AI 评审给出取舍</span>
+                <h2 className="text-sm font-semibold">版本</h2>
+                <span className="text-[10px] text-[#9aa8a5]">点选切换</span>
               </div>
               <div className="grid gap-2 md:grid-cols-3">
                 {previews.map((item) => {
@@ -566,34 +552,18 @@ function StudioView() {
                   <p className="text-xs text-[#9aa8a5]">生成后显示引用来源。</p>
                 ) : null}
               </div>
+              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-[#eef2f0] pt-3 text-[10px] text-[#8a9a9a]">
+                <span>模型 {content?.model ?? "—"}</span>
+                <span>{generation?.latency_ms ?? "—"}ms</span>
+                <span>¥{generation?.cost_cny ?? "—"}</span>
+                <span>{content?.mock ? "模板" : "真实生成"}</span>
+              </div>
             </section>
 
-            <section className="rounded-2xl border border-[#e1e9e6] bg-[#0e1b21] p-5 text-white">
-              <h2 className="text-sm font-semibold">这一版怎么来的</h2>
-              <div className="mt-3 space-y-2 text-[11px] text-white/70">
-                <p>模型：{content?.model ?? "—"}</p>
-                <p>耗时：{generation?.latency_ms ?? "—"}ms · 成本：¥{generation?.cost_cny ?? "—"}</p>
-                <p>平台规则：TikTok Shop / Shopee 首版模板</p>
-                <p>
-                  状态：
-                  {content?.mock
-                    ? "模板内容，接口链路已通"
-                    : "DeepSeek 真实生成，合规分以检查结果为准"}
-                </p>
-              </div>
-              <div className="mt-4 rounded-lg bg-white/10 px-3 py-2 text-[10px] leading-5 text-white/60">
-                {content?.mock
-                  ? "当前为模板生成，重点验证结构与交互；配置 DEEPSEEK_API_KEY 后会切换真实文案。"
-                  : "当前为 DeepSeek 真实生成；上架前仍需人工复核事实、平台规则与图片授权。"}
-              </div>
-            </section>
           </aside>
         </div>
       </section>
 
-      <footer className="border-t border-[#d9e2e0] py-8 text-center text-xs text-[#5b6b6b]">
-        布谷织译 · 内容工厂 · 演示版
-      </footer>
     </main>
   );
 }
