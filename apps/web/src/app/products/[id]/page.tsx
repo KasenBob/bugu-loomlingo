@@ -15,10 +15,12 @@ import {
   getProduct,
   recognizeProduct,
   updateProductAttribute,
+  updateSizeChart,
   type AnnotationField,
   type AttributeValue,
   type Product,
   type Recognition,
+  type SizeChartRow,
 } from "@/lib/api";
 
 const ATTR_ORDER = [
@@ -36,6 +38,28 @@ function isRecognition(
   value: Product["attributes"],
 ): value is Recognition {
   return Boolean(value && "items" in value);
+}
+
+const DEFAULT_SIZE_CHART: SizeChartRow[] = [
+  { size: "S", underbust: "68–72", bust: "78–82" },
+  { size: "M", underbust: "73–77", bust: "83–87" },
+  { size: "L", underbust: "78–82", bust: "88–92" },
+  { size: "XL", underbust: "83–88", bust: "93–98" },
+];
+
+function readSizeChart(product: Product): SizeChartRow[] {
+  const raw = (product.attributes as { size_chart?: unknown }).size_chart;
+  if (!Array.isArray(raw)) return DEFAULT_SIZE_CHART;
+  const rows = raw.flatMap((row) => {
+    if (!row || typeof row !== "object") return [];
+    const item = row as Record<string, unknown>;
+    const size = String(item.size ?? "").trim();
+    const underbust = String(item.underbust ?? "").trim();
+    const bust = String(item.bust ?? "").trim();
+    if (!size || !underbust || !bust) return [];
+    return [{ size, underbust, bust }];
+  });
+  return rows.length ? rows : DEFAULT_SIZE_CHART;
 }
 
 function confidenceClass(confidence: number) {
@@ -204,6 +228,198 @@ function AttributeCard({
   );
 }
 
+function SizeChartCard({
+  rows,
+  onSave,
+}: {
+  rows: SizeChartRow[];
+  onSave: (rows: SizeChartRow[]) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<SizeChartRow[]>(rows);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function updateRow(index: number, key: keyof SizeChartRow, value: string) {
+    setDraft((current) =>
+      current.map((row, i) => (i === index ? { ...row, [key]: value } : row)),
+    );
+  }
+
+  function addRow() {
+    if (draft.length >= 12) return;
+    setDraft((current) => [
+      ...current,
+      { size: "", underbust: "", bust: "" },
+    ]);
+  }
+
+  function removeRow(index: number) {
+    if (draft.length <= 1) return;
+    setDraft((current) => current.filter((_, i) => i !== index));
+  }
+
+  async function save() {
+    const clean = draft.map((row) => ({
+      size: row.size.trim(),
+      underbust: row.underbust.trim(),
+      bust: row.bust.trim(),
+    }));
+    if (
+      !clean.length ||
+      clean.some((row) => !row.size || !row.underbust || !row.bust)
+    ) {
+      setError("每一行的尺码、下胸围、上胸围都要填写。");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(clean);
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="mt-5 rounded-2xl border border-[#e1e9e6] bg-white p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">尺码表</h2>
+          <p className="mt-1 text-[10px] text-[#5b6b6b]">
+            商品事实，会写进 Listing、合规检查和导出包。识别不会猜尺码，请按工厂实际数据填写。
+          </p>
+        </div>
+        {!editing ? (
+          <button
+            className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+            onClick={() => {
+              setDraft(rows);
+              setError(null);
+              setEditing(true);
+            }}
+            type="button"
+          >
+            修改尺码表
+          </button>
+        ) : null}
+      </div>
+
+      {error ? (
+        <p className="mt-3 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-[#d9e2e0] bg-[#eef5f2] text-[10px] text-[#5b6b6b]">
+              <th className="px-3 py-2 font-medium">尺码</th>
+              <th className="px-3 py-2 font-medium">下胸围（cm）</th>
+              <th className="px-3 py-2 font-medium">上胸围（cm）</th>
+              {editing ? <th className="w-12 px-3 py-2" /> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {draft.map((row, index) => (
+              <tr className="border-b border-[#eef2f0] last:border-0" key={index}>
+                <td className="px-3 py-2">
+                  {editing ? (
+                    <input
+                      className="w-16 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
+                      onChange={(event) => updateRow(index, "size", event.target.value)}
+                      placeholder="S"
+                      value={row.size}
+                    />
+                  ) : (
+                    <span className="font-semibold">{row.size}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  {editing ? (
+                    <input
+                      className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
+                      onChange={(event) =>
+                        updateRow(index, "underbust", event.target.value)
+                      }
+                      placeholder="68–72"
+                      value={row.underbust}
+                    />
+                  ) : (
+                    row.underbust
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  {editing ? (
+                    <input
+                      className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
+                      onChange={(event) => updateRow(index, "bust", event.target.value)}
+                      placeholder="78–82"
+                      value={row.bust}
+                    />
+                  ) : (
+                    row.bust
+                  )}
+                </td>
+                {editing ? (
+                  <td className="px-3 py-2 text-right">
+                    <button
+                      className="text-[10px] text-[#b25b4b] hover:underline disabled:opacity-40"
+                      disabled={draft.length <= 1}
+                      onClick={() => removeRow(index)}
+                      type="button"
+                    >
+                      删除
+                    </button>
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {editing ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <button
+            className="text-xs font-medium text-[#0f6b5c] hover:underline disabled:opacity-40"
+            disabled={draft.length >= 12}
+            onClick={addRow}
+            type="button"
+          >
+            + 增加一行
+          </button>
+          <div className="flex gap-2">
+            <button
+              className="rounded-lg border border-[#d9e2e0] px-3 py-1.5 text-xs text-[#5b6b6b]"
+              onClick={() => {
+                setDraft(rows);
+                setError(null);
+                setEditing(false);
+              }}
+              type="button"
+            >
+              取消
+            </button>
+            <button
+              className="rounded-lg bg-[#0f6b5c] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+              disabled={saving}
+              onClick={save}
+              type="button"
+            >
+              {saving ? "保存中…" : "保存尺码表"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function ProductView() {
   const params = useParams<{ id: string }>();
   const id = params.id;
@@ -213,6 +429,7 @@ function ProductView() {
   const [recognizeProgress, setRecognizeProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [attributeError, setAttributeError] = useState<string | null>(null);
+  const [sizeChartError, setSizeChartError] = useState<string | null>(null);
   const [fields, setFields] = useState<AnnotationField[]>([]);
   const [confirming, setConfirming] = useState(false);
   const router = useRouter();
@@ -289,6 +506,18 @@ function ProductView() {
       setAttributeError(err instanceof Error ? err.message : "确认失败");
     } finally {
       setConfirming(false);
+    }
+  }
+
+  async function onSaveSizeChart(rows: SizeChartRow[]) {
+    if (!product) return;
+    setSizeChartError(null);
+    try {
+      const updated = await updateSizeChart(product.id, rows);
+      setProduct(updated);
+    } catch (err) {
+      setSizeChartError(err instanceof Error ? err.message : "尺码表保存失败");
+      throw err;
     }
   }
 
@@ -509,6 +738,16 @@ function ProductView() {
             </p>
           </section>
         </div>
+
+        {recognition && ordered.length > 0 ? (
+          <SizeChartCard rows={readSizeChart(product)} onSave={onSaveSizeChart} />
+        ) : null}
+
+        {sizeChartError ? (
+          <p className="mt-3 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+            {sizeChartError}
+          </p>
+        ) : null}
 
         {recognition && ordered.length > 0 ? (
           <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-[#e1e9e6] bg-white p-5 lg:flex-row lg:items-center lg:justify-between">

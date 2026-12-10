@@ -66,6 +66,7 @@ def _facts(product: Product) -> dict[str, Any]:
         "craft": value("craft"),
         "style": value("style"),
         "selling_points": value("selling_points", []),
+        "size_chart": attributes.get("size_chart", []) if isinstance(attributes, dict) else [],
     }
 
 

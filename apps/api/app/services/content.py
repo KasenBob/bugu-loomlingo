@@ -376,13 +376,28 @@ def _keywords(language: str) -> list[str]:
     ]
 
 
-def _size_chart() -> list[dict[str, str]]:
-    return [
-        {"size": "S", "underbust": "68–72", "bust": "78–82"},
-        {"size": "M", "underbust": "73–77", "bust": "83–87"},
-        {"size": "L", "underbust": "78–82", "bust": "88–92"},
-        {"size": "XL", "underbust": "83–88", "bust": "93–98"},
-    ]
+DEFAULT_SIZE_CHART = [
+    {"size": "S", "underbust": "68–72", "bust": "78–82"},
+    {"size": "M", "underbust": "73–77", "bust": "83–87"},
+    {"size": "L", "underbust": "78–82", "bust": "88–92"},
+    {"size": "XL", "underbust": "83–88", "bust": "93–98"},
+]
+
+
+def _size_chart(product: Product | None = None) -> list[dict[str, str]]:
+    if product is not None and isinstance(product.attributes, dict):
+        rows = product.attributes.get("size_chart")
+        if isinstance(rows, list):
+            clean: list[dict[str, str]] = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                values = {key: str(row.get(key, "")).strip() for key in ("size", "underbust", "bust")}
+                if all(values.values()):
+                    clean.append(values)
+            if clean:
+                return clean
+    return DEFAULT_SIZE_CHART
 
 
 def _template_listing(
@@ -417,7 +432,7 @@ def _template_listing(
         "bullets": _bullets(language, variant, product),
         "description": _description(language, variant, product),
         "keywords": _keywords(language),
-        "size_chart": _size_chart(),
+        "size_chart": _size_chart(product),
         "fabric": raw_fabric if language == "zh" else FABRIC.get(raw_fabric, {}).get(
             language, raw_fabric
         ),

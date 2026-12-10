@@ -29,6 +29,12 @@ export type AttributeValue = {
   evidence: string;
 };
 
+export type SizeChartRow = {
+  size: string;
+  underbust: string;
+  bust: string;
+};
+
 export type Recognition = {
   mock: boolean;
   items: Record<string, AttributeValue>;
@@ -124,6 +130,13 @@ export function getProduct(id: string) {
 export function confirmProductAttributes(productId: string) {
   return request<Product>(`/api/v1/products/${productId}/confirm`, {
     method: "POST",
+  });
+}
+
+export function updateSizeChart(productId: string, rows: SizeChartRow[]) {
+  return request<Product>(`/api/v1/products/${productId}/size-chart`, {
+    method: "PATCH",
+    body: JSON.stringify({ rows }),
   });
 }
 

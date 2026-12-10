@@ -27,6 +27,7 @@ from app.schemas import (
     GenerationOut,
     ProductCreate,
     ProductOut,
+    SizeChartUpdate,
     UploadOut,
 )
 from app.services.annotation import (
@@ -149,6 +150,24 @@ def update_product_attribute(
     product.attributes = attrs
     if product.status == "confirmed":
         product.status = "recognized"
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.patch("/products/{product_id}/size-chart", response_model=ProductOut)
+def update_size_chart(
+    product_id: str,
+    payload: SizeChartUpdate,
+    db: Session = Depends(get_db),
+) -> Product:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    attrs = dict(product.attributes or {})
+    attrs["size_chart"] = [row.model_dump() for row in payload.rows]
+    product.attributes = attrs
     db.commit()
     db.refresh(product)
     return product

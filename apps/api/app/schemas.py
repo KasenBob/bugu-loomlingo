@@ -35,6 +35,16 @@ class ProductOut(BaseModel):
     created_at: datetime
 
 
+class SizeChartRow(BaseModel):
+    size: str = Field(min_length=1, max_length=20)
+    underbust: str = Field(min_length=1, max_length=40)
+    bust: str = Field(min_length=1, max_length=40)
+
+
+class SizeChartUpdate(BaseModel):
+    rows: list[SizeChartRow] = Field(min_length=1, max_length=12)
+
+
 class AttributeUpdate(BaseModel):
     key: str = Field(min_length=1, max_length=40)
     value: str | list[str] | None = None
