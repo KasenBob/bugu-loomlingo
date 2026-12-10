@@ -34,6 +34,18 @@ const LANGUAGES: { id: Language; label: string }[] = [
   { id: "zh", label: "中文原版" },
 ];
 
+function buildGenerationMap(items: Generation[]): Record<string, Generation> {
+  const map: Record<string, Generation> = {};
+  for (const item of [...items].sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+  )) {
+    if (item.variant === "stable") {
+      map[`${item.platform}:${item.language}`] = item;
+    }
+  }
+  return map;
+}
+
 const VARIANTS: { id: Variant; name: string; tag: string }[] = [
   { id: "stable", name: "稳健版", tag: "平台友好" },
   { id: "social", name: "种草版", tag: "TikTok 口播" },
@@ -100,15 +112,7 @@ function StudioView() {
           return;
         }
         setProduct(data);
-        const map: Record<string, Generation> = {};
-        for (const item of [...items].sort(
-          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-        )) {
-          if (item.variant === "stable") {
-            map[`${item.platform}:${item.language}`] = item;
-          }
-        }
-        setGenerations(map);
+        setGenerations(buildGenerationMap(items));
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -128,7 +132,6 @@ function StudioView() {
 
   async function runGenerate() {
     if (!product || product.status !== "confirmed" || generating) return;
-    const key = comboKey;
     setGenerating(true);
     setActionError("");
     setGenerateProgress(6);
@@ -141,7 +144,13 @@ function StudioView() {
         language,
         variant: "stable",
       });
-      setGenerations((current) => ({ ...current, [key]: data }));
+      let items: Generation[] = [data];
+      try {
+        items = await listGenerations(product.id);
+      } catch {
+        // 中文原版已由后端同步生成；列表失败时至少保留当前语言。
+      }
+      setGenerations(buildGenerationMap(items));
       setGenerateProgress(100);
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : "生成失败");

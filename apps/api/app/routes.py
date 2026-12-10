@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,8 @@ from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
 from app.models import Annotation, Generation, Product, ProductImage, User
+logger = logging.getLogger(__name__)
+
 from app.schemas import (
     AnnotationOut,
     AnnotationQueueItem,
@@ -576,6 +579,31 @@ def _create_generation(
     return generation
 
 
+def _create_chinese_original(
+    db: Session,
+    product: Product,
+    platform: str,
+    variant: str,
+) -> Generation:
+    """Keep one fresh Chinese original for every generated platform/variant."""
+    old = (
+        db.query(Generation)
+        .filter(
+            Generation.product_id == product.id,
+            Generation.platform == platform,
+            Generation.language == "zh",
+            Generation.variant == variant,
+        )
+        .order_by(Generation.created_at.desc())
+        .first()
+    )
+    fresh = _create_generation(db, product, platform, "zh", variant)
+    if old and old.id != fresh.id:
+        db.delete(old)
+        db.commit()
+    return fresh
+
+
 @router.post(
     "/products/{product_id}/generate",
     response_model=GenerationOut,
@@ -589,6 +617,11 @@ def generate_listing(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    if payload.language != "zh":
+        try:
+            _create_chinese_original(db, product, payload.platform, payload.variant)
+        except Exception:
+            logger.exception("Chinese original generation failed")
     return _create_generation(
         db, product, payload.platform, payload.language, payload.variant
     )

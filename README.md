@@ -62,7 +62,7 @@ pnpm dev
 | GET | `/api/v1/products/{id}` | 任务详情 |
 | DELETE | `/api/v1/products/{id}` | 删除样衣、标注、生成记录与图片（仅 admin） |
 | POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
-| POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版（DeepSeek 优先，失败回退模板） |
+| POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版；非中文时同步刷新中文原版（DeepSeek 优先，失败回退模板） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
 | PATCH | `/api/v1/generations/{id}/content` | 保存合规修正后的 listing 内容 |
@@ -116,7 +116,7 @@ pnpm dev
 - [x] 多模态识别（8 属性，支持 Mock / Qwen-VL，默认 Mock）
 - [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
 - [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
-- [x] 多平台/多语言 listing（TikTok/Shopee × EN/ID，三版；DeepSeek 真实生成 + 模板回退）
+- [x] 多平台/多语言 listing（TikTok/Shopee/Lazada × EN/ID/TH/中文原版，三版；生成任一外语时同步生成中文原版；DeepSeek 真实生成 + 模板回退）
 - [x] 合规检查（8 类规则 v0.2、25 条人工校准集、一键修正、导出闸门）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
 - [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
