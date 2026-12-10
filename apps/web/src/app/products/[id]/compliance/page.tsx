@@ -98,6 +98,11 @@ function ComplianceView() {
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [compositionEditor, setCompositionEditor] = useState<{
+    fabric: string;
+    care: string;
+  } | null>(null);
+  const [compositionError, setCompositionError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,6 +166,45 @@ function ComplianceView() {
   const score = Math.max(0, 100 - warnings * 6 - highs * 15);
   const exportAllowed = warnings === 0 && highs === 0;
   const pending = warnings + highs;
+
+  function openCompositionFix() {
+    if (!content) return;
+    setCompositionError(null);
+    setCompositionEditor({
+      fabric: fabricForFix(product, content),
+      care:
+        content.care.trim() ||
+        "Hand wash cold · Do not bleach · Line dry",
+    });
+  }
+
+  function saveCompositionFix() {
+    if (!compositionEditor) return;
+    const fabric = compositionEditor.fabric.trim();
+    const care = compositionEditor.care.trim();
+    if (!fabric.includes("%")) {
+      setCompositionError("成分需要包含纤维百分比，例如 Nylon 82% / Spandex 18%。");
+      return;
+    }
+    if (!care) {
+      setCompositionError("请填写洗护说明。");
+      return;
+    }
+    setContent((current) => {
+      if (!current) return current;
+      const next = cloneContent(current);
+      next.fabric = fabric;
+      next.care = care;
+      return next;
+    });
+    setFixed((current) => {
+      const next = new Set(current);
+      next.add("COMPOSITION");
+      return next;
+    });
+    setCompositionEditor(null);
+    setCompositionError(null);
+  }
 
   function applyFix(check: ComplianceCheck) {
     setContent((current) => {
@@ -484,10 +528,10 @@ function ComplianceView() {
                           check.rule_id === "COMPOSITION" ? (
                             <button
                               className="rounded-lg bg-[#b3412f] px-3 py-1.5 text-[10px] font-semibold text-white transition hover:bg-[#943426]"
-                              onClick={() => applyFix(check)}
+                              onClick={openCompositionFix}
                               type="button"
                             >
-                              补充成分/洗护
+                              编辑成分/洗护
                             </button>
                           ) : (
                             <span className="text-[10px] font-semibold text-[#9a2f1f]">需人工处理</span>
@@ -531,6 +575,85 @@ function ComplianceView() {
         </div>
       </section>
 
+      {compositionEditor ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1b21]/40 px-4"
+          onClick={() => setCompositionEditor(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold">补充成分与洗护</h2>
+                <p className="mt-1 text-xs text-[#5b6b6b]">
+                  请按洗标或检测报告填写；保存后才会计入合规分。
+                </p>
+              </div>
+              <button
+                className="text-xs text-[#5b6b6b] hover:text-[#1f2a2a]"
+                onClick={() => setCompositionEditor(null)}
+                type="button"
+              >
+                关闭
+              </button>
+            </div>
+
+            {compositionError ? (
+              <p className="mt-4 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+                {compositionError}
+              </p>
+            ) : null}
+
+            <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+              成分（含百分比）
+              <input
+                className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
+                onChange={(event) =>
+                  setCompositionEditor((current) =>
+                    current ? { ...current, fabric: event.target.value } : current,
+                  )
+                }
+                placeholder="Nylon 82% / Spandex 18%"
+                value={compositionEditor.fabric}
+              />
+            </label>
+
+            <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+              洗护说明
+              <textarea
+                className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
+                onChange={(event) =>
+                  setCompositionEditor((current) =>
+                    current ? { ...current, care: event.target.value } : current,
+                  )
+                }
+                placeholder="Hand wash cold · Do not bleach · Line dry"
+                rows={3}
+                value={compositionEditor.care}
+              />
+            </label>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                className="rounded-lg border border-[#d9e2e0] px-4 py-2 text-xs text-[#5b6b6b]"
+                onClick={() => setCompositionEditor(null)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d]"
+                onClick={saveCompositionFix}
+                type="button"
+              >
+                保存并重算
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }
