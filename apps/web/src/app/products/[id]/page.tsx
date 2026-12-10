@@ -99,6 +99,7 @@ function ProductView() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [recognizing, setRecognizing] = useState(false);
+  const [recognizeProgress, setRecognizeProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -122,13 +123,24 @@ function ProductView() {
     };
   }, [id]);
 
+  useEffect(() => {
+    if (!recognizing) return;
+    const timer = window.setInterval(() => {
+      setRecognizeProgress((value) => Math.min(93, value + 3));
+    }, 450);
+    return () => window.clearInterval(timer);
+  }, [recognizing]);
+
   async function onRecognize() {
     if (!product || recognizing) return;
     try {
       setRecognizing(true);
+      setRecognizeProgress(8);
       setError(null);
       const updated = await recognizeProduct(product.id);
       setProduct(updated);
+      setRecognizeProgress(100);
+      await new Promise((resolve) => window.setTimeout(resolve, 320));
     } catch (err) {
       setError(err instanceof Error ? err.message : "识别失败");
     } finally {
@@ -209,6 +221,21 @@ function ProductView() {
           <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
             {error}
           </p>
+        ) : null}
+
+        {recognizing ? (
+          <div className="mb-4 rounded-xl border border-[#d8e6e1] bg-white px-4 py-3">
+            <div className="flex items-center justify-between text-xs text-[#5b6b6b]">
+              <span>正在识别 8 个属性，请稍候…</span>
+              <span className="font-semibold text-[#0f6b5c]">{recognizeProgress}%</span>
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#eef2f0]">
+              <div
+                className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
+                style={{ width: `${recognizeProgress}%` }}
+              />
+            </div>
+          </div>
         ) : null}
 
         <div className="grid gap-5 lg:grid-cols-[0.9fr_1.6fr]">

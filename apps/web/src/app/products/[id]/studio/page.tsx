@@ -17,7 +17,7 @@ import {
 } from "@/lib/api";
 
 type Platform = "tiktok" | "shopee";
-type Language = "en" | "id";
+type Language = "en" | "id" | "zh";
 type Variant = "stable" | "social" | "promo";
 
 const PLATFORMS: { id: Platform; label: string }[] = [
@@ -28,6 +28,7 @@ const PLATFORMS: { id: Platform; label: string }[] = [
 const LANGUAGES: { id: Language; label: string }[] = [
   { id: "en", label: "English" },
   { id: "id", label: "Bahasa Indonesia" },
+  { id: "zh", label: "中文原版" },
 ];
 
 const VARIANTS: { id: Variant; name: string; tag: string }[] = [
@@ -58,6 +59,13 @@ function scoreColor(value: number) {
   return "bg-[#c8912f]";
 }
 
+function generationStage(value: number) {
+  if (value < 30) return "读取商品属性";
+  if (value < 58) return "检索知识库";
+  if (value < 86) return "生成文案";
+  return "合规预检";
+}
+
 function StudioView() {
   const params = useParams<{ id: string }>();
   const id = params.id;
@@ -73,6 +81,7 @@ function StudioView() {
   const [refresh, setRefresh] = useState(0);
   const [copied, setCopied] = useState(false);
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
+  const [generateProgress, setGenerateProgress] = useState(0);
 
   const currentKey = `${platform}:${language}:${variant}:${refresh}`;
   const generating = Boolean(
@@ -102,6 +111,16 @@ function StudioView() {
   }, [id]);
 
   useEffect(() => {
+    if (!generating) return;
+    const timer = window.setInterval(() => {
+      setGenerateProgress((value) =>
+        value >= 100 ? 6 : Math.min(94, Math.max(8, value) + 3),
+      );
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [generating, currentKey]);
+
+  useEffect(() => {
     if (!product || product.status !== "recognized") return;
     let cancelled = false;
     const key = currentKey;
@@ -111,6 +130,7 @@ function StudioView() {
         if (!cancelled) {
           setGeneration(data);
           setGenerationKey(key);
+          setGenerateProgress(100);
           setError(null);
           setCompliance(null);
           checkCompliance(data.id)
@@ -124,6 +144,7 @@ function StudioView() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setGenerateProgress(0);
           setError({
             key,
             message: err instanceof Error ? err.message : "生成失败",
@@ -293,7 +314,11 @@ function StudioView() {
             ))}
           </div>
           <span className="ml-auto text-[10px] text-[#9aa8a5]">
-            {generating ? "正在生成…" : content ? `${content.model} · ${generation?.latency_ms ?? "—"}ms` : "等待生成"}
+            {generating
+              ? `正在生成… ${generateProgress}%`
+              : content
+                ? `${content.model} · ${generation?.latency_ms ?? "—"}ms`
+                : "等待生成"}
           </span>
         </div>
 
@@ -348,6 +373,20 @@ function StudioView() {
                 generating && content ? "opacity-60" : ""
               }`}
             >
+              {generating && content ? (
+                <div className="mb-4 rounded-lg border border-[#d8e6e1] bg-[#f7faf9] px-3 py-2">
+                  <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                    <span>{generationStage(generateProgress)}</span>
+                    <span className="font-semibold text-[#0f6b5c]">{generateProgress}%</span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e1e9e6]">
+                    <div
+                      className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
+                      style={{ width: `${generateProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
               {content ? (
                 <>
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#eef2f0] pb-5">
@@ -440,7 +479,19 @@ function StudioView() {
                   <div className="h-4 w-full animate-pulse rounded bg-[#eef2f0]" />
                   <div className="h-4 w-5/6 animate-pulse rounded bg-[#eef2f0]" />
                   <div className="h-4 w-4/6 animate-pulse rounded bg-[#eef2f0]" />
-                  <p className="pt-4 text-xs text-[#9aa8a5]">正在生成第一版内容…</p>
+                  <div className="pt-4">
+                    <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                      <span>{generationStage(generateProgress)}</span>
+                      <span className="font-semibold text-[#0f6b5c]">{generateProgress}%</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e1e9e6]">
+                      <div
+                        className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
+                        style={{ width: `${generateProgress}%` }}
+                      />
+                    </div>
+                    <p className="mt-2 text-[10px] text-[#9aa8a5]">正在生成第一版内容…</p>
+                  </div>
                 </div>
               )}
             </section>
@@ -491,7 +542,7 @@ function StudioView() {
                   查看完整合规页 →
                 </Link>
               </section>
-            ) : (
+            ) : content ? (
               <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold">模板预估 · {activePreview.name}</h2>
@@ -522,7 +573,7 @@ function StudioView() {
                   </p>
                 ) : null}
               </section>
-            )}
+            ) : null}
 
             <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
               <div className="flex items-center justify-between">

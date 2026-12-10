@@ -37,7 +37,7 @@ class ProductOut(BaseModel):
 
 class GenerateRequest(BaseModel):
     platform: Literal["tiktok", "shopee"] = "tiktok"
-    language: Literal["en", "id"] = "en"
+    language: Literal["en", "id", "zh"] = "en"
     variant: Literal["stable", "social", "promo"] = "stable"
 
 

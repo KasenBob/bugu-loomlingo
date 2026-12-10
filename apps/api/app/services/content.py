@@ -7,7 +7,7 @@ from app.models import Product
 from app.services.llm import generate_copy
 
 PLATFORM_LABELS = {"tiktok": "TikTok Shop", "shopee": "Shopee"}
-LANGUAGE_LABELS = {"en": "English", "id": "Bahasa Indonesia"}
+LANGUAGE_LABELS = {"en": "English", "id": "Bahasa Indonesia", "zh": "中文原版"}
 VARIANT_LABELS = {"stable": "稳健版", "social": "种草版", "promo": "促销版"}
 
 VARIANT_META: dict[str, dict[str, Any]] = {
@@ -110,7 +110,13 @@ def _selling_points(product: Product, language: str) -> list[str]:
 
 
 def _titles(language: str, platform: str) -> dict[str, str]:
-    if language == "id":
+    if language == "zh":
+        titles = {
+            "stable": "无痕支撑文胸 — 无钢圈、不勒、紧身衣也不显痕",
+            "social": "穿上就忘记的舒适 — 无钢圈、无勒痕",
+            "promo": "最后一批：无痕支撑文胸 — 限时优惠，S–XL 少量库存",
+        }
+    elif language == "id":
         titles = {
             "stable": "Bra Seamless Support — Tanpa Kawat, Tidak Menekan, Tidak Terlihat",
             "social": "Bra yang Terlupakan Saat Dipakai — Tanpa Kawat, Tanpa Garis",
@@ -126,6 +132,7 @@ def _titles(language: str, platform: str) -> dict[str, str]:
         suffix = {
             "en": " | Seamless, Wire-Free, Everyday Comfort",
             "id": " | Seamless, Tanpa Kawat, Nyaman Sehari-hari",
+            "zh": "｜无痕、无钢圈、日常舒适",
         }[language]
         return {key: value + suffix for key, value in titles.items()}
     return titles
@@ -137,6 +144,35 @@ def _bullets(language: str, variant: str, product: Product) -> list[str]:
     has_jelly = "果冻条" in craft
     raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+
+    if language == "zh":
+        if strap == "可拆卸":
+            strap_line = "可拆卸肩带：常规穿法或交叉穿法都可以。"
+        elif strap == "固定":
+            strap_line = "固定肩带，一天下来不滑落。"
+        elif strap == "交叉":
+            strap_line = "交叉肩带，穿工字背心也不露。"
+        elif strap == "无肩带":
+            strap_line = "无肩带设计，适合露肩领口。"
+        else:
+            strap_line = f"肩带：{strap}。"
+
+        base = [
+            "果冻条支撑，替代钢圈，托得住但不勒。"
+            if has_jelly
+            else "无钢圈结构，柔软承托，不硬压。",
+            "冰丝面料，贴身穿不闷，紧身衣也不显痕。",
+            "无感标签，后颈不刺痒；肩带不往下滑。",
+            "透气杯面，通勤久坐也清爽。",
+            strap_line,
+        ]
+        if variant == "social":
+            base[0] = "回家不想第一时间脱掉的文胸，舒服到会忘记自己穿着。"
+            base[1] = "穿紧身 T 恤也没有痕，这件我已经回购了。"
+        elif variant == "promo":
+            base[0] = "本周限时优惠，S–XL 少量库存。"
+            base[1] = f"{fabric} 面料，凉爽不闷，一整天不勒。"
+        return base
 
     if language == "id":
         if strap == "可拆卸":
@@ -204,8 +240,25 @@ def _description(language: str, variant: str, product: Product) -> str:
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
     craft = _value(product, "craft", "")
     has_jelly = "果冻条" in craft
-    points = ", ".join(_selling_points(product, language))
+    points = ("、" if language == "zh" else ", ").join(
+        _selling_points(product, language)
+    )
     sku = product.sku
+
+    if language == "zh":
+        raw_category = _value(product, "category", "文胸")
+        raw_cup = _value(product, "cup", "3/4 杯")
+        raw_lace = _value(product, "lace", "无痕冰丝")
+        body = (
+            f"{raw_category}，{raw_cup}，{raw_lace}工艺。为长时间穿着和紧身衣设计："
+            f"{'果冻条支撑替代钢圈' if has_jelly else '无钢圈结构保持版型'}，柔软承托但不压迫。"
+            f"面料 {raw_fabric}；{points}。SKU {sku}。"
+        )
+        if variant == "social":
+            return "我一直在找一件回家不用急着脱的文胸。" + body
+        if variant == "promo":
+            return body + " 本周限时优惠，下单前先看尺码表。"
+        return body
 
     if language == "id":
         body = (
@@ -232,6 +285,15 @@ def _description(language: str, variant: str, product: Product) -> str:
 
 
 def _keywords(language: str) -> list[str]:
+    if language == "zh":
+        return [
+            "无痕文胸",
+            "无钢圈文胸",
+            "舒适文胸",
+            "日常文胸",
+            "聚拢文胸",
+            "透气文胸",
+        ]
     if language == "id":
         return [
             "bra seamless",
@@ -273,6 +335,7 @@ def _template_listing(
     variant = variant if variant in VARIANT_LABELS else "stable"
     titles = _titles(language, platform)
     scores = VARIANT_META[variant]["scores"]
+    raw_fabric = _value(product, "fabric", "锦纶 82% / 氨纶 18%")
 
     previews = [
         {
@@ -292,12 +355,13 @@ def _template_listing(
         "description": _description(language, variant, product),
         "keywords": _keywords(language),
         "size_chart": _size_chart(),
-        "fabric": FABRIC.get(_value(product, "fabric", "锦纶 82% / 氨纶 18%"), {}).get(
-            language, _value(product, "fabric", "锦纶 82% / 氨纶 18%")
+        "fabric": raw_fabric if language == "zh" else FABRIC.get(raw_fabric, {}).get(
+            language, raw_fabric
         ),
         "care": {
             "en": "Hand wash cold · Do not bleach · Line dry",
             "id": "Cuci tangan air dingin · Jangan pakai pemutih · Keringkan dengan diangin-anginkan",
+            "zh": "冷水手洗 · 不可漂白 · 阴凉处晾干",
         }[language],
         "scores": scores,
         "variant_previews": previews,

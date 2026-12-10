@@ -37,6 +37,7 @@ export default function UploadPage() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -45,6 +46,14 @@ export default function UploadPage() {
       if (preview) URL.revokeObjectURL(preview);
     };
   }, [preview]);
+
+  useEffect(() => {
+    if (phase !== "recognizing") return;
+    const timer = window.setInterval(() => {
+      setProgress((value) => Math.min(94, value + 2));
+    }, 450);
+    return () => window.clearInterval(timer);
+  }, [phase]);
 
   function selectFile(next: File | null) {
     if (!next) return;
@@ -58,6 +67,7 @@ export default function UploadPage() {
     }
     setError(null);
     setPhase("idle");
+    setProgress(0);
     setFile(next);
     setPreview(URL.createObjectURL(next));
   }
@@ -77,16 +87,21 @@ export default function UploadPage() {
 
     try {
       setError(null);
+      setProgress(6);
       setPhase("uploading");
       const uploaded = await uploadImage(file);
 
+      setProgress(34);
       setPhase("creating");
       const title = file.name.replace(/\.[^.]+$/, "") || "未命名样衣";
       const product = await createProduct({ title, image_url: uploaded.url });
 
+      setProgress(68);
       setPhase("recognizing");
       await recognizeProduct(product.id);
+      setProgress(100);
 
+      await new Promise((resolve) => window.setTimeout(resolve, 320));
       router.push(`/products/${product.id}`);
     } catch (err) {
       setPhase("error");
@@ -191,7 +206,24 @@ export default function UploadPage() {
             </div>
 
             {busy || phase === "error" ? (
-              <ol className="mt-4 grid gap-2 rounded-lg bg-[#f7faf9] p-3 text-xs">
+              <div className="mt-4 rounded-lg bg-[#f7faf9] p-3">
+                <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                  <span>
+                    {phase === "error"
+                      ? "识别中断"
+                      : phase === "recognizing"
+                        ? "正在识别 8 个属性"
+                        : "正在准备样衣"}
+                  </span>
+                  <span className="font-semibold text-[#0f6b5c]">{progress}%</span>
+                </div>
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#e1e9e6]">
+                  <div
+                    className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                <ol className="mt-3 grid gap-2 text-xs">
                 {PHASES.map((item, index) => {
                   const done = activeIndex > index;
                   const active = activeIndex === index;
@@ -217,7 +249,8 @@ export default function UploadPage() {
                     </li>
                   );
                 })}
-              </ol>
+                </ol>
+              </div>
             ) : null}
           </section>
 
