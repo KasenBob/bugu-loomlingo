@@ -30,3 +30,15 @@ def test_size_rule_accepts_local_measurement_terms() -> None:
         result = check_listing(_generation(text, language))
         size = next(item for item in result["checks"] if item["rule_id"] == "SIZE_CHART")
         assert size["level"] == "pass", (language, size)
+
+
+def test_origin_rule_accepts_local_translations() -> None:
+    for language, text in [
+        ("en", "Made in Puning, Guangdong, China."),
+        ("id", "Dibuat di Puning, Guangdong, Tiongkok."),
+        ("th", "ผลิตในเมืองผู่หนิง มณฑลกวางตุ้ง ประเทศจีน"),
+        ("zh", "中国广东普宁制造。"),
+    ]:
+        result = check_listing(_generation(text, language))
+        origin = next(item for item in result["checks"] if item["rule_id"] == "ORIGIN")
+        assert origin["level"] == "pass", (language, origin)

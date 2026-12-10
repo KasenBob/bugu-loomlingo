@@ -8,10 +8,16 @@ from app.models import Generation
 
 Level = Literal["pass", "warn", "high"]
 
-RULES_VERSION = "0.2.1"
+RULES_VERSION = "0.2.2"
 
 SIZE_MEASURE = re.compile(
     r"measure|测量|size note|ukur|lingkar|วัด|รอบอก|ไซซ์|size guide", re.IGNORECASE
+)
+ORIGIN_HINT = re.compile(
+    r"puning|china|made in|origin|原产地|中国|普宁|广东|"
+    r"tiongkok|cina|dibuat di|asal|"
+    r"จีน|ผู่หนิง|ปู่หนิง|กวางตุ้ง|ผลิตใน|แหล่งผลิต",
+    re.IGNORECASE,
 )
 
 PENALTY = {"warn": 6, "high": 15}
@@ -118,7 +124,7 @@ def check_listing(generation: Generation) -> dict[str, Any]:
         )
 
     # 3. 原产地/认证
-    if re.search(r"puning|china|made in|原产地", lower):
+    if ORIGIN_HINT.search(lower):
         checks.append(
             _check(
                 "ORIGIN",
