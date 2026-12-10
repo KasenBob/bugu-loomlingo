@@ -84,9 +84,12 @@ pnpm dev
 
 ## 模型配置
 
-- 识别：`VISION_MODE=qwen` + `DASHSCOPE_API_KEY` + `QWEN_VL_MODEL=qwen3-vl-plus`；失败自动回退 Mock，并在产品页显示 `fallback_reason`。
+- 识别：`VISION_MODE=qwen` + `DASHSCOPE_API_KEY` + `QWEN_VL_MODEL`；失败自动回退 Mock，并在产品页显示 `fallback_reason`。
+  - 按量付费：`qwen3-vl-plus` + `https://dashscope.aliyuncs.com/compatible-mode/v1`。
+  - Token Plan（`sk-sp-` Key）：`qwen3.7-plus` + `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`；代码会关闭 Qwen3 的 thinking，实测约 7–8 秒。
 - 文案：`CONTENT_MODE=deepseek` + `DEEPSEEK_API_KEY` + `DEEPSEEK_MODEL`；默认官方 `https://api.deepseek.com` / `deepseek-chat`。
   若用百炼托管的 DeepSeek，可设 `DEEPSEEK_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`、`DEEPSEEK_MODEL=deepseek-v4.1-flash`。
+  Token Plan 则用 `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` + `deepseek-v4.1-flash`。
 - 未配置 Key 时自动回退模板，内容里 `mock=true`、`fallback_reason` 写明原因，不静默伪装成真实生成。
 
 ## 合规校准

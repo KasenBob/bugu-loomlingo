@@ -249,6 +249,10 @@ def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
         ],
         "temperature": 0.1,
     }
+    # Qwen3 系列默认带 thinking，会把 3 秒的识别拖到 30–40 秒；
+    # 识别是结构化抽取，不需要长推理，显式关闭。
+    if settings.qwen_vl_model.lower().startswith("qwen3"):
+        body["enable_thinking"] = False
 
     started = time.perf_counter()
     last_error: Exception | None = None
