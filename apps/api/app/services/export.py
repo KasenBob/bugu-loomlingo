@@ -201,7 +201,53 @@ def _compose_scene(main_bytes: bytes) -> bytes | None:
     return buffer.getvalue()
 
 
-def build_export(generation: Generation, product: Product) -> tuple[bytes, str]:
+def build_image_set_export(product: Product, images: list[Any]) -> tuple[bytes, str]:
+    files: dict[str, bytes] = {}
+    main = _load_main_image(product)
+    if main:
+        main_bytes, suffix = main
+        files[f"images/00-main{suffix}"] = main_bytes
+    for index, image in enumerate(images, start=1):
+        path = _media_path(getattr(image, "image_url", None))
+        if not path:
+            continue
+        suffix = path.suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
+            continue
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", getattr(image, "filename", path.name))
+        files[f"images/{index:02d}-{safe}"] = path.read_bytes()
+    files["README.txt"] = (
+        "布谷织译 · 套图素材包\n"
+        "========================\n\n"
+        "- images/00-main.*：样衣主图\n"
+        "- images/01-*：自行上传的套图\n"
+        "- manifest.json：文件清单与来源\n\n"
+        "注意：上传图片前请确认你拥有该图片的版权或授权。\n"
+    ).encode()
+    files["manifest.json"] = _json_bytes(
+        {
+            "app": "布谷织译",
+            "version": "0.1.0",
+            "type": "image-set",
+            "exported_at": datetime.now(UTC).isoformat(),
+            "product": {
+                "id": product.id,
+                "sku": product.sku,
+                "title": product.title,
+                "image_url": product.image_url,
+            },
+            "files": sorted([*files.keys(), "manifest.json"]),
+        }
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    safe_sku = re.sub(r"[^A-Za-z0-9_-]+", "", product.sku) or product.id[:8]
+    return buffer.getvalue(), f"bugu-images-{safe_sku}.zip"
+
+
+def build_export(generation: Generation, product: Product, images: list[Any] | None = None) -> tuple[bytes, str]:
     content = generation.content or {}
     report = check_listing(generation)
     files: dict[str, bytes] = {}
@@ -225,6 +271,16 @@ def build_export(generation: Generation, product: Product) -> tuple[bytes, str]:
     except (OSError, ValueError):
         pass
 
+    for index, image in enumerate(images or [], start=1):
+        path = _media_path(getattr(image, "image_url", None))
+        if not path:
+            continue
+        suffix = path.suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
+            continue
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", getattr(image, "filename", path.name))
+        files[f"images/set/{index:02d}-{safe}"] = path.read_bytes()
+
     files["README.txt"] = (
         "布谷织译 · 出海素材包\n"
         "========================\n\n"
@@ -236,6 +292,7 @@ def build_export(generation: Generation, product: Product) -> tuple[bytes, str]:
         "- images/main.*：原样衣图（如有）\n"
         "- images/scene.png：自动合成的场景图（如有原图）\n"
         "- images/detail-page.png：图文详情页长图（如有原图）\n"
+        "- images/set/*：自行上传的套图（如有）\n"
         "- manifest.json：本次导出的元数据\n\n"
         "注意：\n"
         "1. 当前为 Mock 生成内容，上架前必须人工复核事实、平台规则与图片授权。\n"

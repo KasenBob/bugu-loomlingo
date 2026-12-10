@@ -128,3 +128,20 @@ def test_export_contains_detail_page_png() -> None:
         png = archive.read("images/detail-page.png")
         assert png.startswith(b"\x89PNG")
         assert len(png) > 10_000
+
+
+def test_image_set_export_contains_manifest() -> None:
+    from app.services.export import build_image_set_export
+
+    product = Product(
+        id="p-set",
+        sku="PN-SET-001",
+        title="套图测试",
+        image_url=None,
+        attributes={},
+    )
+    data, filename = build_image_set_export(product, [])
+    assert filename.endswith(".zip")
+    with ZipFile(BytesIO(data)) as archive:
+        names = set(archive.namelist())
+        assert {"README.txt", "manifest.json"} <= names

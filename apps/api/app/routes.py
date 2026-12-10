@@ -12,7 +12,7 @@ from app.auth import get_current_user, require_roles
 from app.config import get_settings
 from app.db import get_db
 from app.eval.service import get_eval_summary
-from app.models import Annotation, Generation, Product, User
+from app.models import Annotation, Generation, Product, ProductImage, User
 from app.schemas import (
     AnnotationOut,
     AnnotationQueueItem,
@@ -26,6 +26,7 @@ from app.schemas import (
     GenerateRequest,
     GenerationOut,
     ProductCreate,
+    ProductImageOut,
     ProductOut,
     SizeChartUpdate,
     UploadOut,
@@ -42,7 +43,7 @@ from app.services.annotation import (
 from app.services.compliance import check_listing
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
-from app.services.export import build_export
+from app.services.export import build_export, build_image_set_export
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
 
@@ -68,6 +69,93 @@ async def upload_image(file: UploadFile = File(...)) -> UploadOut:
     directory.mkdir(parents=True, exist_ok=True)
     (directory / filename).write_bytes(content)
     return UploadOut(url=f"/media/{filename}", filename=filename)
+
+
+@router.get("/products/{product_id}/images", response_model=list[ProductImageOut])
+def list_product_images(product_id: str, db: Session = Depends(get_db)) -> list[ProductImage]:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    return (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+
+
+@router.post("/products/{product_id}/images", response_model=ProductImageOut, status_code=201)
+async def add_product_image(
+    product_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> ProductImage:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="图片不能超过 10MB")
+    count = db.query(ProductImage).filter(ProductImage.product_id == product_id).count()
+    if count >= 20:
+        raise HTTPException(status_code=400, detail="单款套图最多 20 张")
+
+    directory = Path(settings.storage_dir) / "sets" / product_id
+    directory.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}{suffix}"
+    (directory / filename).write_bytes(content)
+    image = ProductImage(
+        id=str(uuid4()),
+        product_id=product_id,
+        image_url=f"/media/sets/{product_id}/{filename}",
+        filename=file.filename or filename,
+        sort_order=count,
+    )
+    db.add(image)
+    db.commit()
+    db.refresh(image)
+    return image
+
+
+@router.delete("/products/{product_id}/images/{image_id}", status_code=204)
+def delete_product_image(
+    product_id: str,
+    image_id: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    image = db.get(ProductImage, image_id)
+    if not image or image.product_id != product_id:
+        raise HTTPException(status_code=404, detail="图片不存在")
+    target = Path(settings.storage_dir) / image.image_url.removeprefix("/media/")
+    db.delete(image)
+    db.commit()
+    try:
+        target.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return Response(status_code=204)
+
+
+@router.get("/products/{product_id}/images/export")
+def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Response:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    images = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+    data, filename = build_image_set_export(product, images)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/products", response_model=ProductOut, status_code=201)
@@ -219,6 +307,16 @@ def delete_product(
         raise HTTPException(status_code=404, detail="样衣不存在")
 
     image_url = product.image_url
+    set_images = (
+        db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    )
+    for image in set_images:
+        target = Path(settings.storage_dir) / image.image_url.removeprefix("/media/")
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+    db.execute(delete(ProductImage).where(ProductImage.product_id == product_id))
     db.execute(delete(Generation).where(Generation.product_id == product_id))
     db.execute(delete(Annotation).where(Annotation.product_id == product_id))
     db.execute(delete(Product).where(Product.id == product_id))
@@ -377,7 +475,13 @@ def export_generation(
                 "counts": check["counts"],
             },
         )
-    data, filename = build_export(snapshot, product)
+    set_images = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == generation.product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+    data, filename = build_export(snapshot, product, set_images)
     return Response(
         content=data,
         media_type="application/zip",

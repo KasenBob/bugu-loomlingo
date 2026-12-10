@@ -202,6 +202,15 @@ export type Source = {
   source?: string;
 };
 
+export type ProductImage = {
+  id: string;
+  product_id: string;
+  image_url: string;
+  filename: string;
+  sort_order: number;
+  created_at: string;
+};
+
 export type GenerationContent = {
   title: string;
   bullets: string[];
@@ -263,6 +272,29 @@ export type ComplianceResult = {
   rules_version: string;
   checked_at: string;
 };
+
+export function listProductImages(productId: string) {
+  return request<ProductImage[]>(`/api/v1/products/${productId}/images`);
+}
+
+export async function uploadProductImage(productId: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request<ProductImage>(`/api/v1/products/${productId}/images`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function deleteProductImage(productId: string, imageId: string) {
+  return request<void>(`/api/v1/products/${productId}/images/${imageId}`, {
+    method: "DELETE",
+  });
+}
+
+export function imageSetExportUrl(productId: string) {
+  return `${API_BASE}/api/v1/products/${productId}/images/export`;
+}
 
 export function detailPageUrl(generationId: string) {
   return `${API_BASE}/api/v1/generations/${generationId}/detail-page.png`;

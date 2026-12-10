@@ -35,6 +35,17 @@ class ProductOut(BaseModel):
     created_at: datetime
 
 
+class ProductImageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_id: str
+    image_url: str
+    filename: str
+    sort_order: int
+    created_at: datetime
+
+
 class SizeChartRow(BaseModel):
     size: str = Field(min_length=1, max_length=20)
     underbust: str = Field(min_length=1, max_length=40)
