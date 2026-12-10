@@ -8,7 +8,11 @@ from app.models import Generation
 
 Level = Literal["pass", "warn", "high"]
 
-RULES_VERSION = "0.2"
+RULES_VERSION = "0.2.1"
+
+SIZE_MEASURE = re.compile(
+    r"measure|测量|size note|ukur|lingkar|วัด|รอบอก|ไซซ์|size guide", re.IGNORECASE
+)
 
 PENALTY = {"warn": 6, "high": 15}
 
@@ -90,7 +94,7 @@ def check_listing(generation: Generation) -> dict[str, Any]:
         )
 
     # 2. 尺码换算
-    if re.search(r"measure|测量|size note", lower):
+    if SIZE_MEASURE.search(lower):
         checks.append(
             _check(
                 "SIZE_CHART",
