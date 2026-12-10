@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   API_BASE,
   ATTRIBUTE_LABELS,
+  confirmProductAttributes,
   getAnnotationFields,
   getProduct,
   recognizeProduct,
@@ -212,6 +214,8 @@ function ProductView() {
   const [error, setError] = useState<string | null>(null);
   const [attributeError, setAttributeError] = useState<string | null>(null);
   const [fields, setFields] = useState<AnnotationField[]>([]);
+  const [confirming, setConfirming] = useState(false);
+  const router = useRouter();
 
   useEffect(() => {
     let cancelled = false;
@@ -274,6 +278,20 @@ function ProductView() {
     }
   }
 
+  async function onConfirmAll() {
+    if (!product || confirming) return;
+    setAttributeError(null);
+    setConfirming(true);
+    try {
+      await confirmProductAttributes(product.id);
+      router.push(`/products/${product.id}/studio`);
+    } catch (err) {
+      setAttributeError(err instanceof Error ? err.message : "确认失败");
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   async function onRecognize() {
     if (!product || recognizing) return;
     try {
@@ -329,6 +347,9 @@ function ProductView() {
   const lowCount = Object.values(items).filter(
     (item) => item.confidence < 0.8,
   ).length;
+  const missingCount = ATTR_ORDER.filter((key) => !items[key]).length;
+  const pendingCount = lowCount + missingCount;
+  const confirmed = product.status === "confirmed";
 
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
@@ -340,6 +361,7 @@ function ProductView() {
           title={product.title}
           sku={product.sku}
           status={product.status}
+          showWorkflow={confirmed}
           actions={
             <>
               <button
@@ -350,12 +372,14 @@ function ProductView() {
               >
                 {recognizing ? "识别中…" : "重新识别"}
               </button>
-              <Link
-                className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d]"
-                href={`/products/${product.id}/studio`}
-              >
-                内容工厂
-              </Link>
+              {confirmed ? (
+                <Link
+                  className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d]"
+                  href={`/products/${product.id}/studio`}
+                >
+                  内容工厂
+                </Link>
+              ) : null}
             </>
           }
         />
@@ -485,6 +509,40 @@ function ProductView() {
             </p>
           </section>
         </div>
+
+        {recognition && ordered.length > 0 ? (
+          <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-[#e1e9e6] bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-[#1f2a2a]">
+                {confirmed ? "属性已确认，可以生成文案" : "先确认属性，再生成文案"}
+              </p>
+              <p className="mt-1 text-xs text-[#5b6b6b]">
+                {confirmed
+                  ? "8 个属性已锁定；内容工厂会使用这份属性生成第一版内容。"
+                  : pendingCount > 0
+                    ? `还有 ${pendingCount} 项待确认。逐项点“确认无误”或“修改”，全部通过后再进入下一步。`
+                    : "8 个属性都已达到 80% 以上，可以确认并进入内容工厂。"}
+              </p>
+            </div>
+            {confirmed ? (
+              <Link
+                className="inline-flex items-center justify-center rounded-xl bg-[#0f6b5c] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0c5a4d]"
+                href={`/products/${product.id}/studio`}
+              >
+                进入内容工厂 →
+              </Link>
+            ) : (
+              <button
+                className="inline-flex items-center justify-center rounded-xl bg-[#0f6b5c] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:bg-[#9db8b1]"
+                disabled={pendingCount > 0 || confirming}
+                onClick={onConfirmAll}
+                type="button"
+              >
+                {confirming ? "确认中…" : pendingCount > 0 ? `还有 ${pendingCount} 项待确认` : "确认属性，生成内容 →"}
+              </button>
+            )}
+          </div>
+        ) : null}
       </section>
 
     </main>

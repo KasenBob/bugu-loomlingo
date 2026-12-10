@@ -44,7 +44,7 @@ export type Product = {
   sku: string;
   title: string;
   image_url: string | null;
-  status: "draft" | "recognized" | string;
+  status: "draft" | "recognized" | "confirmed" | "annotated" | string;
   attributes: Recognition | Record<string, never>;
   created_at: string;
 };
@@ -119,6 +119,12 @@ export function listProducts() {
 
 export function getProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}`);
+}
+
+export function confirmProductAttributes(productId: string) {
+  return request<Product>(`/api/v1/products/${productId}/confirm`, {
+    method: "POST",
+  });
 }
 
 export function updateProductAttribute(

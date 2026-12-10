@@ -10,21 +10,34 @@ type ProductNavProps = {
   sku: string;
   status: string;
   actions?: ReactNode;
+  showWorkflow?: boolean;
 };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   draft: { label: "待识别", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
   recognized: { label: "已识别", tone: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" },
+  confirmed: { label: "已确认", tone: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" },
   annotated: { label: "已标注", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
 };
 
-export function ProductNav({ id, title, sku, status, actions }: ProductNavProps) {
+export function ProductNav({
+  id,
+  title,
+  sku,
+  status,
+  actions,
+  showWorkflow = true,
+}: ProductNavProps) {
   const pathname = usePathname();
   const base = `/products/${id}`;
   const tabs = [
     { href: base, label: "识别结果", active: pathname === base },
-    { href: `${base}/studio`, label: "内容工厂", active: pathname.endsWith("/studio") },
-    { href: `${base}/compliance`, label: "合规检查", active: pathname.endsWith("/compliance") },
+    ...(showWorkflow
+      ? [
+          { href: `${base}/studio`, label: "内容工厂", active: pathname.endsWith("/studio") },
+          { href: `${base}/compliance`, label: "合规检查", active: pathname.endsWith("/compliance") },
+        ]
+      : []),
   ];
   const badge = STATUS[status] ?? {
     label: status,

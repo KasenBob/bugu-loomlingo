@@ -147,6 +147,41 @@ def update_product_attribute(
     if confidences:
         attrs["overall_confidence"] = round(sum(confidences) / len(confidences), 4)
     product.attributes = attrs
+    if product.status == "confirmed":
+        product.status = "recognized"
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.post("/products/{product_id}/confirm", response_model=ProductOut)
+def confirm_product_attributes(
+    product_id: str,
+    db: Session = Depends(get_db),
+) -> Product:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    attrs = product.attributes or {}
+    items = attrs.get("items", {}) if isinstance(attrs, dict) else {}
+    required = [field["key"] for field in ANNOTATION_FIELDS]
+    missing = [key for key in required if key not in items]
+    if missing:
+        raise HTTPException(status_code=409, detail=f"还有 {len(missing)} 个属性缺失，请先重新识别")
+
+    pending = [
+        key
+        for key in required
+        if float((items.get(key) or {}).get("confidence", 0)) < 0.8
+    ]
+    if pending:
+        raise HTTPException(
+            status_code=409,
+            detail=f"还有 {len(pending)} 个低置信度属性待确认",
+        )
+
+    product.status = "confirmed"
     db.commit()
     db.refresh(product)
     return product

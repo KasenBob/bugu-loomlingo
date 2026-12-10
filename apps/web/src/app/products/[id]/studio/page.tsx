@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
@@ -16,18 +16,20 @@ import {
   type VariantPreview,
 } from "@/lib/api";
 
-type Platform = "tiktok" | "shopee";
-type Language = "en" | "id" | "zh";
+type Platform = "tiktok" | "shopee" | "lazada";
+type Language = "en" | "id" | "th" | "zh";
 type Variant = "stable" | "social" | "promo";
 
 const PLATFORMS: { id: Platform; label: string }[] = [
   { id: "tiktok", label: "TikTok Shop" },
   { id: "shopee", label: "Shopee" },
+  { id: "lazada", label: "Lazada" },
 ];
 
 const LANGUAGES: { id: Language; label: string }[] = [
   { id: "en", label: "English" },
   { id: "id", label: "Bahasa Indonesia" },
+  { id: "th", label: "ภาษาไทย" },
   { id: "zh", label: "中文原版" },
 ];
 
@@ -69,6 +71,7 @@ function generationStage(value: number) {
 function StudioView() {
   const params = useParams<{ id: string }>();
   const id = params.id;
+  const router = useRouter();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [platform, setPlatform] = useState<Platform>("tiktok");
@@ -85,14 +88,19 @@ function StudioView() {
 
   const currentKey = `${platform}:${language}:${variant}:${refresh}`;
   const generating = Boolean(
-    product && product.status === "recognized" && generationKey !== currentKey,
+    product && product.status === "confirmed" && generationKey !== currentKey,
   );
 
   useEffect(() => {
     let cancelled = false;
     getProduct(id)
       .then((data) => {
-        if (!cancelled) setProduct(data);
+        if (cancelled) return;
+        if (data.status !== "confirmed") {
+          router.replace(`/products/${id}`);
+          return;
+        }
+        setProduct(data);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -108,7 +116,7 @@ function StudioView() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, router]);
 
   useEffect(() => {
     if (!generating) return;
@@ -121,7 +129,7 @@ function StudioView() {
   }, [generating, currentKey]);
 
   useEffect(() => {
-    if (!product || product.status !== "recognized") return;
+    if (!product || product.status !== "confirmed") return;
     let cancelled = false;
     const key = currentKey;
 
@@ -225,7 +233,7 @@ function StudioView() {
     );
   }
 
-  if (product.status !== "recognized") {
+  if (product.status !== "confirmed") {
     return (
       <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
         <SiteHeader />

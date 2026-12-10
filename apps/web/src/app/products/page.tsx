@@ -6,18 +6,20 @@ import { useEffect, useMemo, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { API_BASE, listProducts, type Product } from "@/lib/api";
 
-type Filter = "all" | "draft" | "recognized" | "annotated";
+type Filter = "all" | "draft" | "recognized" | "confirmed" | "annotated";
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "draft", label: "待识别" },
   { id: "recognized", label: "已识别" },
+  { id: "confirmed", label: "已确认" },
   { id: "annotated", label: "已标注" },
 ];
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   draft: { label: "待识别", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
   recognized: { label: "已识别", tone: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" },
+  confirmed: { label: "已确认", tone: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" },
   annotated: { label: "已标注", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
 };
 
@@ -67,6 +69,7 @@ export default function ProductsPage() {
       all: products?.length ?? 0,
       draft: products?.filter((item) => item.status === "draft").length ?? 0,
       recognized: products?.filter((item) => item.status === "recognized").length ?? 0,
+      confirmed: products?.filter((item) => item.status === "confirmed").length ?? 0,
       annotated: products?.filter((item) => item.status === "annotated").length ?? 0,
     }),
     [products],
@@ -192,9 +195,13 @@ export default function ProductsPage() {
                         className="rounded-lg border border-[#d9e2e0] px-2.5 py-1.5 text-[11px] text-[#5b6b6b] hover:border-[#0f6b5c] hover:text-[#0f6b5c]"
                         href={`/products/${product.id}`}
                       >
-                        {product.status === "draft" ? "去识别" : "查看"}
+                        {product.status === "draft"
+                          ? "去识别"
+                          : product.status === "recognized"
+                            ? "去确认"
+                            : "查看"}
                       </Link>
-                      {product.status === "recognized" ? (
+                      {product.status === "confirmed" ? (
                         <Link
                           className="rounded-lg bg-[#0f6b5c] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0c5a4d]"
                           href={`/products/${product.id}/studio`}

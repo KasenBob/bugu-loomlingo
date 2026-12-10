@@ -6,8 +6,13 @@ from app.config import get_settings
 from app.models import Product
 from app.services.llm import generate_copy
 
-PLATFORM_LABELS = {"tiktok": "TikTok Shop", "shopee": "Shopee"}
-LANGUAGE_LABELS = {"en": "English", "id": "Bahasa Indonesia", "zh": "中文原版"}
+PLATFORM_LABELS = {"tiktok": "TikTok Shop", "shopee": "Shopee", "lazada": "Lazada"}
+LANGUAGE_LABELS = {
+    "en": "English",
+    "id": "Bahasa Indonesia",
+    "th": "ภาษาไทย",
+    "zh": "中文原版",
+}
 VARIANT_LABELS = {"stable": "稳健版", "social": "种草版", "promo": "促销版"}
 
 VARIANT_META: dict[str, dict[str, Any]] = {
@@ -32,39 +37,40 @@ VARIANT_META: dict[str, dict[str, Any]] = {
 }
 
 CATEGORY = {
-    "文胸": {"en": "Seamless Support Bra", "id": "Bra Seamless Support"},
-    "内裤": {"en": "Seamless Brief", "id": "Celana Seamless"},
+    "文胸": {"en": "Seamless Support Bra", "id": "Bra Seamless Support", "th": "บราไร้โครง"},
+    "内裤": {"en": "Seamless Brief", "id": "Celana Seamless", "th": "กางเกงในไร้ตะเข็บ"},
 }
-CUP = {"3/4 杯": {"en": "3/4 cup", "id": "cup 3/4"}}
+CUP = {"3/4 杯": {"en": "3/4 cup", "id": "cup 3/4", "th": "คัพ 3/4"}}
 STRAP = {
-    "可拆卸": {"en": "removable straps", "id": "tali yang bisa dilepas"},
-    "固定": {"en": "fixed straps", "id": "tali tetap"},
-    "不可拆卸": {"en": "fixed straps", "id": "tali tetap"},
-    "交叉": {"en": "cross-back straps", "id": "tali silang"},
-    "无肩带": {"en": "strapless", "id": "tanpa tali"},
+    "可拆卸": {"en": "removable straps", "id": "tali yang bisa dilepas", "th": "สายถอดได้"},
+    "固定": {"en": "fixed straps", "id": "tali tetap", "th": "สายติดแน่น"},
+    "不可拆卸": {"en": "fixed straps", "id": "tali tetap", "th": "สายติดแน่น"},
+    "交叉": {"en": "cross-back straps", "id": "tali silang", "th": "สายไขว้หลัง"},
+    "无肩带": {"en": "strapless", "id": "tanpa tali", "th": "ไร้สาย"},
 }
 FABRIC = {
     "锦纶 82% / 氨纶 18%": {
         "en": "Nylon 82% / Spandex 18%",
         "id": "Nilon 82% / Spandex 18%",
+        "th": "ไนลอน 82% / สแปนเด็กซ์ 18%",
     },
-    "锦纶/氨纶": {"en": "Nylon / Spandex", "id": "Nilon / Spandex"},
-    "棉/氨纶": {"en": "Cotton / Spandex", "id": "Katun / Spandex"},
-    "莫代尔": {"en": "Modal", "id": "Modal"},
-    "蕾丝/网纱": {"en": "Lace / Mesh", "id": "Lace / Mesh"},
-    "其他": {"en": "soft stretch fabric", "id": "bahan stretch lembut"},
+    "锦纶/氨纶": {"en": "Nylon / Spandex", "id": "Nilon / Spandex", "th": "ไนลอน / สแปนเด็กซ์"},
+    "棉/氨纶": {"en": "Cotton / Spandex", "id": "Katun / Spandex", "th": "คอตตอน / สแปนเด็กซ์"},
+    "莫代尔": {"en": "Modal", "id": "Modal", "th": "โมดัล"},
+    "蕾丝/网纱": {"en": "Lace / Mesh", "id": "Lace / Mesh", "th": "ลูกไม้ / ตาข่าย"},
+    "其他": {"en": "soft stretch fabric", "id": "bahan stretch lembut", "th": "ผ้ายืดนุ่ม"},
 }
 LACE = {
-    "无痕冰丝": {"en": "soft ice-silk", "id": "bahan ice silk lembut"},
-    "蕾丝": {"en": "soft lace trim", "id": "detail lace lembut"},
+    "无痕冰丝": {"en": "soft ice-silk", "id": "bahan ice silk lembut", "th": "ไอซ์ซิลค์เนียน"},
+    "蕾丝": {"en": "soft lace trim", "id": "detail lace lembut", "th": "ลูกไม้เนื้อนุ่ม"},
 }
 SELLING = {
-    "聚拢": {"en": "supportive lift", "id": "angkat & bentuk"},
-    "不勒": {"en": "no digging", "id": "tidak menekan"},
-    "透气": {"en": "breathable", "id": "bernafas"},
-    "无痕": {"en": "invisible under clothes", "id": "tidak terlihat"},
-    "防滑": {"en": "stay-put fit", "id": "tidak melorot"},
-    "舒适": {"en": "all-day comfort", "id": "nyaman sepanjang hari"},
+    "聚拢": {"en": "supportive lift", "id": "angkat & bentuk", "th": "ยกกระชับ"},
+    "不勒": {"en": "no digging", "id": "tidak menekan", "th": "ไม่รัด"},
+    "透气": {"en": "breathable", "id": "bernafas", "th": "ระบายอากาศ"},
+    "无痕": {"en": "invisible under clothes", "id": "tidak terlihat", "th": "เนียนไร้รอย"},
+    "防滑": {"en": "stay-put fit", "id": "tidak melorot", "th": "ไม่เลื่อน"},
+    "舒适": {"en": "all-day comfort", "id": "nyaman sepanjang hari", "th": "สบายทั้งวัน"},
 }
 
 SOURCES = [
@@ -122,16 +128,23 @@ def _titles(language: str, platform: str) -> dict[str, str]:
             "social": "Bra yang Terlupakan Saat Dipakai — Tanpa Kawat, Tanpa Garis",
             "promo": "Promo Terakhir: Bra Seamless Support — Best Seller, Diskon 30%",
         }
+    elif language == "th":
+        titles = {
+            "stable": "บราไร้โครงซัพพอร์ต — ไม่รัด เนียนไร้รอย ใส่กับเสื้อรัดรูปก็ไม่เห็น",
+            "social": "บราที่ใส่แล้วลืมว่าตัวเองใส่ — ไร้โครง ไร้รอย",
+            "promo": "โอกาสสุดท้าย: บราไร้โครงซัพพอร์ต — ลด 30% มีจำนวนจำกัด",
+        }
     else:
         titles = {
             "stable": "Seamless Support Bra — No Underwire, No Digging, Invisible Under Tight Tops",
             "social": "The Bra You Forget You're Wearing — No Underwire, No Lines",
             "promo": "Last Chance: Seamless Support Bra — Best Seller, 30% Off",
         }
-    if platform == "shopee":
+    if platform in {"shopee", "lazada"}:
         suffix = {
             "en": " | Seamless, Wire-Free, Everyday Comfort",
             "id": " | Seamless, Tanpa Kawat, Nyaman Sehari-hari",
+            "th": " | เนียน ไร้โครง สบายทุกวัน",
             "zh": "｜无痕、无钢圈、日常舒适",
         }[language]
         return {key: value + suffix for key, value in titles.items()}
@@ -172,6 +185,35 @@ def _bullets(language: str, variant: str, product: Product) -> list[str]:
         elif variant == "promo":
             base[0] = "本周限时优惠，S–XL 少量库存。"
             base[1] = f"{fabric} 面料，凉爽不闷，一整天不勒。"
+        return base
+
+    if language == "th":
+        if strap == "可拆卸":
+            strap_line = "สายถอดได้: ใส่แบบปกติหรือไขว้หลังก็ได้"
+        elif strap == "固定":
+            strap_line = "สายติดแน่น ไม่เลื่อนตลอดวัน"
+        elif strap == "交叉":
+            strap_line = "สายไขว้หลัง ซ่อนใต้เสื้อracerback"
+        elif strap == "无肩带":
+            strap_line = "ไร้สาย เหมาะกับเสื้อคอเปิด"
+        else:
+            strap_line = f"สาย: {STRAP.get(strap, {}).get('th', strap)}"
+
+        base = [
+            "โครงเจลลี่ซัพพอร์ตแทนโครงเหล็ก ยกกระชับแต่ไม่กดเจ็บ"
+            if has_jelly
+            else "ไร้โครงเหล็ก เนื้อนุ่มพยุงทรงได้โดยไม่กดทับ",
+            "ผ้าไอซ์ซิลค์นุ่มแนบเนื้อ ใส่กับเสื้อรัดรูปก็เนียน",
+            "ไม่มีป้ายที่ระคายผิว สายไม่กดไหล่",
+            "คัพระบายอากาศ ใส่ทั้งวันก็สบาย",
+            strap_line,
+        ]
+        if variant == "social":
+            base[0] = "บราที่ใส่แล้วไม่อยากถอดทันทีที่ถึงบ้าน — สบายจนลืมว่าใส่"
+            base[1] = "ใส่เสื้อรัดรูปก็ไม่มีรอย นี่คือตัวที่ซื้อซ้ำ"
+        elif variant == "promo":
+            base[0] = "โปรสัปดาห์นี้ จำนวนจำกัด S–XL"
+            base[1] = f"ผ้า {fabric} เย็นสบาย ไม่รัดทั้งวัน"
         return base
 
     if language == "id":
@@ -260,6 +302,18 @@ def _description(language: str, variant: str, product: Product) -> str:
             return body + " 本周限时优惠，下单前先看尺码表。"
         return body
 
+    if language == "th":
+        body = (
+            f"{category} {cup} แต่งด้วย{lace} ออกแบบสำหรับวันยาวๆ และเสื้อรัดรูป: "
+            f"{'โครงเจลลี่แทนโครงเหล็ก' if has_jelly else 'ไร้โครงแต่คงทรง'} พยุงทรงนุ่มโดยไม่กดทับ "
+            f"ผ้า {fabric}; {points} SKU {sku}."
+        )
+        if variant == "social":
+            return "ฉันหาบราที่ไม่ต้องรีบถอดตอนถึงบ้านอยู่เสมอ " + body
+        if variant == "promo":
+            return body + " โปรจำนวนจำกัด เช็กตารางไซซ์ก่อนสั่งซื้อ"
+        return body
+
     if language == "id":
         body = (
             f"{category} dengan {cup}, {lace}. Dibuat untuk hari panjang dan atasan ketat: "
@@ -293,6 +347,15 @@ def _keywords(language: str) -> list[str]:
             "日常文胸",
             "聚拢文胸",
             "透气文胸",
+        ]
+    if language == "th":
+        return [
+            "บราไร้โครง",
+            "บราเนียน",
+            "บราใส่สบาย",
+            "บราซัพพอร์ต",
+            "บราไร้รอย",
+            "บราทำงาน",
         ]
     if language == "id":
         return [
@@ -361,6 +424,7 @@ def _template_listing(
         "care": {
             "en": "Hand wash cold · Do not bleach · Line dry",
             "id": "Cuci tangan air dingin · Jangan pakai pemutih · Keringkan dengan diangin-anginkan",
+            "th": "ซักมือน้ำเย็น · ห้ามใช้สารฟอกขาว · ตากในที่ร่ม",
             "zh": "冷水手洗 · 不可漂白 · 阴凉处晾干",
         }[language],
         "scores": scores,

@@ -11,6 +11,7 @@ type Health = { status: string; database: string };
 const STATUS: Record<string, { label: string; tone: string }> = {
   draft: { label: "待识别", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
   recognized: { label: "已识别", tone: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" },
+  confirmed: { label: "已确认", tone: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" },
   annotated: { label: "已标注", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
 };
 
@@ -48,6 +49,7 @@ export default function Home() {
       total: products?.length ?? 0,
       draft: products?.filter((item) => item.status === "draft").length ?? 0,
       recognized: products?.filter((item) => item.status === "recognized").length ?? 0,
+      confirmed: products?.filter((item) => item.status === "confirmed").length ?? 0,
       annotated: products?.filter((item) => item.status === "annotated").length ?? 0,
     }),
     [products],
@@ -81,7 +83,7 @@ export default function Home() {
           </Link>
         </div>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <div className="rounded-xl border border-[#e1e9e6] bg-white px-4 py-3">
             <div className="text-[11px] text-[#8a9a9a]">全部样衣</div>
             <div className="mt-1 text-2xl font-semibold">{stats.total}</div>
@@ -93,6 +95,10 @@ export default function Home() {
           <div className="rounded-xl border border-[#e1e9e6] bg-white px-4 py-3">
             <div className="text-[11px] text-[#8a9a9a]">已识别</div>
             <div className="mt-1 text-2xl font-semibold text-[#0f6b5c]">{stats.recognized}</div>
+          </div>
+          <div className="rounded-xl border border-[#e1e9e6] bg-white px-4 py-3">
+            <div className="text-[11px] text-[#8a9a9a]">已确认</div>
+            <div className="mt-1 text-2xl font-semibold text-[#0f6b5c]">{stats.confirmed}</div>
           </div>
           <div className="rounded-xl border border-[#e1e9e6] bg-white px-4 py-3">
             <div className="text-[11px] text-[#8a9a9a]">已标注</div>
@@ -158,7 +164,13 @@ export default function Home() {
                         {status.label}
                       </span>
                       <span className="hidden text-xs text-[#c8912f] sm:block">
-                        {product.status === "draft" ? "去识别 →" : product.status === "recognized" ? "进内容 →" : "查看 →"}
+                        {product.status === "draft"
+                          ? "去识别 →"
+                          : product.status === "recognized"
+                            ? "去确认 →"
+                            : product.status === "confirmed"
+                              ? "进内容 →"
+                              : "查看 →"}
                       </span>
                     </Link>
                   );

@@ -26,8 +26,14 @@ _CJK = re.compile(r"[\u4e00-\u9fff]")
 PLATFORM_LIMITS = {
     "tiktok": {"title": 80, "bullets": 5, "keywords": 6},
     "shopee": {"title": 120, "bullets": 5, "keywords": 6},
+    "lazada": {"title": 150, "bullets": 6, "keywords": 8},
 }
-LANGUAGE_NAMES = {"en": "English", "id": "Bahasa Indonesia", "zh": "中文"}
+LANGUAGE_NAMES = {
+    "en": "English",
+    "id": "Bahasa Indonesia",
+    "th": "ภาษาไทย",
+    "zh": "中文",
+}
 VARIANT_GUIDE = {
     "stable": "稳健版：专业克制，先功能后证据，不制造紧迫感，不写折扣。",
     "social": "种草版：第一人称、场景化、像真实用户分享，但不夸张、不做功效承诺。",
@@ -95,7 +101,7 @@ def _prompt(
 2. 不得写医疗/功效承诺：治疗、抗菌、丰胸、减肥、矫正、永久、100% 有效等。
 3. 不得写绝对化用语：Best Seller、No.1、Top 1、100%、顶级、最。
 4. 稳健版不得写 Last chance、30% off、限时、秒杀；促销版可以写，但必须真实可证明。
-5. 英文/印尼语文案里不得出现中文；中文原版必须用中文。
+5. 英文/印尼语/泰语文案里不得出现中文；中文原版必须用中文。
 6. 只输出 JSON，不要 markdown，不要解释。
 
 【输出格式】

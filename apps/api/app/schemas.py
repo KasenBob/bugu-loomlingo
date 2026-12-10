@@ -42,8 +42,8 @@ class AttributeUpdate(BaseModel):
 
 
 class GenerateRequest(BaseModel):
-    platform: Literal["tiktok", "shopee"] = "tiktok"
-    language: Literal["en", "id", "zh"] = "en"
+    platform: Literal["tiktok", "shopee", "lazada"] = "tiktok"
+    language: Literal["en", "id", "th", "zh"] = "en"
     variant: Literal["stable", "social", "promo"] = "stable"
 
 
