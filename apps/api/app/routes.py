@@ -22,12 +22,13 @@ from app.schemas import (
     AnnotationSubmit,
     AttributeUpdate,
     ComplianceOut,
+    ContentUpdate,
     ExportRequest,
     GenerateRequest,
     GenerationOut,
-    ProductCreate,
-    ContentUpdate,
+    ImageOrderUpdate,
     ImageSetRequest,
+    ProductCreate,
     ProductImageOut,
     ProductOut,
     SizeChartUpdate,
@@ -47,6 +48,7 @@ from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
 from app.services.image_set import build_image_set
+from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
 
@@ -102,9 +104,10 @@ async def add_product_image(
     content = await file.read()
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 10MB")
-    count = db.query(ProductImage).filter(ProductImage.product_id == product_id).count()
-    if count >= 20:
+    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    if len(rows) >= 20:
         raise HTTPException(status_code=400, detail="单款套图最多 20 张")
+    next_order = max((item.sort_order for item in rows), default=-1) + 1
 
     directory = Path(settings.storage_dir) / "sets" / product_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -117,7 +120,7 @@ async def add_product_image(
         filename=file.filename or filename,
         kind="upload",
         source="upload",
-        sort_order=100 + count,
+        sort_order=next_order,
     )
     db.add(image)
     db.commit()
@@ -185,11 +188,13 @@ def generate_image_set(
             },
         )
 
-    uploads = (
+    upload_rows = (
         db.query(ProductImage)
         .filter(ProductImage.product_id == product_id, ProductImage.source == "upload")
-        .count()
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
     )
+    uploads = len(upload_rows)
     if uploads + 5 > 20:
         raise HTTPException(status_code=400, detail="套图最多 20 张，请先删除一些已上传图片")
 
@@ -204,6 +209,8 @@ def generate_image_set(
             target.unlink(missing_ok=True)
         except OSError:
             pass
+    for index, image in enumerate(upload_rows):
+        image.sort_order = 5 + index
     db.commit()
 
     directory = Path(settings.storage_dir) / "sets" / product_id
@@ -229,6 +236,56 @@ def generate_image_set(
     return created
 
 
+@router.patch("/products/{product_id}/images/order", response_model=list[ProductImageOut])
+def reorder_product_images(
+    product_id: str,
+    payload: ImageOrderUpdate,
+    db: Session = Depends(get_db),
+) -> list[ProductImage]:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    rows = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .all()
+    )
+    by_id = {image.id: image for image in rows}
+    if len(payload.image_ids) != len(rows) or set(payload.image_ids) != set(by_id):
+        raise HTTPException(status_code=400, detail="图片顺序必须包含当前全部套图")
+    for index, image_id in enumerate(payload.image_ids):
+        by_id[image_id].sort_order = index
+    db.commit()
+    return sorted(rows, key=lambda image: image.sort_order)
+
+
+@router.get("/products/{product_id}/long-image.png")
+def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Response:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    images = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+    if not images:
+        raise HTTPException(status_code=409, detail="还没有套图，请先生成或上传图片")
+    try:
+        png = build_ordered_long_image(product, images)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": f'inline; filename="long-{product.sku}.png"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get("/products/{product_id}/images/export")
 def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Response:
     product = db.get(Product, product_id)
@@ -246,7 +303,10 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
         .order_by(Generation.created_at.desc())
         .first()
     )
-    detail_png = build_detail_page(generation, product) if generation else None
+    try:
+        detail_png = build_ordered_long_image(product, images)
+    except ValueError:
+        detail_png = build_detail_page(generation, product) if generation else None
     data, filename = build_image_set_export(product, images, detail_png)
     return Response(
         content=data,
@@ -594,7 +654,13 @@ def export_generation(
         .order_by(ProductImage.sort_order, ProductImage.created_at)
         .all()
     )
-    data, filename = build_export(snapshot, product, set_images)
+    detail_png = None
+    if set_images:
+        try:
+            detail_png = build_ordered_long_image(product, set_images)
+        except ValueError:
+            detail_png = None
+    data, filename = build_export(snapshot, product, set_images, detail_png)
     return Response(
         content=data,
         media_type="application/zip",

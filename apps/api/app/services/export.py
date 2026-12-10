@@ -252,7 +252,12 @@ def build_image_set_export(
     return buffer.getvalue(), f"bugu-images-{safe_sku}.zip"
 
 
-def build_export(generation: Generation, product: Product, images: list[Any] | None = None) -> tuple[bytes, str]:
+def build_export(
+    generation: Generation,
+    product: Product,
+    images: list[Any] | None = None,
+    detail_png: bytes | None = None,
+) -> tuple[bytes, str]:
     content = generation.content or {}
     report = check_listing(generation)
     files: dict[str, bytes] = {}
@@ -271,10 +276,13 @@ def build_export(generation: Generation, product: Product, images: list[Any] | N
         if scene:
             files["images/scene.png"] = scene
 
-    try:
-        files["images/detail-page.png"] = build_detail_page(generation, product)
-    except (OSError, ValueError):
-        pass
+    if detail_png:
+        files["images/detail-page.png"] = detail_png
+    else:
+        try:
+            files["images/detail-page.png"] = build_detail_page(generation, product)
+        except (OSError, ValueError):
+            pass
 
     for index, image in enumerate(images or [], start=1):
         path = _media_path(getattr(image, "image_url", None))

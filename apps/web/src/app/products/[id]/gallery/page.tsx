@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
@@ -14,6 +14,8 @@ import {
   imageSetExportUrl,
   listGenerations,
   listProductImages,
+  longImageUrl,
+  reorderProductImages,
   uploadProductImage,
   type Generation,
   type GenerationContent,
@@ -51,6 +53,7 @@ function saveBlob(blob: Blob, filename: string) {
 
 function GalleryView() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const id = params.id;
   const inputRef = useRef<HTMLInputElement>(null);
   const [product, setProduct] = useState<Product | null>(null);
@@ -61,6 +64,10 @@ function GalleryView() {
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [longing, setLonging] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -153,6 +160,70 @@ function GalleryView() {
     }
   }
 
+  function moveLocal(sourceId: string, targetId: string): ProductImage[] {
+    const from = images.findIndex((item) => item.id === sourceId);
+    const to = images.findIndex((item) => item.id === targetId);
+    if (from < 0 || to < 0) return images;
+    const next = [...images];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    return next;
+  }
+
+  async function dropOn(targetId: string) {
+    const sourceId = dragId;
+    setDragId(null);
+    setOverId(null);
+    if (!sourceId || sourceId === targetId) return;
+    const before = images;
+    const next = moveLocal(sourceId, targetId);
+    if (next === before) return;
+    setImages(next);
+    setSavingOrder(true);
+    setError("");
+    try {
+      const saved = await reorderProductImages(
+        id,
+        next.map((item) => item.id),
+      );
+      setImages(saved);
+      setNotice("顺序已保存；长图和导出会按这个顺序生成。");
+    } catch (err) {
+      setImages(before);
+      setError(err instanceof Error ? err.message : "保存顺序失败");
+    } finally {
+      setSavingOrder(false);
+    }
+  }
+
+  async function generateLong() {
+    if (!images.length) {
+      setError("还没有套图，请先生成或上传图片");
+      return;
+    }
+    setLonging(true);
+    setError("");
+    try {
+      const res = await fetch(longImageUrl(id));
+      if (!res.ok) {
+        let message = "生成长图失败";
+        try {
+          const body = (await res.json()) as { detail?: string };
+          if (body.detail) message = body.detail;
+        } catch {
+          // keep default
+        }
+        throw new Error(message);
+      }
+      setNotice("已按当前顺序生成长图。");
+      router.push(`/products/${id}/detail?t=${Date.now()}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "生成长图失败");
+    } finally {
+      setLonging(false);
+    }
+  }
+
   async function downloadSet() {
     setError("");
     try {
@@ -206,9 +277,7 @@ function GalleryView() {
   }
   if (!product) return null;
 
-  const generated = images.filter((image) => image.source === "generated");
-  const uploads = images.filter((image) => image.source !== "generated");
-  const total = generated.length + uploads.length + (product.image_url ? 1 : 0);
+  const total = images.length + (product.image_url ? 1 : 0);
 
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
@@ -230,6 +299,14 @@ function GalleryView() {
                 type="button"
               >
                 导出套图 ZIP
+              </button>
+              <button
+                className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-sm font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:opacity-60"
+                disabled={!images.length || longing}
+                onClick={generateLong}
+                type="button"
+              >
+                {longing ? "正在拼接…" : "生成长图"}
               </button>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
@@ -264,7 +341,7 @@ function GalleryView() {
               className="rounded-full border border-[#e1e9e6] bg-white px-3 py-1.5 text-xs text-[#5b6b6b] hover:border-[#0f6b5c]"
               href={`/products/${id}/detail`}
             >
-              查看详情长图
+              查看长图
             </Link>
             <span className="rounded-full border border-[#e1e9e6] bg-white px-3 py-1.5 text-xs text-[#5b6b6b]">
               共 {total} 张
@@ -289,7 +366,7 @@ function GalleryView() {
               5 张标准套图
             </div>
             <div className="mt-1 text-xs text-[#8a9a9a]">
-              主图 / 卖点图 / 材质图 / 尺码图 / 场景图，全部来自当前合规文案；重新生成只覆盖这 5 张，不影响你上传的图片。
+              主图 / 卖点图 / 材质图 / 尺码图 / 场景图，全部来自当前合规文案；拖动卡片可调整顺序，顺序会用于长图和导出。重新生成只覆盖这 5 张，不影响你上传的图片。
             </div>
           </div>
           <button
@@ -298,7 +375,11 @@ function GalleryView() {
             onClick={generate}
             type="button"
           >
-            {generating ? "正在生成 5 张…" : generated.length ? "重新生成套图" : "生成套图"}
+            {generating
+              ? "正在生成 5 张…"
+              : images.some((image) => image.source === "generated")
+                ? "重新生成套图"
+                : "生成套图"}
           </button>
         </div>
 
@@ -317,71 +398,81 @@ function GalleryView() {
                 </span>
               </div>
               <div className="px-4 py-3 text-xs text-[#5b6b6b]">
-                识别用原图，不参与套图删除
+                识别用原图，不参与排序和长图
               </div>
             </div>
           ) : null}
 
-          {generated.map((image) => (
-            <div
-              className="overflow-hidden rounded-xl border border-[#d9e2e0] bg-white"
-              key={image.id}
-            >
-              <div className="relative aspect-[4/5] bg-[#f4f7f6]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  alt={KIND_LABELS[image.kind] ?? image.filename}
-                  className="h-full w-full object-contain"
-                  src={`${API_BASE}${image.image_url}`}
-                />
-                <span className="absolute left-3 top-3 rounded-full bg-[#0f6b5c] px-2.5 py-1 text-[10px] font-medium text-white">
-                  {KIND_LABELS[image.kind] ?? "套图"}
-                </span>
-                <button
-                  className="absolute right-3 top-3 rounded-full border border-[#f1c7c2] bg-white px-2.5 py-1 text-[10px] text-[#b42318] shadow-sm hover:bg-[#fdf2f0] disabled:opacity-50"
-                  disabled={deleting === image.id}
-                  onClick={() => remove(image)}
-                  type="button"
-                >
-                  {deleting === image.id ? "删除中…" : "删除"}
-                </button>
+          {images.map((image, index) => {
+            const label = KIND_LABELS[image.kind] ?? image.filename;
+            const isGenerated = image.source === "generated";
+            return (
+              <div
+                className={`group overflow-hidden rounded-xl border bg-white transition ${
+                  dragId === image.id ? "opacity-40" : ""
+                } ${
+                  overId === image.id && dragId !== image.id
+                    ? "border-[#0f6b5c] ring-2 ring-[#cfe0da]"
+                    : "border-[#d9e2e0]"
+                } ${savingOrder ? "cursor-wait" : "cursor-grab active:cursor-grabbing"}`}
+                draggable={!savingOrder}
+                key={image.id}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setOverId(image.id);
+                }}
+                onDragStart={(event) => {
+                  setDragId(image.id);
+                  event.dataTransfer.effectAllowed = "move";
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void dropOn(image.id);
+                }}
+              >
+                <div className="relative aspect-[4/5] bg-[#f4f7f6]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    alt={label}
+                    className="pointer-events-none h-full w-full object-contain"
+                    src={`${API_BASE}${image.image_url}`}
+                  />
+                  <span
+                    className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-[10px] font-medium text-white ${
+                      isGenerated ? "bg-[#0f6b5c]" : "bg-[#c8912f]"
+                    }`}
+                  >
+                    {isGenerated ? label : "自定义"}
+                  </span>
+                  <button
+                    className="absolute right-3 top-3 rounded-full border border-[#f1c7c2] bg-white px-2.5 py-1 text-[10px] text-[#b42318] shadow-sm hover:bg-[#fdf2f0] disabled:opacity-50"
+                    disabled={deleting === image.id}
+                    draggable={false}
+                    onClick={() => remove(image)}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    type="button"
+                  >
+                    {deleting === image.id ? "删除中…" : "删除"}
+                  </button>
+                  <span className="absolute bottom-3 left-3 rounded-full bg-[#1f2a2a]/70 px-2 py-1 text-[10px] font-medium text-white">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-[#5b6b6b]">
+                  <span className="truncate">
+                    {index + 1}. {isGenerated ? label : image.filename}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-[#8a9a9a]">
+                    {savingOrder ? "保存中…" : isGenerated ? "AI 生成" : "自定义"}
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center justify-between px-4 py-3 text-xs text-[#5b6b6b]">
-                <span>{KIND_LABELS[image.kind] ?? image.filename}</span>
-                <span className="text-[10px] text-[#8a9a9a]">AI 生成</span>
-              </div>
-            </div>
-          ))}
-
-          {uploads.map((image) => (
-            <div
-              className="overflow-hidden rounded-xl border border-[#d9e2e0] bg-white"
-              key={image.id}
-            >
-              <div className="relative aspect-[4/5] bg-[#f4f7f6]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  alt={image.filename}
-                  className="h-full w-full object-contain"
-                  src={`${API_BASE}${image.image_url}`}
-                />
-                <span className="absolute left-3 top-3 rounded-full bg-[#c8912f] px-2.5 py-1 text-[10px] font-medium text-white">
-                  自定义
-                </span>
-                <button
-                  className="absolute right-3 top-3 rounded-full border border-[#f1c7c2] bg-white px-2.5 py-1 text-[10px] text-[#b42318] shadow-sm hover:bg-[#fdf2f0] disabled:opacity-50"
-                  disabled={deleting === image.id}
-                  onClick={() => remove(image)}
-                  type="button"
-                >
-                  {deleting === image.id ? "删除中…" : "删除"}
-                </button>
-              </div>
-              <div className="truncate px-4 py-3 text-xs text-[#5b6b6b]">
-                {image.filename}
-              </div>
-            </div>
-          ))}
+            );
+          })}
 
           <button
             className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#cfe0da] bg-white/70 px-6 text-center transition hover:border-[#0f6b5c] hover:bg-white disabled:opacity-60"

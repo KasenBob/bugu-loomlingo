@@ -326,6 +326,17 @@ export function imageSetExportUrl(productId: string) {
   return `${API_BASE}/api/v1/products/${productId}/images/export`;
 }
 
+export function reorderProductImages(productId: string, imageIds: string[]) {
+  return request<ProductImage[]>(`/api/v1/products/${productId}/images/order`, {
+    method: "PATCH",
+    body: JSON.stringify({ image_ids: imageIds }),
+  });
+}
+
+export function longImageUrl(productId: string) {
+  return `${API_BASE}/api/v1/products/${productId}/long-image.png`;
+}
+
 export function detailPageUrl(generationId: string) {
   return `${API_BASE}/api/v1/generations/${generationId}/detail-page.png`;
 }

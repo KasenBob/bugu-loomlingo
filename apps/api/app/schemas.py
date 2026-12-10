@@ -106,6 +106,10 @@ class ContentUpdate(BaseModel):
     content: dict[str, Any]
 
 
+class ImageOrderUpdate(BaseModel):
+    image_ids: list[str]
+
+
 class ComplianceOut(BaseModel):
     generation_id: str
     score: int

@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import io
-import re
-from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 from app.models import Generation, Product
 from app.services.detail_page import (
-    ATTR_I18N,
     BG,
     CARD,
     GOLD,
