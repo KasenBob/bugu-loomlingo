@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
@@ -12,6 +12,7 @@ import {
   getProduct,
   listGenerations,
   saveGenerationContent,
+  translateText,
   type ComplianceCheck,
   type ComplianceResult,
   type Generation,
@@ -38,31 +39,6 @@ const LEVEL_STYLE: Record<
     badge: "border-[#ecc5bd] bg-[#fbeae6] text-[#9a2f1f]",
     label: "高风险",
   },
-};
-
-const REPLACE_SUMMARY: Record<string, Array<[string, string]>> = {
-  CLAIM_EFFICACY: [
-    ["push-up / 聚拢", "supportive fit"],
-    ["lift / lifting", "support / supporting"],
-  ],
-  ABSOLUTE: [
-    ["Best seller", "Top-rated"],
-    ["No.1", "Top-rated"],
-    ["100%", "high coverage"],
-  ],
-  PROMO: [
-    ["Last chance:", "删除"],
-    ["30% off", "limited-time offer"],
-  ],
-};
-
-const FIX_LABEL: Record<string, string> = {
-  COMPOSITION: "补充成分/洗护",
-  CLAIM_EFFICACY: "改为 supportive fit",
-  SIZE_CHART: "附上尺码表",
-  ORIGIN: "补充原产地",
-  ABSOLUTE: "改为 Top-rated",
-  PROMO: "去掉促销",
 };
 
 function cloneContent(content: GenerationContent): GenerationContent {
@@ -111,7 +87,7 @@ function ComplianceView() {
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [content, setContent] = useState<GenerationContent | null>(null);
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
-  const [fixed, setFixed] = useState<Set<string>>(() => new Set());
+  const [savingFix, setSavingFix] = useState(false);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +111,6 @@ function ComplianceView() {
         setProduct(nextProduct);
         setGeneration(nextGeneration);
         setContent(nextGeneration ? cloneContent(nextGeneration.content) : null);
-        setFixed(new Set());
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -167,26 +142,11 @@ function ComplianceView() {
     };
   }, [generation]);
 
-  const activeChecks = useMemo<ComplianceCheck[]>(() => {
-    if (!compliance) return [];
-    return compliance.checks.map((check) =>
-      fixed.has(check.rule_id)
-        ? {
-            ...check,
-            level: "pass",
-            message:
-              check.rule_id === "COMPOSITION"
-                ? "已补入成分与洗护，请按洗标核对百分比。"
-                : "已按上方建议修正，请同步预览。"
-          }
-        : check,
-    );
-  }, [compliance, fixed]);
-
-  const warnings = activeChecks.filter((check) => check.level === "warn").length;
-  const highs = activeChecks.filter((check) => check.level === "high").length;
-  const score = Math.max(0, 100 - warnings * 6 - highs * 15);
-  const exportAllowed = warnings === 0 && highs === 0;
+  const activeChecks = compliance?.checks ?? [];
+  const warnings = compliance?.counts.warn ?? 0;
+  const highs = compliance?.counts.high ?? 0;
+  const score = compliance?.score ?? 0;
+  const exportAllowed = compliance?.export_allowed ?? false;
 
   const savedContentRef = useRef<string | null>(null);
 
@@ -204,58 +164,119 @@ function ComplianceView() {
   }, [content, exportAllowed, generation, product]);
   const pending = warnings + highs;
 
+  const CHINESE = /[\u4e00-\u9fff]/;
+
   function openFixDialog(check: ComplianceCheck) {
     const text =
       check.rule_id === "SIZE_CHART"
-        ? "Size note: Asian sizing — measure your underbust and bust against the size chart before ordering."
+        ? "亚洲尺码，购买前请测量下胸围和上胸围。"
         : check.rule_id === "ORIGIN"
-          ? "Made in Puning, Guangdong, China."
-          : "";
+          ? "中国广东普宁制造。"
+          : check.rule_id === "CLAIM_EFFICACY"
+            ? "舒适承托，日常穿着不勒不闷。"
+            : check.rule_id === "ABSOLUTE"
+              ? "普宁工厂直供，品质稳定。"
+              : check.rule_id === "PROMO"
+                ? "常规款，长期在售。"
+                : "";
     setFixDialogError(null);
     setFixDialog({ check, text });
   }
 
-  function saveFixDialog() {
-    if (!fixDialog) return;
-    const { check, text } = fixDialog;
-    if (check.rule_id === "SIZE_CHART") {
-      const value = text.trim();
-      if (!/measure|测量|size/i.test(value)) {
-        setFixDialogError("请保留测量方式，例如 measure your underbust and bust。");
-        return;
-      }
-      setContent((current) => {
-        if (!current) return current;
-        const next = cloneContent(current);
-        if (!next.description.includes(value)) {
-          next.description += `\n\n${value}`;
-        }
-        return next;
-      });
-      setFixed((current) => new Set(current).add(check.rule_id));
-      setFixDialog(null);
+  async function toTargetLanguage(text: string) {
+    if (!generation || !text.trim()) return text.trim();
+    if (generation.language === "zh" || !CHINESE.test(text)) return text.trim();
+    const result = await translateText(text, generation.language);
+    return result.text.trim();
+  }
+
+  function appendDescription(next: GenerationContent, text: string) {
+    const value = text.trim();
+    if (!value) return;
+    if (!next.description.includes(value)) {
+      next.description += `\n\n${value}`;
+    }
+  }
+
+  function softenClaim(next: GenerationContent) {
+    const soften = (value: string) =>
+      value
+        .replace(/jelly-strip support lifts/gi, "Jelly-strip support holds")
+        .replace(/supportive lift/gi, "supportive fit")
+        .replace(/push[- ]?up/gi, "supportive")
+        .replace(/\blifts\b/gi, "holds")
+        .replace(/\blifting\b/gi, "supporting")
+        .replace(/\blift\b/gi, "support")
+        .replace(/聚拢/g, "舒适承托");
+    next.title = soften(next.title);
+    next.description = soften(next.description);
+    next.bullets = next.bullets.map(soften);
+    next.keywords = next.keywords.map(soften);
+  }
+
+  function removeAbsolute(next: GenerationContent) {
+    const clean = (value: string) =>
+      value
+        .replace(/best seller/gi, "Top-rated")
+        .replace(/no\.?\s*1/gi, "Top-rated")
+        .replace(/100%/g, "high coverage");
+    next.title = clean(next.title);
+    next.description = clean(next.description);
+    next.bullets = next.bullets.map(clean);
+  }
+
+  function removePromo(next: GenerationContent) {
+    const clean = (value: string) =>
+      value
+        .replace(/last chance:\s*/gi, "")
+        .replace(/30% off/gi, "limited-time offer");
+    next.title = clean(next.title);
+    next.description = clean(next.description);
+    next.bullets = next.bullets.map(clean);
+  }
+
+  function applyRuleFix(
+    current: GenerationContent,
+    check: ComplianceCheck,
+    translated: string,
+  ) {
+    const next = cloneContent(current);
+    if (check.rule_id === "CLAIM_EFFICACY") softenClaim(next);
+    if (check.rule_id === "ABSOLUTE") removeAbsolute(next);
+    if (check.rule_id === "PROMO") removePromo(next);
+    appendDescription(next, translated);
+    return next;
+  }
+
+  async function saveFixDialog() {
+    if (!fixDialog || !generation || !content) return;
+    const raw = fixDialog.text.trim();
+    if (!raw) {
+      setFixDialogError("请填写修正内容。");
       return;
     }
-    if (check.rule_id === "ORIGIN") {
-      const value = text.trim();
-      if (!/made in|china|puning|原产地/i.test(value)) {
-        setFixDialogError("请填写可核验的原产地/进口商信息。");
+    const check = fixDialog.check;
+    setSavingFix(true);
+    setFixDialogError(null);
+    try {
+      const translated = await toTargetLanguage(raw);
+      const next = applyRuleFix(content, check, translated);
+      const saved = await saveGenerationContent(generation.id, next);
+      setGeneration(saved);
+      setContent(cloneContent(saved.content));
+      const result = await checkCompliance(generation.id);
+      setCompliance(result);
+      const updated = result.checks.find((item) => item.rule_id === check.rule_id);
+      if (updated && updated.level !== "pass") {
+        setFixDialogError(`已保存，但该规则仍未通过：${updated.message}`);
         return;
       }
-      setContent((current) => {
-        if (!current) return current;
-        const next = cloneContent(current);
-        if (!next.description.includes(value)) {
-          next.description += `\n\n${value}`;
-        }
-        return next;
-      });
-      setFixed((current) => new Set(current).add(check.rule_id));
       setFixDialog(null);
-      return;
+    } catch (err: unknown) {
+      setFixDialogError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSavingFix(false);
     }
-    applyFix(check);
-    setFixDialog(null);
   }
 
   function openCompositionFix() {
@@ -269,110 +290,42 @@ function ComplianceView() {
     });
   }
 
-  function saveCompositionFix() {
-    if (!compositionEditor) return;
-    const fabric = compositionEditor.fabric.trim();
-    const care = compositionEditor.care.trim();
-    if (!fabric.includes("%")) {
-      setCompositionError("成分需要包含纤维百分比，例如 Nylon 82% / Spandex 18%。");
-      return;
-    }
-    if (!care) {
-      setCompositionError("请填写洗护说明。");
-      return;
-    }
-    setContent((current) => {
-      if (!current) return current;
-      const next = cloneContent(current);
+  async function saveCompositionFix() {
+    if (!compositionEditor || !generation || !content) return;
+    setSavingFix(true);
+    setCompositionError(null);
+    try {
+      const [fabric, care] = await Promise.all([
+        toTargetLanguage(compositionEditor.fabric),
+        toTargetLanguage(compositionEditor.care),
+      ]);
+      if (!fabric.includes("%")) {
+        setCompositionError("成分需要包含纤维百分比，例如 Nylon 82% / Spandex 18%。");
+        return;
+      }
+      if (!care) {
+        setCompositionError("请填写洗护说明。");
+        return;
+      }
+      const next = cloneContent(content);
       next.fabric = fabric;
       next.care = care;
-      return next;
-    });
-    setFixed((current) => {
-      const next = new Set(current);
-      next.add("COMPOSITION");
-      return next;
-    });
-    setCompositionEditor(null);
-    setCompositionError(null);
-  }
-
-  function applyFix(check: ComplianceCheck) {
-    setContent((current) => {
-      if (!current) return current;
-      const next = cloneContent(current);
-
-      if (check.rule_id === "COMPOSITION") {
-        next.fabric = fabricForFix(product, next);
-        next.care =
-          next.care.trim() ||
-          "Hand wash cold · Do not bleach · Line dry";
+      const saved = await saveGenerationContent(generation.id, next);
+      setGeneration(saved);
+      setContent(cloneContent(saved.content));
+      const result = await checkCompliance(generation.id);
+      setCompliance(result);
+      const updated = result.checks.find((item) => item.rule_id === "COMPOSITION");
+      if (updated && updated.level !== "pass") {
+        setCompositionError(`已保存，但成分/洗护仍未通过：${updated.message}`);
+        return;
       }
-
-      if (check.rule_id === "CLAIM_EFFICACY") {
-        const soften = (value: string) =>
-          value
-            .replace(/jelly-strip support lifts/gi, "Jelly-strip support holds")
-            .replace(/supportive lift/gi, "supportive fit")
-            .replace(/push[- ]?up/gi, "supportive")
-            .replace(/\blifts\b/gi, "holds")
-            .replace(/\blifting\b/gi, "supporting")
-            .replace(/\blift\b/gi, "support")
-            .replace(/聚拢/g, "舒适承托");
-        next.title = soften(next.title);
-        next.description = soften(next.description);
-        next.bullets = next.bullets.map(soften);
-        next.keywords = next.keywords.map(soften);
-      }
-
-      if (check.rule_id === "SIZE_CHART" && !/size note/i.test(next.description)) {
-        next.description +=
-          "\n\nSize note: Asian sizing — measure your underbust and bust against the size chart before ordering.";
-      }
-
-      if (check.rule_id === "ORIGIN" && !/puning|china|made in/i.test(next.description)) {
-        next.description += "\n\nMade in Puning, Guangdong, China.";
-      }
-
-      if (check.rule_id === "ABSOLUTE") {
-        next.title = next.title
-          .replace(/best seller/gi, "Top-rated")
-          .replace(/no\.?\s*1/gi, "Top-rated")
-          .replace(/100%/g, "high coverage");
-        next.description = next.description
-          .replace(/best seller/gi, "Top-rated")
-          .replace(/no\.?\s*1/gi, "Top-rated")
-          .replace(/100%/g, "high coverage");
-        next.bullets = next.bullets.map((bullet) =>
-          bullet
-            .replace(/best seller/gi, "Top-rated")
-            .replace(/no\.?\s*1/gi, "Top-rated")
-            .replace(/100%/g, "high coverage"),
-        );
-      }
-
-      if (check.rule_id === "PROMO") {
-        next.title = next.title
-          .replace(/last chance:\s*/gi, "")
-          .replace(/30% off/gi, "limited-time offer");
-        next.description = next.description
-          .replace(/last chance:\s*/gi, "")
-          .replace(/30% off/gi, "limited-time offer");
-        next.bullets = next.bullets.map((bullet) =>
-          bullet
-            .replace(/last chance:\s*/gi, "")
-            .replace(/30% off/gi, "limited-time offer"),
-        );
-      }
-
-      return next;
-    });
-
-    setFixed((current) => {
-      const next = new Set(current);
-      next.add(check.rule_id);
-      return next;
-    });
+      setCompositionEditor(null);
+    } catch (err: unknown) {
+      setCompositionError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSavingFix(false);
+    }
   }
 
   async function recheck() {
@@ -380,8 +333,6 @@ function ComplianceView() {
     try {
       const result = await checkCompliance(generation.id);
       setCompliance(result);
-      setContent(cloneContent(generation.content));
-      setFixed(new Set());
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "重新检查失败");
     }
@@ -549,7 +500,7 @@ function ComplianceView() {
                 <div>
                   <h2 className="text-sm font-semibold">导出闸门</h2>
                   <p className="mt-1 text-[10px] text-white/60">
-                    高风险 0 · 待修正 0 · 合规分 ≥ 80
+                    高风险 {highs} · 待修正 {warnings} · 合规分 {score}
                   </p>
                 </div>
                 <span
@@ -587,7 +538,7 @@ function ComplianceView() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold">检查清单</h2>
-                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮，一键修正。</p>
+                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮编辑；输入中文会自动翻译成目标语言。</p>
                 </div>
                 <span className="text-[10px] text-[#9aa8a5]">
                   {compliance ? new Date(compliance.checked_at).toLocaleString("zh-CN") : ""}
@@ -597,7 +548,6 @@ function ComplianceView() {
               <div className="mt-4 divide-y divide-[#eef2f0]">
                 {activeChecks.map((check) => {
                   const style = LEVEL_STYLE[check.level];
-                  const isFixed = fixed.has(check.rule_id);
                   return (
                     <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start" key={check.rule_id}>
                       <div className="mt-1 flex items-center gap-2 sm:w-36 sm:shrink-0">
@@ -607,7 +557,7 @@ function ComplianceView() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`rounded-full border px-2 py-0.5 text-[9px] ${style.badge}`}>
-                            {isFixed ? "已修正" : style.label}
+                            {style.label}
                           </span>
                           <span className="text-[10px] text-[#9aa8a5]">{check.location}</span>
                         </div>
@@ -615,30 +565,24 @@ function ComplianceView() {
                         <p className="mt-0.5 text-[10px] leading-5 text-[#5b6b6b]">{check.suggestion}</p>
                       </div>
                       <div className="sm:w-36 sm:shrink-0 sm:text-right">
-                        {check.level === "warn" ? (
+                        {check.level !== "pass" ? (
                           <button
-                            className="rounded-lg bg-[#c8912f] px-3 py-1.5 text-[10px] font-semibold text-white transition hover:bg-[#a9771f]"
-                            onClick={() => openFixDialog(check)}
+                            className={`rounded-lg px-3 py-1.5 text-[10px] font-semibold text-white transition ${
+                              check.level === "high"
+                                ? "bg-[#b3412f] hover:bg-[#943426]"
+                                : "bg-[#c8912f] hover:bg-[#a9771f]"
+                            }`}
+                            onClick={() =>
+                              check.rule_id === "COMPOSITION"
+                                ? openCompositionFix()
+                                : openFixDialog(check)
+                            }
                             type="button"
                           >
-                            {FIX_LABEL[check.rule_id] ?? "一键修正"}
+                            {check.rule_id === "COMPOSITION"
+                              ? "编辑成分/洗护"
+                              : "编辑并翻译"}
                           </button>
-                        ) : check.level === "high" ? (
-                          check.rule_id === "COMPOSITION" ? (
-                            <button
-                              className="rounded-lg bg-[#b3412f] px-3 py-1.5 text-[10px] font-semibold text-white transition hover:bg-[#943426]"
-                              onClick={() =>
-                                check.rule_id === "COMPOSITION"
-                                  ? openCompositionFix()
-                                  : openFixDialog(check)
-                              }
-                              type="button"
-                            >
-                              编辑成分/洗护
-                            </button>
-                          ) : (
-                            <span className="text-[10px] font-semibold text-[#9a2f1f]">需人工处理</span>
-                          )
                         ) : (
                           <span className="text-sm text-[#0f6b5c]">✓</span>
                         )}
@@ -690,8 +634,8 @@ function ComplianceView() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="text-base font-semibold">补充成分与洗护</h2>
-                <p className="mt-1 text-xs text-[#5b6b6b]">
-                  请按洗标或检测报告填写；保存后才会计入合规分。
+                <p className="mt-1 text-xs leading-5 text-[#5b6b6b]">
+                  可输入中文，保存时自动翻译为 <b>{generation?.language ?? "en"}</b>；请按洗标或检测报告填写。
                 </p>
               </div>
               <button
@@ -747,11 +691,12 @@ function ComplianceView() {
                 取消
               </button>
               <button
-                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d]"
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
+                disabled={savingFix}
                 onClick={saveCompositionFix}
                 type="button"
               >
-                保存并重算
+                {savingFix ? "翻译并重检…" : "翻译并保存"}
               </button>
             </div>
           </div>
@@ -770,11 +715,12 @@ function ComplianceView() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="text-base font-semibold">{fixDialog.check.category}</h2>
-                <p className="mt-1 text-xs text-[#5b6b6b]">
-                  {fixDialog.check.rule_id === "SIZE_CHART" ||
-                  fixDialog.check.rule_id === "ORIGIN"
-                    ? "可以修改下面的补充内容；保存后才会计入合规分。"
-                    : "确认要应用这组替换；确认后才会计入合规分。"}
+                <p className="mt-1 text-xs leading-5 text-[#5b6b6b]">
+                  直接用中文写修正内容即可，保存时会自动翻译为
+                  <span className="mx-1 rounded bg-[#eaf4f0] px-1.5 py-0.5 font-semibold text-[#0f6b5c]">
+                    {generation?.language ?? "en"}
+                  </span>
+                  并重跑合规。
                 </p>
               </div>
               <button
@@ -792,45 +738,23 @@ function ComplianceView() {
               </p>
             ) : null}
 
-            {fixDialog.check.rule_id === "SIZE_CHART" ||
-            fixDialog.check.rule_id === "ORIGIN" ? (
-              <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
-                补充内容
-                <textarea
-                  className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
-                  onChange={(event) =>
-                    setFixDialog((current) =>
-                      current ? { ...current, text: event.target.value } : current,
-                    )
-                  }
-                  rows={3}
-                  value={fixDialog.text}
-                />
-              </label>
-            ) : (
-              <div className="mt-4 space-y-2 rounded-xl border border-[#eef2f0] bg-[#f7faf9] p-3">
-                {(REPLACE_SUMMARY[fixDialog.check.rule_id] ?? []).map(
-                  ([from, to]) => (
-                    <div
-                      className="flex flex-wrap items-center gap-2 text-xs"
-                      key={from}
-                    >
-                      <span className="rounded bg-[#fdf1de] px-2 py-1 text-[#9a6512]">
-                        {from}
-                      </span>
-                      <span className="text-[#9aa8a5]">→</span>
-                      <span className="rounded bg-[#eaf4f0] px-2 py-1 text-[#0f6b5c]">
-                        {to}
-                      </span>
-                    </div>
-                  ),
-                )}
-                <p className="pt-1 text-[10px] text-[#5b6b6b]">
-                  替换会作用于标题、描述、卖点和关键词；不会改动尺码、成分等商品事实。
-                </p>
-              </div>
-            )}
-
+            <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+              修正内容（可输入中文）
+              <textarea
+                className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm leading-6 outline-none focus:border-[#0f6b5c]"
+                onChange={(event) =>
+                  setFixDialog((current) =>
+                    current ? { ...current, text: event.target.value } : current,
+                  )
+                }
+                placeholder={fixDialog.check.suggestion}
+                rows={4}
+                value={fixDialog.text}
+              />
+            </label>
+            <p className="mt-2 text-[10px] leading-5 text-[#8a9a9a]">
+              保存后会写入当前 listing 并重跑这条规则；若译文仍触发规则，会提示你调整措辞。
+            </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 className="rounded-lg border border-[#d9e2e0] px-4 py-2 text-xs text-[#5b6b6b]"
@@ -840,11 +764,12 @@ function ComplianceView() {
                 取消
               </button>
               <button
-                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d]"
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
+                disabled={savingFix}
                 onClick={saveFixDialog}
                 type="button"
               >
-                确认修改
+                {savingFix ? "翻译并重检…" : "翻译并保存"}
               </button>
             </div>
           </div>

@@ -66,7 +66,9 @@ def _facts(product: Product) -> dict[str, Any]:
         "craft": value("craft"),
         "style": value("style"),
         "selling_points": value("selling_points", []),
-        "size_chart": attributes.get("size_chart", []) if isinstance(attributes, dict) else [],
+        "size_chart": attributes.get("size_chart", [])
+        if isinstance(attributes, dict)
+        else [],
     }
 
 
@@ -79,11 +81,14 @@ def _prompt(
     limits: dict[str, int],
 ) -> str:
     facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
-    source_lines = "\n".join(
-        f"- {item.get('code', '')} {item.get('title', '')}：{item.get('note', '')}"
-        for item in sources[:4]
-    ) or "- 无"
-    return f"""你是普宁内衣产业带的出海文案编辑。请根据商品事实和知识库，写一套 {LANGUAGE_NAMES.get(language, 'English')} 商品文案。
+    source_lines = (
+        "\n".join(
+            f"- {item.get('code', '')} {item.get('title', '')}：{item.get('note', '')}"
+            for item in sources[:4]
+        )
+        or "- 无"
+    )
+    return f"""你是普宁内衣产业带的出海文案编辑。请根据商品事实和知识库，写一套 {LANGUAGE_NAMES.get(language, "English")} 商品文案。
 
 【商品事实】
 {facts}
@@ -93,9 +98,9 @@ def _prompt(
 
 【平台与版本】
 - 平台：{platform}
-- 语言：{LANGUAGE_NAMES.get(language, 'English')}
-- 版本：{VARIANT_GUIDE.get(variant, VARIANT_GUIDE['stable'])}
-- 标题不超过 {limits['title']} 个字符；5 条卖点；6 个关键词。
+- 语言：{LANGUAGE_NAMES.get(language, "English")}
+- 版本：{VARIANT_GUIDE.get(variant, VARIANT_GUIDE["stable"])}
+- 标题不超过 {limits["title"]} 个字符；5 条卖点；6 个关键词。
 
 【硬性规则】
 1. 只能使用商品事实和知识库里出现的信息；不得编造成分比例、认证、销量、排名、专利或医疗效果。
@@ -131,7 +136,9 @@ def _parse_json(content: str) -> dict[str, Any]:
     return payload
 
 
-def _normalize(payload: dict[str, Any], language: str, limits: dict[str, int]) -> dict[str, Any]:
+def _normalize(
+    payload: dict[str, Any], language: str, limits: dict[str, int]
+) -> dict[str, Any]:
     title = payload.get("title")
     bullets = payload.get("bullets")
     description = payload.get("description")
@@ -149,7 +156,9 @@ def _normalize(payload: dict[str, Any], language: str, limits: dict[str, int]) -
     title = title.strip()
     if len(title) > limits["title"]:
         title = title[: limits["title"]].rstrip(" -—,，")
-    bullets = [str(item).strip() for item in bullets if str(item).strip()][: limits["bullets"]]
+    bullets = [str(item).strip() for item in bullets if str(item).strip()][
+        : limits["bullets"]
+    ]
     keywords = [str(item).strip().lower() for item in keywords if str(item).strip()]
     keywords = list(dict.fromkeys(keywords))[: limits["keywords"]]
     if len(bullets) < 3 or len(keywords) < 3:
@@ -229,7 +238,12 @@ def generate_copy(
         "model": settings.deepseek_model,
         "messages": [
             {"role": "system", "content": "你是严谨的出海商品文案编辑，只输出 JSON。"},
-            {"role": "user", "content": _prompt(product, platform, language, variant, sources or [], limits)},
+            {
+                "role": "user",
+                "content": _prompt(
+                    product, platform, language, variant, sources or [], limits
+                ),
+            },
         ],
         "temperature": 0.6,
         "response_format": {"type": "json_object"},
@@ -254,6 +268,57 @@ def generate_copy(
             last_error = exc
             logger.warning("DeepSeek copy attempt %s failed: %s", attempt + 1, exc)
             if attempt == 0:
-                body["messages"][1]["content"] += "\n\n上一次输出不可用：只输出合法 JSON，字段齐全，不要解释。"
+                body["messages"][1]["content"] += (
+                    "\n\n上一次输出不可用：只输出合法 JSON，字段齐全，不要解释。"
+                )
 
     raise CopyGenerationError(f"DeepSeek 文案生成失败：{last_error}") from last_error
+
+
+def translate_text(text: str, target_language: str) -> tuple[str, str]:
+    """Translate user-entered correction text into the listing language.
+
+    Chinese corrections are the common case: the operator writes a fix in
+    Chinese, and the listing/image pipeline needs the target language. If the
+    text is already target-language or the target is Chinese, return it as-is
+    so we do not pay for a no-op translation.
+    """
+    settings = get_settings()
+    source = text.strip()
+    if not source:
+        return "", "local"
+    if target_language == "zh" or not _CJK.search(source):
+        return source, "local"
+
+    language = LANGUAGE_NAMES.get(target_language, "English")
+    body: dict[str, Any] = {
+        "model": settings.deepseek_model,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "你是电商合规文案翻译。只做翻译，不扩写、不添加功效承诺。"
+                    "保留数字、百分比、纤维名称、尺码和换行；只输出译文。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"把下面的中文翻译成{language}。只输出译文，不要解释：\n\n{source}"
+                ),
+            },
+        ],
+        "temperature": 0.0,
+        "max_tokens": 800,
+    }
+    try:
+        payload = _post(body, settings)
+        translated = _message_content(payload).strip()
+    except Exception as exc:
+        raise CopyGenerationError(f"翻译失败：{exc}") from exc
+
+    if not translated:
+        raise CopyGenerationError("翻译结果为空")
+    if target_language in {"en", "id"} and _CJK.search(translated):
+        raise CopyGenerationError("翻译结果仍含中文，请调整原文后重试")
+    return translated, settings.deepseek_model

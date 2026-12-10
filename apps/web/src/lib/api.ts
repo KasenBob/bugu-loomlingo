@@ -635,3 +635,17 @@ export function updateUser(
     body: JSON.stringify(input),
   });
 }
+
+export type TranslateResult = {
+  text: string;
+  target_language: string;
+  model: string;
+  mock: boolean;
+};
+
+export function translateText(text: string, targetLanguage: string) {
+  return request<TranslateResult>(`/api/v1/translate`, {
+    method: "POST",
+    body: JSON.stringify({ text, target_language: targetLanguage }),
+  });
+}

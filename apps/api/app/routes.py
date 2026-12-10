@@ -36,6 +36,8 @@ from app.schemas import (
     ProductImageOut,
     ProductOut,
     SizeChartUpdate,
+    TranslateOut,
+    TranslateRequest,
     UploadOut,
 )
 from app.services.annotation import (
@@ -52,6 +54,7 @@ from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
 from app.services.image_set import build_image_set
+from app.services.llm import CopyGenerationError, translate_text
 from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
@@ -61,6 +64,20 @@ settings = get_settings()
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+@router.post("/translate", response_model=TranslateOut)
+def translate(payload: TranslateRequest) -> TranslateOut:
+    try:
+        text, model = translate_text(payload.text, payload.target_language)
+    except CopyGenerationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return TranslateOut(
+        text=text,
+        target_language=payload.target_language,
+        model=model,
+        mock=model == "local",
+    )
 
 
 @router.post("/uploads", response_model=UploadOut)
@@ -81,7 +98,9 @@ async def upload_image(file: UploadFile = File(...)) -> UploadOut:
 
 
 @router.get("/products/{product_id}/images", response_model=list[ProductImageOut])
-def list_product_images(product_id: str, db: Session = Depends(get_db)) -> list[ProductImage]:
+def list_product_images(
+    product_id: str, db: Session = Depends(get_db)
+) -> list[ProductImage]:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -93,7 +112,9 @@ def list_product_images(product_id: str, db: Session = Depends(get_db)) -> list[
     )
 
 
-@router.post("/products/{product_id}/images", response_model=ProductImageOut, status_code=201)
+@router.post(
+    "/products/{product_id}/images", response_model=ProductImageOut, status_code=201
+)
 async def add_product_image(
     product_id: str,
     file: UploadFile = File(...),
@@ -151,7 +172,9 @@ def delete_product_image(
     return Response(status_code=204)
 
 
-@router.post("/products/{product_id}/image-set/generate", response_model=list[ProductImageOut])
+@router.post(
+    "/products/{product_id}/image-set/generate", response_model=list[ProductImageOut]
+)
 def generate_image_set(
     product_id: str,
     payload: ImageSetRequest | None = None,
@@ -205,11 +228,15 @@ def generate_image_set(
     )
     uploads = len(upload_rows)
     if uploads + 5 > 20:
-        raise HTTPException(status_code=400, detail="套图最多 20 张，请先删除一些已上传图片")
+        raise HTTPException(
+            status_code=400, detail="套图最多 20 张，请先删除一些已上传图片"
+        )
 
     for old in (
         db.query(ProductImage)
-        .filter(ProductImage.product_id == product_id, ProductImage.source == "generated")
+        .filter(
+            ProductImage.product_id == product_id, ProductImage.source == "generated"
+        )
         .all()
     ):
         target = Path(settings.storage_dir) / old.image_url.removeprefix("/media/")
@@ -245,7 +272,9 @@ def generate_image_set(
     return created
 
 
-@router.patch("/products/{product_id}/images/order", response_model=list[ProductImageOut])
+@router.patch(
+    "/products/{product_id}/images/order", response_model=list[ProductImageOut]
+)
 def reorder_product_images(
     product_id: str,
     payload: ImageOrderUpdate,
@@ -254,11 +283,7 @@ def reorder_product_images(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    rows = (
-        db.query(ProductImage)
-        .filter(ProductImage.product_id == product_id)
-        .all()
-    )
+    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     by_id = {image.id: image for image in rows}
     if len(payload.image_ids) != len(rows) or set(payload.image_ids) != set(by_id):
         raise HTTPException(status_code=400, detail="图片顺序必须包含当前全部套图")
@@ -442,7 +467,9 @@ def confirm_product_attributes(
     required = [field["key"] for field in ANNOTATION_FIELDS]
     missing = [key for key in required if key not in items]
     if missing:
-        raise HTTPException(status_code=409, detail=f"还有 {len(missing)} 个属性缺失，请先重新识别")
+        raise HTTPException(
+            status_code=409, detail=f"还有 {len(missing)} 个属性缺失，请先重新识别"
+        )
 
     pending = [
         key
@@ -562,7 +589,9 @@ def generate_listing(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    return _create_generation(db, product, payload.platform, payload.language, payload.variant)
+    return _create_generation(
+        db, product, payload.platform, payload.language, payload.variant
+    )
 
 
 @router.post(
@@ -607,7 +636,9 @@ def generate_batch(
                 )
                 if existing is not None:
                     return existing.id
-            generation = _create_generation(worker_db, worker_product, platform, language, "stable")
+            generation = _create_generation(
+                worker_db, worker_product, platform, language, "stable"
+            )
             return generation.id
         finally:
             worker_db.close()
@@ -632,10 +663,14 @@ def generate_batch(
                     )
                 )
 
-    items_by_id = {
-        item.id: item
-        for item in db.query(Generation).filter(Generation.id.in_(ids)).all()
-    } if ids else {}
+    items_by_id = (
+        {
+            item.id: item
+            for item in db.query(Generation).filter(Generation.id.in_(ids)).all()
+        }
+        if ids
+        else {}
+    )
     ordered = [
         items_by_id[generation_id]
         for generation_id in ids
@@ -842,9 +877,7 @@ def annotation_queue(
             query = query.filter(Annotation.status == status)
 
     rows = (
-        query.order_by(Product.created_at.desc())
-        .limit(max(1, min(limit, 200)))
-        .all()
+        query.order_by(Product.created_at.desc()).limit(max(1, min(limit, 200))).all()
     )
 
     items: list[dict] = []
@@ -898,7 +931,10 @@ def get_annotation(
             and annotation.labeler_id != user.id
         ):
             raise HTTPException(status_code=403, detail="只能查看自己标注的样本")
-        if user.role == "reviewer" and annotation.status not in {"submitted", "reviewed"}:
+        if user.role == "reviewer" and annotation.status not in {
+            "submitted",
+            "reviewed",
+        }:
             raise HTTPException(status_code=403, detail="该样本尚未提交复核")
 
     return {
