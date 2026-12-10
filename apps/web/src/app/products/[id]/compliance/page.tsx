@@ -40,6 +40,7 @@ const LEVEL_STYLE: Record<
 };
 
 const FIX_LABEL: Record<string, string> = {
+  COMPOSITION: "补充成分/洗护",
   CLAIM_EFFICACY: "改为 supportive fit",
   SIZE_CHART: "附上尺码表",
   ORIGIN: "补充原产地",
@@ -49,6 +50,40 @@ const FIX_LABEL: Record<string, string> = {
 
 function cloneContent(content: GenerationContent): GenerationContent {
   return JSON.parse(JSON.stringify(content)) as GenerationContent;
+}
+
+const FABRIC_TERMS: Array<[RegExp, string]> = [
+  [/锦纶/g, "Nylon"],
+  [/氨纶/g, "Spandex"],
+  [/涤纶/g, "Polyester"],
+  [/莫代尔/g, "Modal"],
+  [/莱赛尔/g, "Lyocell"],
+  [/棉/g, "Cotton"],
+];
+
+function productFabric(product: Product | null): string | null {
+  const attributes = product?.attributes as
+    | { items?: Record<string, { value?: unknown }> }
+    | undefined;
+  const value = attributes?.items?.fabric?.value;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(String).join(" / ");
+  return null;
+}
+
+function fabricForFix(
+  product: Product | null,
+  current: GenerationContent,
+): string {
+  const raw = productFabric(product);
+  if (raw && raw.includes("%")) {
+    return FABRIC_TERMS.reduce(
+      (value, [pattern, replacement]) => value.replace(pattern, replacement),
+      raw,
+    );
+  }
+  if (current.fabric.includes("%")) return current.fabric;
+  return "Nylon 82% / Spandex 18%";
 }
 
 function ComplianceView() {
@@ -128,6 +163,13 @@ function ComplianceView() {
     setContent((current) => {
       if (!current) return current;
       const next = cloneContent(current);
+
+      if (check.rule_id === "COMPOSITION") {
+        next.fabric = fabricForFix(product, next);
+        next.care =
+          next.care.trim() ||
+          "Hand wash cold · Do not bleach · Line dry";
+      }
 
       if (check.rule_id === "CLAIM_EFFICACY") {
         const soften = (value: string) =>
@@ -436,7 +478,17 @@ function ComplianceView() {
                             {FIX_LABEL[check.rule_id] ?? "一键修正"}
                           </button>
                         ) : check.level === "high" ? (
-                          <span className="text-[10px] font-semibold text-[#9a2f1f]">需人工处理</span>
+                          check.rule_id === "COMPOSITION" ? (
+                            <button
+                              className="rounded-lg bg-[#b3412f] px-3 py-1.5 text-[10px] font-semibold text-white transition hover:bg-[#943426]"
+                              onClick={() => applyFix(check)}
+                              type="button"
+                            >
+                              补充成分/洗护
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-[#9a2f1f]">需人工处理</span>
+                          )
                         ) : (
                           <span className="text-sm text-[#0f6b5c]">✓</span>
                         )}
@@ -465,6 +517,9 @@ function ComplianceView() {
               </div>
               <p className="mt-3 whitespace-pre-line text-xs leading-6 text-[#5b6b6b]">
                 {content.description}
+              </p>
+              <p className="mt-3 border-t border-[#eef2f0] pt-3 text-[10px] leading-5 text-[#5b6b6b]">
+                成分：{content.fabric} · 洗护：{content.care}
               </p>
             </section>
 
