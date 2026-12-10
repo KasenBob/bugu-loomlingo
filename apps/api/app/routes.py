@@ -52,7 +52,7 @@ from app.services.annotation import (
     upsert_annotation,
     validate_for_submit,
 )
-from app.services.compliance import check_listing
+from app.services.compliance_llm import assess_compliance
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
@@ -212,7 +212,7 @@ def generate_image_set(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    check = check_listing(snapshot)
+    check = assess_compliance(snapshot)
     if not check["export_allowed"]:
         raise HTTPException(
             status_code=409,
@@ -758,7 +758,7 @@ def update_generation_content(
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     generation.content = payload.content
-    generation.compliance_score = check_listing(generation)["score"]
+    generation.compliance_score = assess_compliance(generation)["score"]
     db.commit()
     db.refresh(generation)
     return generation
@@ -773,7 +773,7 @@ def check_generation(
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
 
-    result = check_listing(generation)
+    result = assess_compliance(generation)
     generation.compliance_score = result["score"]
     db.commit()
     db.refresh(generation)
@@ -803,7 +803,7 @@ def export_generation(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    check = check_listing(snapshot)
+    check = assess_compliance(snapshot)
     if not check["export_allowed"]:
         raise HTTPException(
             status_code=409,

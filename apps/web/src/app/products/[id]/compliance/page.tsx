@@ -463,7 +463,7 @@ function ComplianceView() {
               </p>
               <div className="mt-4 flex items-center justify-center gap-4 border-t border-[#eef2f0] pt-4 text-[10px] text-[#5b6b6b]">
                 <span>人工审核约 30 分钟</span>
-                <span>AI 检查 2.1s</span>
+                <span>AI 语义判定</span>
               </div>
               <p className="mt-3 text-[10px] text-[#9aa8a5]">
                 示例规则；实际上线以平台最新规则为准。
@@ -485,7 +485,7 @@ function ComplianceView() {
                   <div className="text-[10px] text-[#5b6b6b]">个平台</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
-                  <div className="text-xl font-bold text-[#0f6b5c]">2.1s</div>
+                  <div className="text-xl font-bold text-[#0f6b5c]">AI</div>
                   <div className="text-[10px] text-[#5b6b6b]">检查耗时</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">

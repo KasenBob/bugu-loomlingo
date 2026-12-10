@@ -64,7 +64,7 @@ pnpm dev
 | POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版；非中文时同步刷新中文原版（DeepSeek 优先，失败回退模板） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
-| POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查，返回分数/风险/修正建议 |
+| POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查：LLM 语义判定 + 规则兜底，返回分数/风险/修正建议 |
 | PATCH | `/api/v1/generations/{id}/content` | 保存合规修正后的 listing 内容 |
 | GET | `/api/v1/generations/{id}/detail-page.png` | 生成图文详情页长图（1200px 宽，含卖点/材质/尺码/洗护） |
 | GET | `/api/v1/products/{id}/images` | 列出套图（不含主图） |
@@ -102,7 +102,8 @@ pnpm dev
 ## 合规校准
 
 - 校准集：`apps/api/app/eval/compliance_cases.json`（25 条人工标注文案片段，13 违规 / 12 正常，非平台官方判定）。
-- 规则：`apps/api/app/services/compliance.py`，`RULES_VERSION=0.2`；按 8 类规则输出 pass/warn/high，`score = 100 - 6*warn - 15*high`。
+- 规则：`apps/api/app/services/compliance_llm.py`，`RULES_VERSION=0.3.0-llm`；LLM 按 8 类规则做语义判定，允许同义/翻译/不同句式；`compliance.py` 作为无 Key/超时时的规则兜底，并对医疗功效、绝对化用语做硬拦截。
+- 评分：`score = 100 - 6*warn - 15*high`；LLM 失败时自动回退规则版，不阻断主流程。
 - 重跑：`cd apps/api && uv run python scripts/eval_compliance.py`，输出 `app/eval/compliance_results.json`，评测页自动读取。
 - 当前结果：召回 92.3%、精确率 100%、精确匹配 96.0%；已知缺口 `slimming` 未覆盖，下一版补。
 - 校准集是人工样本，不代替平台后台审核；答辩时说明来源与样本量，不把 25 条人工样本说成平台官方结论。
@@ -117,7 +118,7 @@ pnpm dev
 - [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
 - [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
 - [x] 多平台/多语言 listing（TikTok/Shopee/Lazada × EN/ID/TH/中文原版，三版；生成任一外语时同步生成中文原版；DeepSeek 真实生成 + 模板回退）
-- [x] 合规检查（8 类规则 v0.2、25 条人工校准集、一键修正、导出闸门）
+- [x] 合规检查（8 类规则 v0.3 LLM 语义判定 + 规则兜底、25 条人工校准集、全项可编辑+自动翻译、导出闸门）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
 - [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
 - [x] 合规后生成 5 张套图（`/products/[id]/gallery`，可插入/删除/导出，含长图）
