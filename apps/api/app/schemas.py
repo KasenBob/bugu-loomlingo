@@ -103,6 +103,21 @@ class ImageSetRequest(BaseModel):
     generation_id: str | None = None
 
 
+class BatchGenerateRequest(BaseModel):
+    force: bool = False
+
+
+class BatchGenerationError(BaseModel):
+    platform: str
+    language: str
+    message: str
+
+
+class BatchGenerationOut(BaseModel):
+    items: list["GenerationOut"]
+    errors: list[BatchGenerationError]
+
+
 class ContentUpdate(BaseModel):
     content: dict[str, Any]
 

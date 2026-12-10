@@ -244,6 +244,19 @@ export type Generation = {
   created_at: string;
 };
 
+export async function generateBatch(
+  productId: string,
+  force = false,
+): Promise<{ items: Generation[]; errors: { platform: string; language: string; message: string }[] }> {
+  return request<{ items: Generation[]; errors: { platform: string; language: string; message: string }[] }>(
+    `/api/v1/products/${productId}/generations/batch`,
+    {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    },
+  );
+}
+
 export function generateListing(
   id: string,
   input: { platform: string; language: string; variant: string },

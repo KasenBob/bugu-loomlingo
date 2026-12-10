@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   checkCompliance,
-  generateListing,
+  generateBatch,
   getProduct,
   type ComplianceResult,
   type Generation,
@@ -77,18 +77,19 @@ function StudioView() {
   const [platform, setPlatform] = useState<Platform>("tiktok");
   const [language, setLanguage] = useState<Language>("en");
   const [variant, setVariant] = useState<Variant>("stable");
-  const [generation, setGeneration] = useState<Generation | null>(null);
-  const [generationKey, setGenerationKey] = useState<string | null>(null);
+  const [generations, setGenerations] = useState<Record<string, Generation>>({});
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState("");
   const [loadingProduct, setLoadingProduct] = useState(true);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
-  const [refresh, setRefresh] = useState(0);
   const [copied, setCopied] = useState(false);
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
   const [generateProgress, setGenerateProgress] = useState(0);
 
-  const currentKey = `${platform}:${language}:${variant}:${refresh}`;
+  const comboKey = `${platform}:${language}`;
+  const generation = generations[comboKey] ?? null;
   const generating = Boolean(
-    product && product.status === "confirmed" && generationKey !== currentKey,
+    product && product.status === "confirmed" && batchLoading && !generation,
   );
 
   useEffect(() => {
@@ -118,53 +119,65 @@ function StudioView() {
     };
   }, [id, router]);
 
-  useEffect(() => {
-    if (!generating) return;
-    const timer = window.setInterval(() => {
-      setGenerateProgress((value) =>
-        value >= 100 ? 6 : Math.min(94, Math.max(8, value) + 3),
-      );
-    }, 350);
-    return () => window.clearInterval(timer);
-  }, [generating, currentKey]);
+  const runBatch = useCallback(
+    async (force: boolean) => {
+      if (!product || product.status !== "confirmed") return;
+      setBatchLoading(true);
+      setBatchError("");
+      setGenerateProgress(6);
+      const timer = window.setInterval(() => {
+        setGenerateProgress((value) => Math.min(94, Math.max(6, value) + 2));
+      }, 700);
+      try {
+        const result = await generateBatch(product.id, force);
+        const map: Record<string, Generation> = {};
+        for (const item of result.items) {
+          if (item.variant === "stable") {
+            map[`${item.platform}:${item.language}`] = item;
+          }
+        }
+        setGenerations(map);
+        if (result.errors.length) {
+          setBatchError(
+            `部分版本生成失败：${result.errors
+              .map((item) => `${item.platform}/${item.language}`)
+              .join("、")}`,
+          );
+        }
+      } catch (err: unknown) {
+        setBatchError(err instanceof Error ? err.message : "批量生成失败");
+      } finally {
+        window.clearInterval(timer);
+        setGenerateProgress(100);
+        setBatchLoading(false);
+      }
+    },
+    [product],
+  );
 
   useEffect(() => {
-    if (!product || product.status !== "confirmed") return;
+    if (product?.status !== "confirmed") return;
+    const timer = window.setTimeout(() => {
+      void runBatch(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [product, runBatch]);
+
+  useEffect(() => {
+    if (!generation) return;
+    window.sessionStorage.setItem(`bugu:studio:${generation.product_id}`, generation.id);
     let cancelled = false;
-    const key = currentKey;
-
-    generateListing(product.id, { platform, language, variant })
-      .then((data) => {
-        if (!cancelled) {
-          setGeneration(data);
-          window.sessionStorage.setItem(`bugu:studio:${product.id}`, data.id);
-          setGenerationKey(key);
-          setGenerateProgress(100);
-          setError(null);
-          setCompliance(null);
-          checkCompliance(data.id)
-            .then((result) => {
-              if (!cancelled) setCompliance(result);
-            })
-            .catch(() => {
-              // 合规检查失败不阻断内容工厂；用户可进入合规页重试。
-            });
-        }
+    checkCompliance(generation.id)
+      .then((result) => {
+        if (!cancelled) setCompliance(result);
       })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setGenerateProgress(0);
-          setError({
-            key,
-            message: err instanceof Error ? err.message : "生成失败",
-          });
-        }
+      .catch(() => {
+        // 合规检查失败不阻断内容工厂；用户可进入合规页重试。
       });
-
     return () => {
       cancelled = true;
     };
-  }, [product, currentKey, platform, language, variant]);
+  }, [generation]);
 
   useEffect(() => {
     if (!copied) return;
@@ -173,7 +186,9 @@ function StudioView() {
   }, [copied]);
 
   const content = generation?.content;
-  const activeError = error?.key === currentKey ? error.message : null;
+  const currentCompliance =
+    compliance?.generation_id === generation?.id ? compliance : null;
+  const activeError = batchError || (error?.key === "load" ? error.message : null);
   const previews = content?.variant_previews?.length
     ? content.variant_previews
     : FALLBACK_PREVIEWS;
@@ -203,7 +218,7 @@ function StudioView() {
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
-      setError({ key: currentKey, message: "复制失败，请手动选择文本。" });
+      setBatchError("复制失败，请手动选择文本。");
     }
   }
 
@@ -265,10 +280,11 @@ function StudioView() {
             <>
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
-                onClick={() => setRefresh((value) => value + 1)}
+                disabled={batchLoading}
+                onClick={() => void runBatch(true)}
                 type="button"
               >
-                重新生成
+                {batchLoading ? "批量生成中…" : "重新生成"}
               </button>
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-50"
@@ -409,8 +425,8 @@ function StudioView() {
                       </h2>
                     </div>
                     <span className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-3 py-1 text-[10px] text-[#0f6b5c]">
-                      {compliance !== null
-                        ? `合规分 ${compliance.score}`
+                      {currentCompliance !== null
+                        ? `合规分 ${currentCompliance.score}`
                         : content.mock
                           ? `模板评分 ${content.scores.comp}`
                           : "待合规检查"}
@@ -507,29 +523,29 @@ function StudioView() {
           </div>
 
           <aside className="space-y-5">
-            {content && !content.mock && compliance ? (
+            {content && !content.mock && currentCompliance ? (
               <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold">合规检查 · 实时</h2>
-                  <span className="text-[10px] text-[#9aa8a5]">规则 v{compliance.rules_version}</span>
+                  <span className="text-[10px] text-[#9aa8a5]">规则 v{currentCompliance.rules_version}</span>
                 </div>
                 <div className="mt-4 flex items-end gap-2">
-                  <span className="text-2xl font-bold text-[#0f6b5c]">{compliance.score}</span>
+                  <span className="text-2xl font-bold text-[#0f6b5c]">{currentCompliance.score}</span>
                   <span className="pb-1 text-[10px] text-[#5b6b6b]">合规分</span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5 text-[10px]">
                   <span className="rounded-full bg-[#fbeae6] px-2 py-1 text-[#9a2f1f]">
-                    高风险 {compliance.counts.high}
+                    高风险 {currentCompliance.counts.high}
                   </span>
                   <span className="rounded-full bg-[#fdf1de] px-2 py-1 text-[#9a6512]">
-                    待修正 {compliance.counts.warn}
+                    待修正 {currentCompliance.counts.warn}
                   </span>
-                  <span className={`rounded-full px-2 py-1 ${compliance.export_allowed ? "bg-[#eaf4f0] text-[#0f6b5c]" : "bg-[#f4f6f6] text-[#5b6b6b]"}`}>
-                    {compliance.export_allowed ? "可导出" : "导出未通过"}
+                  <span className={`rounded-full px-2 py-1 ${currentCompliance.export_allowed ? "bg-[#eaf4f0] text-[#0f6b5c]" : "bg-[#f4f6f6] text-[#5b6b6b]"}`}>
+                    {currentCompliance.export_allowed ? "可导出" : "导出未通过"}
                   </span>
                 </div>
                 <div className="mt-4 space-y-2">
-                  {compliance.checks
+                  {currentCompliance.checks
                     .filter((item) => item.level !== "pass")
                     .slice(0, 3)
                     .map((item) => (
@@ -538,7 +554,7 @@ function StudioView() {
                         {item.message}
                       </p>
                     ))}
-                  {compliance.counts.warn + compliance.counts.high === 0 ? (
+                  {currentCompliance.counts.warn + currentCompliance.counts.high === 0 ? (
                     <p className="text-[10px] leading-5 text-[#0f6b5c]">
                       8 类规则全部通过；上架前仍需人工复核。
                     </p>

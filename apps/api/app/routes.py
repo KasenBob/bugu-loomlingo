@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_roles
 from app.config import get_settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
 from app.models import Annotation, Generation, Product, ProductImage, User
 from app.schemas import (
@@ -21,6 +22,9 @@ from app.schemas import (
     AnnotationStats,
     AnnotationSubmit,
     AttributeUpdate,
+    BatchGenerateRequest,
+    BatchGenerationError,
+    BatchGenerationOut,
     ComplianceOut,
     ContentUpdate,
     ExportRequest,
@@ -508,6 +512,43 @@ def recognize_product(product_id: str, db: Session = Depends(get_db)) -> Product
     return product
 
 
+def _create_generation(
+    db: Session,
+    product: Product,
+    platform: str,
+    language: str,
+    variant: str = "stable",
+) -> Generation:
+    attributes = product.attributes or {}
+    if not isinstance(attributes, dict) or "items" not in attributes:
+        raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
+
+    sources, rag = retrieve_for_product(product, db=db)
+    content = build_listing(
+        product,
+        platform,
+        language,
+        variant,
+        sources=sources or None,
+        rag=rag,
+    )
+    generation = Generation(
+        id=str(uuid4()),
+        product_id=product.id,
+        platform=platform,
+        language=language,
+        variant=variant,
+        content=content,
+        compliance_score=content["scores"]["comp"],
+        cost_cny=float(content.get("cost_cny") or 0.0),
+        latency_ms=int(content.get("latency_ms") or 0),
+    )
+    db.add(generation)
+    db.commit()
+    db.refresh(generation)
+    return generation
+
+
 @router.post(
     "/products/{product_id}/generate",
     response_model=GenerationOut,
@@ -521,35 +562,86 @@ def generate_listing(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    return _create_generation(db, product, payload.platform, payload.language, payload.variant)
 
+
+@router.post(
+    "/products/{product_id}/generations/batch",
+    response_model=BatchGenerationOut,
+)
+def generate_batch(
+    product_id: str,
+    payload: BatchGenerateRequest,
+    db: Session = Depends(get_db),
+) -> BatchGenerationOut:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
     attributes = product.attributes or {}
     if not isinstance(attributes, dict) or "items" not in attributes:
         raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
 
-    sources, rag = retrieve_for_product(product, db=db)
-    content = build_listing(
-        product,
-        payload.platform,
-        payload.language,
-        payload.variant,
-        sources=sources or None,
-        rag=rag,
-    )
-    generation = Generation(
-        id=str(uuid4()),
-        product_id=product.id,
-        platform=payload.platform,
-        language=payload.language,
-        variant=payload.variant,
-        content=content,
-        compliance_score=content["scores"]["comp"],
-        cost_cny=float(content.get("cost_cny") or 0.0),
-        latency_ms=int(content.get("latency_ms") or 0),
-    )
-    db.add(generation)
-    db.commit()
-    db.refresh(generation)
-    return generation
+    combos = [
+        (platform, language)
+        for platform in ("tiktok", "shopee", "lazada")
+        for language in ("en", "id", "th", "zh")
+    ]
+
+    def work(platform: str, language: str) -> str:
+        worker_db = SessionLocal()
+        try:
+            worker_product = worker_db.get(Product, product_id)
+            if worker_product is None:
+                raise RuntimeError("样衣不存在")
+            if not payload.force:
+                existing = (
+                    worker_db.query(Generation)
+                    .filter(
+                        Generation.product_id == product_id,
+                        Generation.platform == platform,
+                        Generation.language == language,
+                        Generation.variant == "stable",
+                    )
+                    .order_by(Generation.created_at.desc())
+                    .first()
+                )
+                if existing is not None:
+                    return existing.id
+            generation = _create_generation(worker_db, worker_product, platform, language, "stable")
+            return generation.id
+        finally:
+            worker_db.close()
+
+    ids: list[str] = []
+    errors: list[BatchGenerationError] = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {
+            pool.submit(work, platform, language): (platform, language)
+            for platform, language in combos
+        }
+        for future in as_completed(futures):
+            platform, language = futures[future]
+            try:
+                ids.append(future.result())
+            except Exception as exc:  # noqa: BLE001
+                errors.append(
+                    BatchGenerationError(
+                        platform=platform,
+                        language=language,
+                        message=str(exc) or "生成失败",
+                    )
+                )
+
+    items_by_id = {
+        item.id: item
+        for item in db.query(Generation).filter(Generation.id.in_(ids)).all()
+    } if ids else {}
+    ordered = [
+        items_by_id[generation_id]
+        for generation_id in ids
+        if generation_id in items_by_id
+    ]
+    return BatchGenerationOut(items=ordered, errors=errors)
 
 
 @router.get("/products/{product_id}/generations", response_model=list[GenerationOut])
