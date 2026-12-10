@@ -39,6 +39,22 @@ const LEVEL_STYLE: Record<
   },
 };
 
+const REPLACE_SUMMARY: Record<string, Array<[string, string]>> = {
+  CLAIM_EFFICACY: [
+    ["push-up / 聚拢", "supportive fit"],
+    ["lift / lifting", "support / supporting"],
+  ],
+  ABSOLUTE: [
+    ["Best seller", "Top-rated"],
+    ["No.1", "Top-rated"],
+    ["100%", "high coverage"],
+  ],
+  PROMO: [
+    ["Last chance:", "删除"],
+    ["30% off", "limited-time offer"],
+  ],
+};
+
 const FIX_LABEL: Record<string, string> = {
   COMPOSITION: "补充成分/洗护",
   CLAIM_EFFICACY: "改为 supportive fit",
@@ -103,6 +119,11 @@ function ComplianceView() {
     care: string;
   } | null>(null);
   const [compositionError, setCompositionError] = useState<string | null>(null);
+  const [fixDialog, setFixDialog] = useState<{
+    check: ComplianceCheck;
+    text: string;
+  } | null>(null);
+  const [fixDialogError, setFixDialogError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +176,7 @@ function ComplianceView() {
             message:
               check.rule_id === "COMPOSITION"
                 ? "已补入成分与洗护，请按洗标核对百分比。"
-                : `已修正：${check.suggestion}`,
+                : "已按上方建议修正，请同步预览。"
           }
         : check,
     );
@@ -166,6 +187,60 @@ function ComplianceView() {
   const score = Math.max(0, 100 - warnings * 6 - highs * 15);
   const exportAllowed = warnings === 0 && highs === 0;
   const pending = warnings + highs;
+
+  function openFixDialog(check: ComplianceCheck) {
+    const text =
+      check.rule_id === "SIZE_CHART"
+        ? "Size note: Asian sizing — measure your underbust and bust against the size chart before ordering."
+        : check.rule_id === "ORIGIN"
+          ? "Made in Puning, Guangdong, China."
+          : "";
+    setFixDialogError(null);
+    setFixDialog({ check, text });
+  }
+
+  function saveFixDialog() {
+    if (!fixDialog) return;
+    const { check, text } = fixDialog;
+    if (check.rule_id === "SIZE_CHART") {
+      const value = text.trim();
+      if (!/measure|测量|size/i.test(value)) {
+        setFixDialogError("请保留测量方式，例如 measure your underbust and bust。");
+        return;
+      }
+      setContent((current) => {
+        if (!current) return current;
+        const next = cloneContent(current);
+        if (!next.description.includes(value)) {
+          next.description += `\n\n${value}`;
+        }
+        return next;
+      });
+      setFixed((current) => new Set(current).add(check.rule_id));
+      setFixDialog(null);
+      return;
+    }
+    if (check.rule_id === "ORIGIN") {
+      const value = text.trim();
+      if (!/made in|china|puning|原产地/i.test(value)) {
+        setFixDialogError("请填写可核验的原产地/进口商信息。");
+        return;
+      }
+      setContent((current) => {
+        if (!current) return current;
+        const next = cloneContent(current);
+        if (!next.description.includes(value)) {
+          next.description += `\n\n${value}`;
+        }
+        return next;
+      });
+      setFixed((current) => new Set(current).add(check.rule_id));
+      setFixDialog(null);
+      return;
+    }
+    applyFix(check);
+    setFixDialog(null);
+  }
 
   function openCompositionFix() {
     if (!content) return;
@@ -519,7 +594,7 @@ function ComplianceView() {
                         {check.level === "warn" ? (
                           <button
                             className="rounded-lg bg-[#c8912f] px-3 py-1.5 text-[10px] font-semibold text-white transition hover:bg-[#a9771f]"
-                            onClick={() => applyFix(check)}
+                            onClick={() => openFixDialog(check)}
                             type="button"
                           >
                             {FIX_LABEL[check.rule_id] ?? "一键修正"}
@@ -528,7 +603,11 @@ function ComplianceView() {
                           check.rule_id === "COMPOSITION" ? (
                             <button
                               className="rounded-lg bg-[#b3412f] px-3 py-1.5 text-[10px] font-semibold text-white transition hover:bg-[#943426]"
-                              onClick={openCompositionFix}
+                              onClick={() =>
+                                check.rule_id === "COMPOSITION"
+                                  ? openCompositionFix()
+                                  : openFixDialog(check)
+                              }
                               type="button"
                             >
                               编辑成分/洗护
@@ -649,6 +728,99 @@ function ComplianceView() {
                 type="button"
               >
                 保存并重算
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {fixDialog ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1b21]/40 px-4"
+          onClick={() => setFixDialog(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold">{fixDialog.check.category}</h2>
+                <p className="mt-1 text-xs text-[#5b6b6b]">
+                  {fixDialog.check.rule_id === "SIZE_CHART" ||
+                  fixDialog.check.rule_id === "ORIGIN"
+                    ? "可以修改下面的补充内容；保存后才会计入合规分。"
+                    : "确认要应用这组替换；确认后才会计入合规分。"}
+                </p>
+              </div>
+              <button
+                className="text-xs text-[#5b6b6b] hover:text-[#1f2a2a]"
+                onClick={() => setFixDialog(null)}
+                type="button"
+              >
+                关闭
+              </button>
+            </div>
+
+            {fixDialogError ? (
+              <p className="mt-4 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+                {fixDialogError}
+              </p>
+            ) : null}
+
+            {fixDialog.check.rule_id === "SIZE_CHART" ||
+            fixDialog.check.rule_id === "ORIGIN" ? (
+              <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+                补充内容
+                <textarea
+                  className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
+                  onChange={(event) =>
+                    setFixDialog((current) =>
+                      current ? { ...current, text: event.target.value } : current,
+                    )
+                  }
+                  rows={3}
+                  value={fixDialog.text}
+                />
+              </label>
+            ) : (
+              <div className="mt-4 space-y-2 rounded-xl border border-[#eef2f0] bg-[#f7faf9] p-3">
+                {(REPLACE_SUMMARY[fixDialog.check.rule_id] ?? []).map(
+                  ([from, to]) => (
+                    <div
+                      className="flex flex-wrap items-center gap-2 text-xs"
+                      key={from}
+                    >
+                      <span className="rounded bg-[#fdf1de] px-2 py-1 text-[#9a6512]">
+                        {from}
+                      </span>
+                      <span className="text-[#9aa8a5]">→</span>
+                      <span className="rounded bg-[#eaf4f0] px-2 py-1 text-[#0f6b5c]">
+                        {to}
+                      </span>
+                    </div>
+                  ),
+                )}
+                <p className="pt-1 text-[10px] text-[#5b6b6b]">
+                  替换会作用于标题、描述、卖点和关键词；不会改动尺码、成分等商品事实。
+                </p>
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                className="rounded-lg border border-[#d9e2e0] px-4 py-2 text-xs text-[#5b6b6b]"
+                onClick={() => setFixDialog(null)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d]"
+                onClick={saveFixDialog}
+                type="button"
+              >
+                确认修改
               </button>
             </div>
           </div>
