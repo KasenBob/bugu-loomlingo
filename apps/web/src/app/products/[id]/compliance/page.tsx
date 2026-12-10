@@ -147,7 +147,10 @@ function ComplianceView() {
         ? {
             ...check,
             level: "pass",
-            message: `已修正：${check.suggestion}`,
+            message:
+              check.rule_id === "COMPOSITION"
+                ? "已补入成分与洗护，请按洗标核对百分比。"
+                : `已修正：${check.suggestion}`,
           }
         : check,
     );
