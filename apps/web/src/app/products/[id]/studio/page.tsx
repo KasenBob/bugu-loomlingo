@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   checkCompliance,
-  generateBatch,
+  generateListing,
   getProduct,
+  listGenerations,
   type ComplianceResult,
   type Generation,
   type Product,
@@ -78,8 +79,8 @@ function StudioView() {
   const [language, setLanguage] = useState<Language>("en");
   const [variant, setVariant] = useState<Variant>("stable");
   const [generations, setGenerations] = useState<Record<string, Generation>>({});
-  const [batchLoading, setBatchLoading] = useState(false);
-  const [batchError, setBatchError] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [loadingProduct, setLoadingProduct] = useState(true);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -88,20 +89,26 @@ function StudioView() {
 
   const comboKey = `${platform}:${language}`;
   const generation = generations[comboKey] ?? null;
-  const generating = Boolean(
-    product && product.status === "confirmed" && batchLoading && !generation,
-  );
 
   useEffect(() => {
     let cancelled = false;
-    getProduct(id)
-      .then((data) => {
+    Promise.all([getProduct(id), listGenerations(id)])
+      .then(([data, items]) => {
         if (cancelled) return;
         if (data.status !== "confirmed") {
           router.replace(`/products/${id}`);
           return;
         }
         setProduct(data);
+        const map: Record<string, Generation> = {};
+        for (const item of [...items].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+        )) {
+          if (item.variant === "stable") {
+            map[`${item.platform}:${item.language}`] = item;
+          }
+        }
+        setGenerations(map);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -119,49 +126,30 @@ function StudioView() {
     };
   }, [id, router]);
 
-  const runBatch = useCallback(
-    async (force: boolean) => {
-      if (!product || product.status !== "confirmed") return;
-      setBatchLoading(true);
-      setBatchError("");
-      setGenerateProgress(6);
-      const timer = window.setInterval(() => {
-        setGenerateProgress((value) => Math.min(94, Math.max(6, value) + 2));
-      }, 700);
-      try {
-        const result = await generateBatch(product.id, force);
-        const map: Record<string, Generation> = {};
-        for (const item of result.items) {
-          if (item.variant === "stable") {
-            map[`${item.platform}:${item.language}`] = item;
-          }
-        }
-        setGenerations(map);
-        if (result.errors.length) {
-          setBatchError(
-            `部分版本生成失败：${result.errors
-              .map((item) => `${item.platform}/${item.language}`)
-              .join("、")}`,
-          );
-        }
-      } catch (err: unknown) {
-        setBatchError(err instanceof Error ? err.message : "批量生成失败");
-      } finally {
-        window.clearInterval(timer);
-        setGenerateProgress(100);
-        setBatchLoading(false);
-      }
-    },
-    [product],
-  );
-
-  useEffect(() => {
-    if (product?.status !== "confirmed") return;
-    const timer = window.setTimeout(() => {
-      void runBatch(false);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [product, runBatch]);
+  async function runGenerate() {
+    if (!product || product.status !== "confirmed" || generating) return;
+    const key = comboKey;
+    setGenerating(true);
+    setActionError("");
+    setGenerateProgress(6);
+    const timer = window.setInterval(() => {
+      setGenerateProgress((value) => Math.min(94, Math.max(6, value) + 3));
+    }, 500);
+    try {
+      const data = await generateListing(product.id, {
+        platform,
+        language,
+        variant: "stable",
+      });
+      setGenerations((current) => ({ ...current, [key]: data }));
+      setGenerateProgress(100);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : "生成失败");
+    } finally {
+      window.clearInterval(timer);
+      setGenerating(false);
+    }
+  }
 
   useEffect(() => {
     if (!generation) return;
@@ -188,7 +176,7 @@ function StudioView() {
   const content = generation?.content;
   const currentCompliance =
     compliance?.generation_id === generation?.id ? compliance : null;
-  const activeError = batchError || (error?.key === "load" ? error.message : null);
+  const activeError = actionError || (error?.key === "load" ? error.message : null);
   const previews = content?.variant_previews?.length
     ? content.variant_previews
     : FALLBACK_PREVIEWS;
@@ -218,7 +206,7 @@ function StudioView() {
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
-      setBatchError("复制失败，请手动选择文本。");
+      setActionError("复制失败，请手动选择文本。");
     }
   }
 
@@ -280,11 +268,11 @@ function StudioView() {
             <>
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
-                disabled={batchLoading}
-                onClick={() => void runBatch(true)}
+                disabled={generating}
+                onClick={() => void runGenerate()}
                 type="button"
               >
-                {batchLoading ? "批量生成中…" : "重新生成"}
+                {generating ? "生成中…" : content ? "重新生成" : "生成文案"}
               </button>
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-50"
@@ -412,6 +400,42 @@ function StudioView() {
                   </div>
                 </div>
               ) : null}
+              {!content && !generating ? (
+                <div className="rounded-xl border border-dashed border-[#cfe0da] bg-[#f7faf9] p-8 text-center">
+                  <p className="text-sm font-semibold text-[#1f2a2a]">
+                    先选平台和语言，再生成文案
+                  </p>
+                  <p className="mt-1 text-xs text-[#5b6b6b]">
+                    当前选择：{PLATFORMS.find((item) => item.id === platform)?.label} ·{" "}
+                    {LANGUAGES.find((item) => item.id === language)?.label}
+                  </p>
+                  <button
+                    className="mt-4 rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-medium text-white hover:bg-[#0c5a4d]"
+                    onClick={() => void runGenerate()}
+                    type="button"
+                  >
+                    生成这一版文案
+                  </button>
+                </div>
+              ) : null}
+              {generating && !content ? (
+                <div className="py-8">
+                  <div className="flex items-center justify-between text-[11px] text-[#5b6b6b]">
+                    <span>{generationStage(generateProgress)}</span>
+                    <span className="font-semibold text-[#0f6b5c]">{generateProgress}%</span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#e1e9e6]">
+                    <div
+                      className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
+                      style={{ width: `${generateProgress}%` }}
+                    />
+                  </div>
+                  <p className="mt-3 text-xs text-[#9aa8a5]">
+                    正在生成 {PLATFORMS.find((item) => item.id === platform)?.label} ·{" "}
+                    {LANGUAGES.find((item) => item.id === language)?.label}
+                  </p>
+                </div>
+              ) : null}
               {content ? (
                 <>
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#eef2f0] pb-5">
@@ -498,27 +522,7 @@ function StudioView() {
                     <p className="mt-5 text-[10px] text-[#0f6b5c]">正在重新生成…</p>
                   ) : null}
                 </>
-              ) : (
-                <div className="space-y-3">
-                  <div className="h-6 w-2/3 animate-pulse rounded bg-[#eef2f0]" />
-                  <div className="h-4 w-full animate-pulse rounded bg-[#eef2f0]" />
-                  <div className="h-4 w-5/6 animate-pulse rounded bg-[#eef2f0]" />
-                  <div className="h-4 w-4/6 animate-pulse rounded bg-[#eef2f0]" />
-                  <div className="pt-4">
-                    <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
-                      <span>{generationStage(generateProgress)}</span>
-                      <span className="font-semibold text-[#0f6b5c]">{generateProgress}%</span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e1e9e6]">
-                      <div
-                        className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
-                        style={{ width: `${generateProgress}%` }}
-                      />
-                    </div>
-                    <p className="mt-2 text-[10px] text-[#9aa8a5]">正在生成第一版内容…</p>
-                  </div>
-                </div>
-              )}
+              ) : null}
             </section>
           </div>
 
