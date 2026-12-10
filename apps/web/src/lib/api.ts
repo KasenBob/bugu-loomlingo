@@ -121,6 +121,17 @@ export function getProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}`);
 }
 
+export function updateProductAttribute(
+  productId: string,
+  key: string,
+  input: { value?: string | string[]; confirm?: boolean },
+) {
+  return request<Product>(`/api/v1/products/${productId}/attributes`, {
+    method: "PATCH",
+    body: JSON.stringify({ key, ...input }),
+  });
+}
+
 export async function deleteProduct(id: string): Promise<void> {
   const headers: HeadersInit = {};
   const token = getToken();

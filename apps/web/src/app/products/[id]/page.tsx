@@ -9,8 +9,11 @@ import { SiteHeader } from "@/components/site-header";
 import {
   API_BASE,
   ATTRIBUTE_LABELS,
+  getAnnotationFields,
   getProduct,
   recognizeProduct,
+  updateProductAttribute,
+  type AnnotationField,
   type AttributeValue,
   type Product,
   type Recognition,
@@ -39,9 +42,48 @@ function confidenceClass(confidence: number) {
   return "bg-[#0f6b5c]";
 }
 
-function AttributeCard({ name, item }: { name: string; item: AttributeValue }) {
+function AttributeCard({
+  name,
+  item,
+  options,
+  onSave,
+  onConfirm,
+}: {
+  name: string;
+  item: AttributeValue;
+  options: string[];
+  onSave: (key: string, value: string | string[]) => Promise<void>;
+  onConfirm: (key: string) => Promise<void>;
+}) {
   const low = item.confidence < 0.8;
   const values = Array.isArray(item.value) ? item.value : [item.value];
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(values.join(" / "));
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    const parts = draft
+      .split(/[\/、,，]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (!parts.length) return;
+    setBusy(true);
+    try {
+      await onSave(name, name === "selling_points" ? parts : parts[0]);
+      setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      await onConfirm(name);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <article
@@ -50,20 +92,42 @@ function AttributeCard({ name, item }: { name: string; item: AttributeValue }) {
       }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0 flex-1">
           <div className="text-[10px] tracking-wide text-[#5b6b6b]">
             {ATTRIBUTE_LABELS[name] ?? name}
           </div>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {values.map((value) => (
-              <span
-                className="rounded-md bg-[#f7faf9] px-2 py-0.5 text-sm font-medium text-[#1f2a2a]"
-                key={value}
-              >
-                {value}
-              </span>
-            ))}
-          </div>
+          {editing ? (
+            <div className="mt-1">
+              <input
+                autoFocus
+                className="w-full rounded-md border border-[#cfe0da] bg-white px-2 py-1.5 text-sm outline-none focus:border-[#0f6b5c]"
+                list={`attr-options-${name}`}
+                onChange={(event) => setDraft(event.target.value)}
+                value={draft}
+              />
+              <datalist id={`attr-options-${name}`}>
+                {options.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+              <p className="mt-1 text-[10px] text-[#9aa8a5]">
+                {name === "selling_points"
+                  ? "多个卖点用 / 分隔，例如：聚拢 / 不勒 / 透气"
+                  : "可直接输入，或从候选中选择"}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {values.map((value) => (
+                <span
+                  className="rounded-md bg-[#f7faf9] px-2 py-0.5 text-sm font-medium text-[#1f2a2a]"
+                  key={value}
+                >
+                  {value}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="text-right">
           <div
@@ -89,6 +153,51 @@ function AttributeCard({ name, item }: { name: string; item: AttributeValue }) {
       <p className="mt-2 text-[10px] leading-5 text-[#9aa8a5]">
         依据：{item.evidence}
       </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {editing ? (
+          <>
+            <button
+              className="rounded-md bg-[#0f6b5c] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-50"
+              disabled={busy}
+              onClick={save}
+              type="button"
+            >
+              {busy ? "保存中…" : "保存"}
+            </button>
+            <button
+              className="rounded-md border border-[#d9e2e0] bg-white px-2.5 py-1 text-[10px] text-[#5b6b6b] disabled:opacity-50"
+              disabled={busy}
+              onClick={() => setEditing(false)}
+              type="button"
+            >
+              取消
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className="rounded-md border border-[#d9e2e0] bg-white px-2.5 py-1 text-[10px] text-[#0f6b5c] hover:border-[#0f6b5c]"
+              onClick={() => {
+                setDraft(values.join(" / "));
+                setEditing(true);
+              }}
+              type="button"
+            >
+              修改
+            </button>
+            {low ? (
+              <button
+                className="rounded-md border border-[#efd3a3] bg-[#fdf1de] px-2.5 py-1 text-[10px] text-[#9a6512] hover:border-[#c8912f] disabled:opacity-50"
+                disabled={busy}
+                onClick={confirm}
+                type="button"
+              >
+                {busy ? "确认中…" : "确认无误"}
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
     </article>
   );
 }
@@ -101,6 +210,8 @@ function ProductView() {
   const [recognizing, setRecognizing] = useState(false);
   const [recognizeProgress, setRecognizeProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [attributeError, setAttributeError] = useState<string | null>(null);
+  const [fields, setFields] = useState<AnnotationField[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,12 +235,44 @@ function ProductView() {
   }, [id]);
 
   useEffect(() => {
+    getAnnotationFields()
+      .then((data) => setFields(data.fields))
+      .catch(() => setFields([]));
+  }, []);
+
+  useEffect(() => {
     if (!recognizing) return;
     const timer = window.setInterval(() => {
       setRecognizeProgress((value) => Math.min(93, value + 3));
     }, 450);
     return () => window.clearInterval(timer);
   }, [recognizing]);
+
+  async function onSaveAttribute(key: string, value: string | string[]) {
+    if (!product) return;
+    setAttributeError(null);
+    try {
+      const updated = await updateProductAttribute(product.id, key, { value });
+      setProduct(updated);
+    } catch (err) {
+      setAttributeError(err instanceof Error ? err.message : "保存失败");
+      throw err;
+    }
+  }
+
+  async function onConfirmAttribute(key: string) {
+    if (!product) return;
+    setAttributeError(null);
+    try {
+      const updated = await updateProductAttribute(product.id, key, {
+        confirm: true,
+      });
+      setProduct(updated);
+    } catch (err) {
+      setAttributeError(err instanceof Error ? err.message : "确认失败");
+      throw err;
+    }
+  }
 
   async function onRecognize() {
     if (!product || recognizing) return;
@@ -223,6 +366,12 @@ function ProductView() {
           </p>
         ) : null}
 
+        {attributeError ? (
+          <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+            {attributeError}
+          </p>
+        ) : null}
+
         {recognizing ? (
           <div className="mb-4 rounded-xl border border-[#d8e6e1] bg-white px-4 py-3">
             <div className="flex items-center justify-between text-xs text-[#5b6b6b]">
@@ -303,7 +452,14 @@ function ProductView() {
             {recognition && ordered.length > 0 ? (
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 {[...ordered, ...extra].map((key) => (
-                  <AttributeCard item={items[key]} key={key} name={key} />
+                  <AttributeCard
+                    item={items[key]}
+                    key={key}
+                    name={key}
+                    onConfirm={onConfirmAttribute}
+                    onSave={onSaveAttribute}
+                    options={fields.find((field) => field.key === key)?.options ?? []}
+                  />
                 ))}
               </div>
             ) : (

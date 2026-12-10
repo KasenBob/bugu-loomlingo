@@ -20,6 +20,7 @@ from app.schemas import (
     AnnotationSave,
     AnnotationStats,
     AnnotationSubmit,
+    AttributeUpdate,
     ComplianceOut,
     ExportRequest,
     GenerateRequest,
@@ -94,6 +95,60 @@ def get_product(product_id: str, db: Session = Depends(get_db)) -> Product:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    return product
+
+
+@router.patch("/products/{product_id}/attributes", response_model=ProductOut)
+def update_product_attribute(
+    product_id: str,
+    payload: AttributeUpdate,
+    db: Session = Depends(get_db),
+) -> Product:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    allowed = {field["key"] for field in ANNOTATION_FIELDS}
+    if payload.key not in allowed:
+        raise HTTPException(status_code=400, detail="不支持的属性字段")
+    if payload.value is None and not payload.confirm:
+        raise HTTPException(status_code=400, detail="需要提供修改值或确认标记")
+
+    attrs = dict(product.attributes or {})
+    items = dict(attrs.get("items") or {})
+    if payload.key not in items:
+        raise HTTPException(status_code=400, detail="该样衣还没有这个属性")
+
+    item = dict(items[payload.key])
+    if payload.value is not None:
+        if isinstance(payload.value, list):
+            values = [str(part).strip() for part in payload.value if str(part).strip()]
+            if not values or len(values) > 12 or any(len(part) > 80 for part in values):
+                raise HTTPException(status_code=422, detail="属性值不合法")
+            item["value"] = values
+        else:
+            text = payload.value.strip()
+            if not text or len(text) > 200:
+                raise HTTPException(status_code=422, detail="属性值不合法")
+            item["value"] = text
+        item["evidence"] = "人工修改"
+    else:
+        item["evidence"] = "人工确认"
+
+    item["confidence"] = 1.0
+    item["source"] = "human"
+    items[payload.key] = item
+    attrs["items"] = items
+    confidences = [
+        float(value.get("confidence", 0))
+        for value in items.values()
+        if isinstance(value, dict)
+    ]
+    if confidences:
+        attrs["overall_confidence"] = round(sum(confidences) / len(confidences), 4)
+    product.attributes = attrs
+    db.commit()
+    db.refresh(product)
     return product
 
 

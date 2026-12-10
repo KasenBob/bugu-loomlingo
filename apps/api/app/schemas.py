@@ -35,6 +35,12 @@ class ProductOut(BaseModel):
     created_at: datetime
 
 
+class AttributeUpdate(BaseModel):
+    key: str = Field(min_length=1, max_length=40)
+    value: str | list[str] | None = None
+    confirm: bool = False
+
+
 class GenerateRequest(BaseModel):
     platform: Literal["tiktok", "shopee"] = "tiktok"
     language: Literal["en", "id", "zh"] = "en"
