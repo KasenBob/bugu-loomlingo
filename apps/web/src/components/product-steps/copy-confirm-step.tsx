@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+} from "react";
 
 import {
   confirmGeneration,
@@ -13,6 +20,11 @@ type Props = {
   generation: Generation;
   onConfirmed: () => void;
   onBlocked: (message: string) => void;
+  onBusyChange?: (busy: boolean) => void;
+};
+
+export type CopyConfirmHandle = {
+  confirm: () => void;
 };
 
 type FieldKey = "title" | "bullets" | "description" | "keywords" | "size" | "fabric" | "care";
@@ -63,10 +75,14 @@ function translationSource(fields: ReturnType<typeof textOf>): Record<Translatab
   };
 }
 
-export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: Props) {
-  const [busy, setBusy] = useState(false);
+const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfirmStep(
+  { generation, onConfirmed, onBlocked, onBusyChange },
+  ref,
+) {
   const [translating, setTranslating] = useState(false);
+  const [translationProgress, setTranslationProgress] = useState(0);
   const [translationError, setTranslationError] = useState("");
+  const [translationPartial, setTranslationPartial] = useState("");
   const [translations, setTranslations] = useState<{
     original: TranslationMap;
     current: TranslationMap;
@@ -110,6 +126,8 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
         if (!active) return null;
         setTranslating(true);
         setTranslationError("");
+        setTranslationPartial("");
+        setTranslationProgress(0);
         return translateBatch(unique, "zh");
       })
       .then((result) => {
@@ -126,6 +144,12 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
           original: mapOf(originalSource),
           current: mapOf(currentSource),
         });
+        const failed = result.failed ?? result.translations.filter((item) => !item).length;
+        if (failed >= unique.length) {
+          setTranslationError("中文翻译暂不可用，请稍后重试");
+        } else if (failed > 0) {
+          setTranslationPartial(`有 ${failed} 条翻译失败，未翻译字段以“—”显示，可稍后重试。`);
+        }
       })
       .catch((err: unknown) => {
         if (active) {
@@ -146,6 +170,17 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
       ? { original: translationSource(original), current: translationSource(current) }
       : translations;
   const showTranslating = generation.language !== "zh" && translating;
+
+  useEffect(() => {
+    if (!translating) return;
+    const timer = setInterval(() => {
+      setTranslationProgress((current) => {
+        if (current >= 90) return 90;
+        return Math.min(90, current + Math.max(2, Math.round((90 - current) / 8)));
+      });
+    }, 320);
+    return () => clearInterval(timer);
+  }, [translating]);
 
   function translationBlock(title: string, map: TranslationMap) {
     return (
@@ -170,17 +205,19 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
     );
   }
 
-  async function handleConfirm() {
-    setBusy(true);
+  const handleConfirm = useCallback(async () => {
+    onBusyChange?.(true);
     try {
       await confirmGeneration(generation.id);
       onConfirmed();
     } catch (err: unknown) {
       onBlocked(err instanceof Error ? err.message : "确认文案失败");
     } finally {
-      setBusy(false);
+      onBusyChange?.(false);
     }
-  }
+  }, [generation.id, onBusyChange, onConfirmed, onBlocked]);
+
+  useImperativeHandle(ref, () => ({ confirm: handleConfirm }), [handleConfirm]);
 
   const field = (key: FieldKey, value: string | string[], isList = false) => (
     <div
@@ -230,6 +267,27 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
           </p>
         )}
       </div>
+
+      {translationPartial ? (
+        <div className="rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-2.5 text-xs text-[#8a5a16]">
+          {translationPartial}
+        </div>
+      ) : null}
+
+      {showTranslating ? (
+        <div className="rounded-2xl border border-[#e1e9e6] bg-white px-5 py-3">
+          <div className="flex items-center justify-between text-xs text-[#5b6b6b]">
+            <span>正在翻译中英文案…</span>
+            <span className="tabular-nums text-[#0f6b5c]">{translationProgress}%</span>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eaf1ef]">
+            <div
+              className="h-full rounded-full bg-[#0f6b5c] transition-all duration-300"
+              style={{ width: `${translationProgress}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
@@ -307,19 +365,8 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
         </section>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e1e9e6] bg-white px-5 py-4">
-        <p className="text-xs leading-5 text-[#8a9a9a]">
-          确认后本版文案锁定，直接进入套图；如需改字，请在合规页修改后重新确认。
-        </p>
-        <button
-          className="rounded-lg bg-[#0f6b5c] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-40"
-          disabled={busy}
-          onClick={handleConfirm}
-          type="button"
-        >
-          {busy ? "正在确认…" : "确认文案，直接进入套图"}
-        </button>
-      </div>
     </div>
   );
-}
+});
+
+export default CopyConfirmStep;

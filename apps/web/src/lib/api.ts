@@ -722,6 +722,7 @@ export type TranslateBatchResult = {
   target_language: string;
   model: string;
   mock: boolean;
+  failed?: number;
 };
 
 export function translateBatch(texts: string[], targetLanguage = "zh") {

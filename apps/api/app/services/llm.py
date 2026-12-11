@@ -316,14 +316,24 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
         "temperature": 0.0,
         "max_tokens": 800,
     }
-    try:
-        payload = _post(body, settings)
-        translated = _message_content(payload).strip()
-    except Exception as exc:
-        raise CopyGenerationError(f"翻译失败：{exc}") from exc
+    translated = ""
+    last_error = ""
+    for attempt in range(2):
+        try:
+            body["max_tokens"] = 1200
+            payload = _post(body, settings)
+            translated = _message_content(payload).strip()
+            if translated:
+                break
+            last_error = "模型返回内容为空"
+        except Exception as exc:
+            last_error = str(exc)
+            translated = ""
+        if attempt == 0:
+            logger.warning("translation empty/error, retrying: %s", last_error)
 
     if not translated:
-        raise CopyGenerationError("翻译结果为空")
+        raise CopyGenerationError(f"翻译失败：{last_error or '模型返回内容为空'}")
     if target_language in {"en", "id"} and _CJK.search(translated):
         raise CopyGenerationError("翻译结果仍含中文，请调整原文后重试")
     return translated, settings.deepseek_model

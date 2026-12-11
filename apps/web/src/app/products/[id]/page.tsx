@@ -1,12 +1,14 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import { ProductStepBar } from "@/components/product-step-bar";
 import { SiteHeader } from "@/components/site-header";
 import ComplianceStep from "@/components/product-steps/compliance-step";
-import CopyConfirmStep from "@/components/product-steps/copy-confirm-step";
+import CopyConfirmStep, {
+  type CopyConfirmHandle,
+} from "@/components/product-steps/copy-confirm-step";
 import GalleryStep from "@/components/product-steps/gallery-step";
 import RecognizeAttributesStep from "@/components/product-steps/recognize-attributes-step";
 import StudioStep from "@/components/product-steps/studio-step";
@@ -45,6 +47,8 @@ function ProductWizard() {
   const [loadError, setLoadError] = useState("");
   const [banner, setBanner] = useState("");
   const [confirmedJump, setConfirmedJump] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmRef = useRef<CopyConfirmHandle | null>(null);
 
   const refresh = useCallback(async () => {
     const [nextProduct, nextWorkflow, nextGenerations] = await Promise.all([
@@ -207,6 +211,7 @@ function ProductWizard() {
     activeStep < maxStep
       ? workflow.steps.find((item) => item.step === activeStep + 1) ?? null
       : null;
+  const isCopyConfirmStep = activeStep === 5;
   const lockedNext =
     maxStep < workflow.steps.length
       ? workflow.steps.find((item) => item.step === maxStep + 1) ?? null
@@ -254,8 +259,10 @@ function ProductWizard() {
           ) : activeStep === 5 ? (
             selectedGeneration ? (
               <CopyConfirmStep
+                ref={confirmRef}
                 generation={selectedGeneration}
                 onBlocked={handleBlocked}
+                onBusyChange={setConfirming}
                 onConfirmed={() => {
                   setConfirmedJump(true);
                   router.push(`/products/${id}?step=6`, { scroll: false });
@@ -305,15 +312,25 @@ function ProductWizard() {
           </div>
           <button
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={!nextStep}
-            onClick={() => goTo(activeStep + 1)}
+            disabled={isCopyConfirmStep ? confirming : !nextStep}
+            onClick={() => {
+              if (isCopyConfirmStep) {
+                confirmRef.current?.confirm();
+                return;
+              }
+              goTo(activeStep + 1);
+            }}
             type="button"
           >
-            {nextStep
-              ? `下一步：${stepTitle(activeStep + 1)}`
-              : lockedNext
-                ? "下一步（待解锁）"
-                : "已完成"}
+            {isCopyConfirmStep
+              ? confirming
+                ? "正在确认…"
+                : "下一步：套图与导出"
+              : nextStep
+                ? `下一步：${stepTitle(activeStep + 1)}`
+                : lockedNext
+                  ? "下一步（待解锁）"
+                  : "已完成"}
           </button>
         </div>
       </section>

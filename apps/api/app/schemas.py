@@ -268,3 +268,4 @@ class TranslateBatchOut(BaseModel):
     target_language: str
     model: str
     mock: bool = False
+    failed: int = 0

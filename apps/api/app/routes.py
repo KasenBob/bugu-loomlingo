@@ -99,21 +99,21 @@ def _validate_image(content: bytes) -> None:
 
 @router.post("/translate/batch", response_model=TranslateBatchOut)
 def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
-    try:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            translations = list(
-                pool.map(
-                    lambda text: translate_text(text, payload.target_language)[0],
-                    payload.texts,
-                )
-            )
-    except CopyGenerationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    def translate_one(text: str) -> str:
+        try:
+            return translate_text(text, payload.target_language)[0]
+        except CopyGenerationError:
+            return ""
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        translations = list(pool.map(translate_one, payload.texts))
+    failed = sum(1 for item in translations if not item)
     return TranslateBatchOut(
         translations=translations,
         target_language=payload.target_language,
         model="batch",
         mock=False,
+        failed=failed,
     )
 
 
