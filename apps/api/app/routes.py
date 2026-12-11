@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from io import BytesIO
@@ -9,7 +10,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from PIL import Image
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -30,6 +31,7 @@ from app.schemas import (
     BatchGenerationError,
     BatchGenerationOut,
     ComplianceCheck,
+    ComplianceCommit,
     ComplianceOut,
     ContentUpdate,
     ExportRequest,
@@ -40,7 +42,10 @@ from app.schemas import (
     ProductCreate,
     ProductImageOut,
     ProductOut,
+    ProductWorkflowOut,
     SizeChartUpdate,
+    TranslateBatchOut,
+    TranslateBatchRequest,
     TranslateOut,
     TranslateRequest,
     UploadOut,
@@ -54,7 +59,12 @@ from app.services.annotation import (
     upsert_annotation,
     validate_for_submit,
 )
-from app.services.compliance_llm import RULE_SPECS, assess_compliance, assess_single
+from app.services.compliance_llm import (
+    RULE_SPECS,
+    RULES_VERSION,
+    assess_compliance,
+    assess_single,
+)
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
@@ -63,6 +73,7 @@ from app.services.llm import CopyGenerationError, translate_text
 from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
+from app.services.workflow import build_product_workflow, generation_ready_error
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +95,26 @@ def _validate_image(content: bytes) -> None:
         raise HTTPException(status_code=400, detail="文件内容不是有效图片") from exc
     if width * height > MAX_IMAGE_PIXELS:
         raise HTTPException(status_code=400, detail="图片像素过大，请压缩后再上传")
+
+
+@router.post("/translate/batch", response_model=TranslateBatchOut)
+def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            translations = list(
+                pool.map(
+                    lambda text: translate_text(text, payload.target_language)[0],
+                    payload.texts,
+                )
+            )
+    except CopyGenerationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return TranslateBatchOut(
+        translations=translations,
+        target_language=payload.target_language,
+        model="batch",
+        mock=False,
+    )
 
 
 @router.post("/translate", response_model=TranslateOut)
@@ -225,7 +256,7 @@ def generate_image_set(
         )
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成宣传内容")
-    content = payload.content if payload and payload.content else generation.content
+    content = generation.content
     snapshot = Generation(
         id=generation.id,
         product_id=generation.product_id,
@@ -238,16 +269,17 @@ def generate_image_set(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    check = assess_compliance(snapshot)
-    if not check["export_allowed"]:
+    # 套图只使用确认后的文案；合规已在第 4 步完成，这里不再二次判定。
+    if (generation.compliance_score or 0) < 100:
         raise HTTPException(
             status_code=409,
             detail={
-                "message": "合规未通过，不能生成套图；请先修正风险项。",
-                "score": check["score"],
-                "counts": check["counts"],
+                "message": "合规未通过，不能生成套图；请先修正风险项并确认文案。",
+                "score": generation.compliance_score or 0,
             },
         )
+    if generation.content_confirmed_at is None:
+        raise HTTPException(status_code=409, detail="请先确认对外文案")
 
     # Serialize concurrent regenerations of the same product: otherwise two
     # requests can both keep their own generated rows and leave a duplicate set.
@@ -435,6 +467,17 @@ def get_product(product_id: str, db: Session = Depends(get_db)) -> Product:
     return product
 
 
+@router.get("/products/{product_id}/workflow", response_model=ProductWorkflowOut)
+def get_product_workflow(
+    product_id: str,
+    db: Session = Depends(get_db),
+) -> ProductWorkflowOut:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    return build_product_workflow(db, product)
+
+
 @router.patch("/products/{product_id}/attributes", response_model=ProductOut)
 def update_product_attribute(
     product_id: str,
@@ -602,6 +645,9 @@ def _create_generation(
     language: str,
     variant: str = "stable",
 ) -> Generation:
+    reason = generation_ready_error(product)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
     attributes = product.attributes or {}
     if not isinstance(attributes, dict) or "items" not in attributes:
         raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
@@ -622,6 +668,7 @@ def _create_generation(
         language=language,
         variant=variant,
         content=content,
+        original_content=content,
         compliance_score=content["scores"]["comp"],
         cost_cny=float(content.get("cost_cny") or 0.0),
         latency_ms=int(content.get("latency_ms") or 0),
@@ -670,6 +717,9 @@ def generate_listing(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    reason = generation_ready_error(product)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
     if payload.language != "zh":
         try:
             _create_chinese_original(db, product, payload.platform, payload.variant)
@@ -692,9 +742,9 @@ def generate_batch(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    attributes = product.attributes or {}
-    if not isinstance(attributes, dict) or "items" not in attributes:
-        raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
+    reason = generation_ready_error(product)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
 
     combos = [
         (platform, language)
@@ -819,6 +869,24 @@ def update_generation_content(
     return generation
 
 
+@router.post("/generations/{generation_id}/confirm", response_model=GenerationOut)
+def confirm_generation_content(
+    generation_id: str,
+    db: Session = Depends(get_db),
+) -> Generation:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    if (generation.compliance_score or 0) < 100:
+        raise HTTPException(status_code=409, detail="合规未通过，不能确认文案")
+    if generation.original_content is None:
+        generation.original_content = generation.content
+    generation.content_confirmed_at = func.now()
+    db.commit()
+    db.refresh(generation)
+    return generation
+
+
 @router.post("/generations/{generation_id}/compliance", response_model=ComplianceOut)
 def check_generation(
     generation_id: str,
@@ -826,13 +894,44 @@ def check_generation(
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
+        raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
 
     result = assess_compliance(generation)
     generation.compliance_score = result["score"]
     db.commit()
     db.refresh(generation)
     return result
+
+
+@router.post("/generations/{generation_id}/compliance/commit", response_model=ComplianceOut)
+def commit_generation_compliance(
+    generation_id: str,
+    payload: ComplianceCommit,
+    db: Session = Depends(get_db),
+) -> dict:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
+    expected = {item["rule_id"] for item in RULE_SPECS}
+    received = {item.rule_id for item in payload.checks}
+    if received != expected:
+        raise HTTPException(status_code=422, detail="合规检查项不完整，请重新检查")
+    counts = {"pass": 0, "warn": 0, "high": 0}
+    for item in payload.checks:
+        counts[item.level] += 1
+    score = max(0, 100 - counts["warn"] * 6 - counts["high"] * 15)
+    generation.compliance_score = score
+    db.commit()
+    db.refresh(generation)
+    return {
+        "generation_id": generation.id,
+        "score": score,
+        "export_allowed": counts["warn"] == 0 and counts["high"] == 0,
+        "counts": counts,
+        "checks": payload.checks,
+        "rules_version": RULES_VERSION,
+        "checked_at": datetime.now(UTC),
+    }
 
 
 @router.post("/generations/{generation_id}/compliance/{rule_id}", response_model=ComplianceCheck)
@@ -843,7 +942,7 @@ def check_generation_item(
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
+        raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
     if rule_id not in {item["rule_id"] for item in RULE_SPECS}:
         raise HTTPException(status_code=404, detail="合规规则不存在")
     return assess_single(generation, rule_id)

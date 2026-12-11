@@ -1,0 +1,1024 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
+
+import { ProductNav } from "@/components/product-nav";
+import {
+  ApiError,
+  checkCompliance,
+  checkComplianceItem,
+  commitCompliance,
+  exportGeneration,
+  getProduct,
+  listGenerations,
+  saveGenerationContent,
+  translateText,
+  type ComplianceCheck,
+  type ComplianceResult,
+  type Generation,
+  type GenerationContent,
+  type Product,
+} from "@/lib/api";
+import {
+  getSelectedGenerationId,
+  setSelectedGenerationId,
+} from "@/lib/selected-generation";
+
+const LEVEL_STYLE: Record<
+  ComplianceCheck["level"],
+  { dot: string; badge: string; label: string }
+> = {
+  pass: {
+    dot: "bg-[#0f6b5c]",
+    badge: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]",
+    label: "通过",
+  },
+  warn: {
+    dot: "bg-[#c8912f]",
+    badge: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]",
+    label: "需修改",
+  },
+  high: {
+    dot: "bg-[#b3412f]",
+    badge: "border-[#ecc5bd] bg-[#fbeae6] text-[#9a2f1f]",
+    label: "高风险",
+  },
+};
+
+function cloneContent(content: GenerationContent): GenerationContent {
+  return JSON.parse(JSON.stringify(content)) as GenerationContent;
+}
+
+const FABRIC_TERMS: Array<[RegExp, string]> = [
+  [/锦纶/g, "Nylon"],
+  [/氨纶/g, "Spandex"],
+  [/涤纶/g, "Polyester"],
+  [/莫代尔/g, "Modal"],
+  [/莱赛尔/g, "Lyocell"],
+  [/棉/g, "Cotton"],
+];
+
+function productFabric(product: Product | null): string | null {
+  const attributes = product?.attributes as
+    | { items?: Record<string, { value?: unknown }> }
+    | undefined;
+  const value = attributes?.items?.fabric?.value;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(String).join(" / ");
+  return null;
+}
+
+function fabricForFix(
+  product: Product | null,
+  current: GenerationContent,
+): string {
+  const raw = productFabric(product);
+  if (raw && raw.includes("%")) {
+    return FABRIC_TERMS.reduce(
+      (value, [pattern, replacement]) => value.replace(pattern, replacement),
+      raw,
+    );
+  }
+  if (current.fabric.includes("%")) return current.fabric;
+  return "Nylon 82% / Spandex 18%";
+}
+
+type StepProps = {
+  onRefresh?: () => void;
+  onBlocked?: (message: string) => void;
+};
+
+function ComplianceView({ onRefresh, onBlocked }: StepProps) {
+  const params = useParams<{ id: string }>();
+  const id = params.id;
+
+  const [product, setProduct] = useState<Product | null>(null);
+  const [generation, setGeneration] = useState<Generation | null>(null);
+  const [content, setContent] = useState<GenerationContent | null>(null);
+  const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
+  const [savingFix, setSavingFix] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [checkProgress, setCheckProgress] = useState(0);
+  const [checkStage, setCheckStage] = useState("读取文案与尺码表");
+  const checkTimers = useRef<number[]>([]);
+  const checkHideTimer = useRef<number | null>(null);
+  const skipNextCheck = useRef(false);
+
+  function clearCheckTimers() {
+    checkTimers.current.forEach((timer) => window.clearTimeout(timer));
+    checkTimers.current = [];
+    if (checkHideTimer.current) {
+      window.clearTimeout(checkHideTimer.current);
+      checkHideTimer.current = null;
+    }
+  }
+
+  function startProgress(stage: string) {
+    clearCheckTimers();
+    setChecking(true);
+    setCheckProgress(6);
+    setCheckStage(stage);
+    checkTimers.current = [
+      window.setTimeout(() => {
+        setCheckProgress(32);
+        setCheckStage("AI 逐项语义判定");
+      }, 600),
+      window.setTimeout(() => {
+        setCheckProgress(64);
+        setCheckStage("核对尺码/原产地/功效");
+      }, 2400),
+      window.setTimeout(() => {
+        setCheckProgress(88);
+        setCheckStage("汇总风险与修改建议");
+      }, 5000),
+    ];
+  }
+
+  function finishProgress() {
+    clearCheckTimers();
+    setCheckProgress(100);
+    setCheckStage("检查完成");
+    checkHideTimer.current = window.setTimeout(() => {
+      setChecking(false);
+      setCheckProgress(0);
+    }, 500);
+  }
+  const [error, setError] = useState<string | null>(null);
+  const [compositionEditor, setCompositionEditor] = useState<{
+    fabric: string;
+    care: string;
+  } | null>(null);
+  const [compositionError, setCompositionError] = useState<string | null>(null);
+  const [fixDialog, setFixDialog] = useState<{
+    check: ComplianceCheck;
+    text: string;
+  } | null>(null);
+  const [fixDialogError, setFixDialogError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getProduct(id), listGenerations(id)])
+      .then(([nextProduct, generations]) => {
+        if (cancelled) return;
+        const preferredId = getSelectedGenerationId(nextProduct.id);
+        const nextGeneration =
+          generations.find((item) => item.id === preferredId) ??
+          generations[0] ??
+          null;
+        setProduct(nextProduct);
+        setGeneration(nextGeneration);
+        setContent(nextGeneration ? cloneContent(nextGeneration.content) : null);
+        if (nextGeneration) {
+          setSelectedGenerationId(nextProduct.id, nextGeneration.id);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "加载失败");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    if (!generation) return;
+    if (skipNextCheck.current) {
+      skipNextCheck.current = false;
+      return;
+    }
+    let cancelled = false;
+    setChecking(true);
+    setCheckFailed(false);
+    setCheckProgress(6);
+    setCheckStage("读取文案与尺码表");
+    const timers = [
+      window.setTimeout(() => {
+        if (!cancelled) {
+          setCheckProgress(32);
+          setCheckStage("AI 逐项语义判定");
+        }
+      }, 600),
+      window.setTimeout(() => {
+        if (!cancelled) {
+          setCheckProgress(64);
+          setCheckStage("核对尺码/原产地/功效");
+        }
+      }, 2400),
+      window.setTimeout(() => {
+        if (!cancelled) {
+          setCheckProgress(88);
+          setCheckStage("汇总风险与修改建议");
+        }
+      }, 5000),
+    ];
+    checkCompliance(generation.id)
+      .then((result) => {
+        if (!cancelled) {
+          setCheckFailed(false);
+          setCompliance(result);
+          if (result.export_allowed) onRefresh?.();
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          if (err instanceof ApiError && err.status === 409) {
+            onBlocked?.(err.message);
+          }
+          setCheckFailed(true);
+          setError(err instanceof Error ? err.message : "合规检查失败");
+        }
+      })
+      .finally(() => {
+        if (cancelled) return;
+        timers.forEach((timer) => window.clearTimeout(timer));
+        setCheckProgress(100);
+        setCheckStage("检查完成");
+        checkHideTimer.current = window.setTimeout(() => {
+          setChecking(false);
+          setCheckProgress(0);
+        }, 500);
+      });
+    return () => {
+      cancelled = true;
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [generation, onRefresh, onBlocked]);
+
+  const activeChecks = compliance?.checks ?? [];
+  const warnings = compliance?.counts.warn ?? 0;
+  const highs = compliance?.counts.high ?? 0;
+  const score = compliance?.score ?? 0;
+  const displayScore = compliance ? score : "—";
+  const displayCount = compliance ? activeChecks.length : "—";
+  const exportAllowed = compliance?.export_allowed ?? false;
+
+  const savedContentRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!product || !generation || !content || !exportAllowed) return;
+    window.sessionStorage.setItem(
+      `bugu:compliance:${product.id}`,
+      JSON.stringify({ generationId: generation.id, content }),
+    );
+    if (savedContentRef.current === generation.id) return;
+    savedContentRef.current = generation.id;
+    saveGenerationContent(generation.id, content).catch(() => {
+      savedContentRef.current = null;
+    });
+  }, [content, exportAllowed, generation, product]);
+  const pending = warnings + highs;
+
+  function mergeCheck(prev: ComplianceResult, updated: ComplianceCheck): ComplianceResult {
+    const checks = prev.checks.map((item) =>
+      item.rule_id === updated.rule_id ? updated : item,
+    );
+    const counts = checks.reduce(
+      (acc, item) => {
+        acc[item.level] += 1;
+        return acc;
+      },
+      { pass: 0, warn: 0, high: 0 } as Record<ComplianceCheck["level"], number>,
+    );
+    return {
+      ...prev,
+      checks,
+      counts,
+      score: Math.max(0, 100 - counts.warn * 6 - counts.high * 15),
+      export_allowed: counts.warn === 0 && counts.high === 0,
+      checked_at: new Date().toISOString(),
+    };
+  }
+
+  const CHINESE = /[\u4e00-\u9fff]/;
+
+  function openFixDialog(check: ComplianceCheck) {
+    const text =
+      check.rule_id === "SIZE_CHART"
+        ? "亚洲尺码，购买前请测量下胸围和上胸围。"
+        : check.rule_id === "ORIGIN"
+          ? "中国广东普宁制造。"
+          : check.rule_id === "CLAIM_EFFICACY"
+            ? "舒适承托，日常穿着不勒不闷。"
+            : check.rule_id === "ABSOLUTE"
+              ? "普宁工厂直供，品质稳定。"
+              : check.rule_id === "PROMO"
+                ? "常规款，长期在售。"
+                : "";
+    setFixDialogError(null);
+    setFixDialog({ check, text });
+  }
+
+  async function toTargetLanguage(text: string) {
+    if (!generation || !text.trim()) return text.trim();
+    if (generation.language === "zh" || !CHINESE.test(text)) return text.trim();
+    const result = await translateText(text, generation.language);
+    return result.text.trim();
+  }
+
+  function appendDescription(next: GenerationContent, text: string) {
+    const value = text.trim();
+    if (!value) return;
+    if (!next.description.includes(value)) {
+      next.description += `\n\n${value}`;
+    }
+  }
+
+  function softenClaim(next: GenerationContent) {
+    const soften = (value: string) =>
+      value
+        .replace(/jelly-strip support lifts/gi, "Jelly-strip support holds")
+        .replace(/supportive lift/gi, "supportive fit")
+        .replace(/push[- ]?up/gi, "supportive")
+        .replace(/\blifts\b/gi, "holds")
+        .replace(/\blifting\b/gi, "supporting")
+        .replace(/\blift\b/gi, "support")
+        .replace(/聚拢/g, "舒适承托");
+    next.title = soften(next.title);
+    next.description = soften(next.description);
+    next.bullets = next.bullets.map(soften);
+    next.keywords = next.keywords.map(soften);
+  }
+
+  function removeAbsolute(next: GenerationContent) {
+    const clean = (value: string) =>
+      value
+        .replace(/best seller/gi, "Top-rated")
+        .replace(/no\.?\s*1/gi, "Top-rated")
+        .replace(/100%/g, "high coverage");
+    next.title = clean(next.title);
+    next.description = clean(next.description);
+    next.bullets = next.bullets.map(clean);
+  }
+
+  function removePromo(next: GenerationContent) {
+    const clean = (value: string) =>
+      value
+        .replace(/last chance:\s*/gi, "")
+        .replace(/30% off/gi, "limited-time offer");
+    next.title = clean(next.title);
+    next.description = clean(next.description);
+    next.bullets = next.bullets.map(clean);
+  }
+
+  function applyRuleFix(
+    current: GenerationContent,
+    check: ComplianceCheck,
+    translated: string,
+  ) {
+    const next = cloneContent(current);
+    if (check.rule_id === "CLAIM_EFFICACY") softenClaim(next);
+    if (check.rule_id === "ABSOLUTE") removeAbsolute(next);
+    if (check.rule_id === "PROMO") removePromo(next);
+    appendDescription(next, translated);
+    return next;
+  }
+
+  async function saveFixDialog() {
+    if (!fixDialog || !generation || !content) return;
+    const raw = fixDialog.text.trim();
+    if (!raw) {
+      setFixDialogError("请填写修正内容。");
+      return;
+    }
+    const check = fixDialog.check;
+    setSavingFix(true);
+    setFixDialogError(null);
+    startProgress("翻译修正内容");
+    try {
+      const translated = await toTargetLanguage(raw);
+      const next = applyRuleFix(content, check, translated);
+      const saved = await saveGenerationContent(generation.id, next, false);
+      setCheckStage("只复检本项");
+      skipNextCheck.current = true;
+      setGeneration(saved);
+      setContent(cloneContent(saved.content));
+      const updated = await checkComplianceItem(generation.id, check.rule_id);
+      if (!compliance) throw new Error("合规结果尚未加载，请先重新检查");
+      const merged = mergeCheck(compliance, updated);
+      const committed = await commitCompliance(generation.id, merged.checks);
+      setCompliance(committed);
+      onRefresh?.();
+      if (updated && updated.level !== "pass") {
+        setFixDialogError(`已保存，但该规则仍未通过：${updated.message}`);
+        return;
+      }
+      setFixDialog(null);
+    } catch (err: unknown) {
+      setFixDialogError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      finishProgress();
+      setSavingFix(false);
+    }
+  }
+
+  function openCompositionFix() {
+    if (!content) return;
+    setCompositionError(null);
+    setCompositionEditor({
+      fabric: fabricForFix(product, content),
+      care:
+        content.care.trim() ||
+        "Hand wash cold · Do not bleach · Line dry",
+    });
+  }
+
+  async function saveCompositionFix() {
+    if (!compositionEditor || !generation || !content) return;
+    setSavingFix(true);
+    setCompositionError(null);
+    startProgress("翻译成分与洗护");
+    try {
+      const [fabric, care] = await Promise.all([
+        toTargetLanguage(compositionEditor.fabric),
+        toTargetLanguage(compositionEditor.care),
+      ]);
+      if (!fabric.includes("%")) {
+        setCompositionError("成分需要包含纤维百分比，例如 Nylon 82% / Spandex 18%。");
+        return;
+      }
+      if (!care) {
+        setCompositionError("请填写洗护说明。");
+        return;
+      }
+      const next = cloneContent(content);
+      next.fabric = fabric;
+      next.care = care;
+      const saved = await saveGenerationContent(generation.id, next, false);
+      setCheckStage("只复检本项");
+      skipNextCheck.current = true;
+      setGeneration(saved);
+      setContent(cloneContent(saved.content));
+      const updated = await checkComplianceItem(generation.id, "COMPOSITION");
+      if (!compliance) throw new Error("合规结果尚未加载，请先重新检查");
+      const merged = mergeCheck(compliance, updated);
+      const committed = await commitCompliance(generation.id, merged.checks);
+      setCompliance(committed);
+      onRefresh?.();
+      if (updated && updated.level !== "pass") {
+        setCompositionError(`已保存，但成分/洗护仍未通过：${updated.message}`);
+        return;
+      }
+      setCompositionEditor(null);
+    } catch (err: unknown) {
+      setCompositionError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      finishProgress();
+      setSavingFix(false);
+    }
+  }
+
+  async function recheck() {
+    if (!generation || checking) return;
+    setError("");
+    setCheckFailed(false);
+    startProgress("重新读取文案");
+    try {
+      const result = await checkCompliance(generation.id);
+      setCompliance(result);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 409) {
+        onBlocked?.(err.message);
+      }
+      setCheckFailed(true);
+      setError(err instanceof Error ? err.message : "重新检查失败");
+    } finally {
+      finishProgress();
+    }
+  }
+
+  async function downloadExport() {
+    if (!generation || !content) return;
+    setDownloading(true);
+    try {
+      const blob = await exportGeneration(generation.id, content);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `bugu-export-${generation.id.slice(0, 8)}.zip`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "导出失败");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="text-[#1f2a2a]">
+        <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">
+          正在检查合规…
+        </div>
+      </div>
+    );
+  }
+
+  if (!product || !generation || !content) {
+    return (
+      <div className="text-[#1f2a2a]">
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <p className="text-sm text-[#9a6512]">
+            {error ?? "还没有生成内容，先去内容工厂生成一版 listing。"}
+          </p>
+          <Link
+            className="mt-4 inline-block rounded-xl bg-[#0f6b5c] px-4 py-2 text-sm font-semibold text-white"
+            href={product ? `/products/${product.id}?step=3` : "/upload"}
+          >
+            去内容工厂
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="text-[#1f2a2a]">
+
+      <section className="mx-auto max-w-6xl px-6 py-10">
+        <ProductNav
+          title={product.title}
+          sku={product.sku}
+          status={product.status}
+          actions={
+            <>
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+                disabled={checking}
+                onClick={recheck}
+                type="button"
+              >
+                {checking ? "检查中…" : "重新检查"}
+              </button>
+              {exportAllowed ? (
+                <Link
+                  className="rounded-lg bg-[#c8912f] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#a9751f]"
+                  href={`/products/${product.id}?step=5`}
+                >
+                  生成套图 →
+                </Link>
+              ) : null}
+              {exportAllowed ? (
+                <button
+                  className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d] disabled:opacity-50"
+                  disabled={downloading}
+                  onClick={downloadExport}
+                  type="button"
+                >
+                  {downloading ? "打包中…" : "下载素材包"}
+                </button>
+              ) : (
+                <span
+                  className="rounded-lg border border-[#d9e2e0] bg-[#f2f5f6] px-3 py-1.5 text-xs font-medium text-[#8a9a9a]"
+                  title="当前文案版本未通过合规检查，导出已锁定"
+                >
+                  导出已锁定
+                </span>
+              )}
+            </>
+          }
+        />
+
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-[11px] text-[#8a9a9a]">
+          <span>{generation.platform}</span>
+          <span>·</span>
+          <span>{generation.language}</span>
+          <span>·</span>
+          <span>{generation.variant}</span>
+        </div>
+
+        {checking ? (
+          <div className="mb-4 rounded-xl border border-[#d9e2e0] bg-white px-4 py-3">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#0f6b5c]">{checkStage}</span>
+              <span className="tabular-nums text-[#5b6b6b]">{checkProgress}%</span>
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6eeeb]">
+              <div
+                className="h-full rounded-full bg-[#0f6b5c] transition-all duration-500"
+                style={{ width: `${checkProgress}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+            <span>{error}</span>
+            {checkFailed ? (
+              <button
+                className="rounded-md border border-[#e5c48c] bg-white px-2.5 py-1 text-[11px] font-medium text-[#9a6512] hover:border-[#c8912f]"
+                onClick={recheck}
+                type="button"
+              >
+                重试检查
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
+          <div className="space-y-5">
+            <section className="rounded-2xl border border-[#e1e9e6] bg-white p-6 text-center">
+              <div
+                className="mx-auto flex h-40 w-40 items-center justify-center rounded-full"
+                style={{
+                  background: `conic-gradient(#0f6b5c ${score * 3.6}deg, #e6efec 0deg)`,
+                }}
+              >
+                <div className="flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white">
+                  <span className="text-4xl font-bold tracking-tight">{displayScore}</span>
+                  <span className="mt-1 text-[10px] text-[#5b6b6b]">合规分</span>
+                </div>
+              </div>
+              <h2 className="mt-5 text-base font-semibold">
+                {!compliance
+                  ? checkFailed
+                    ? "检查失败"
+                    : checking
+                      ? "正在检查…"
+                      : "等待检查"
+                  : exportAllowed
+                    ? "可以导出"
+                    : `还有 ${pending} 项待修正`}
+              </h2>
+              <p className="mt-2 text-xs leading-6 text-[#5b6b6b]">
+                {exportAllowed
+                  ? "高风险为 0，待修正为 0，可以进入素材导出。"
+                  : "按右侧提示修正后，分数与预览会同步更新。"}
+              </p>
+              <div className="mt-4 flex items-center justify-center gap-4 border-t border-[#eef2f0] pt-4 text-[10px] text-[#5b6b6b]">
+                <span>人工审核约 30 分钟</span>
+                <span>AI 语义判定</span>
+              </div>
+              <p className="mt-3 text-[10px] text-[#9aa8a5]">
+                示例规则；实际上线以平台最新规则为准。
+              </p>
+            </section>
+
+            <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">规则引擎</h2>
+                <span className="text-[10px] text-[#9aa8a5]">实时</span>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 text-center">
+                <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
+                  <div className="text-xl font-bold text-[#0f6b5c]">{displayCount}</div>
+                  <div className="text-[10px] text-[#5b6b6b]">条规则</div>
+                </div>
+                <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
+                  <div className="text-xl font-bold text-[#0f6b5c]">2</div>
+                  <div className="text-[10px] text-[#5b6b6b]">个平台</div>
+                </div>
+                <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
+                  <div className="text-xl font-bold text-[#0f6b5c]">AI</div>
+                  <div className="text-[10px] text-[#5b6b6b]">检查耗时</div>
+                </div>
+                <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
+                  <div className="text-xl font-bold text-[#c8912f]">
+                    {compliance ? `v${compliance.rules_version}` : "—"}
+                  </div>
+                  <div className="text-[10px] text-[#5b6b6b]">规则版本</div>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#e1e9e6] bg-[#0e1b21] p-6 text-white">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">导出闸门</h2>
+                  <p className="mt-1 text-[10px] text-white/60">
+                    高风险 {compliance ? highs : "—"} · 待修正 {compliance ? warnings : "—"} · 合规分 {displayScore}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-[10px] font-semibold ${
+                    exportAllowed
+                      ? "bg-[#0f6b5c] text-white"
+                      : "bg-white/10 text-white/60"
+                  }`}
+                >
+                  {exportAllowed ? "已通过" : "未通过"}
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-3 gap-2 text-center text-[10px]">
+                <div className="rounded-lg bg-white/10 px-2 py-2">
+                  <div className="text-base font-bold">{compliance ? highs : "—"}</div>
+                  <div className="text-white/50">高风险</div>
+                </div>
+                <div className="rounded-lg bg-white/10 px-2 py-2">
+                  <div className="text-base font-bold">{compliance ? warnings : "—"}</div>
+                  <div className="text-white/50">待修正</div>
+                </div>
+                <div className="rounded-lg bg-white/10 px-2 py-2">
+                  <div className="text-base font-bold">{displayScore}</div>
+                  <div className="text-white/50">合规分</div>
+                </div>
+              </div>
+              <p className="mt-4 text-[10px] leading-5 text-white/50">
+                导出前需通过全部平台规则；高风险项需人工处理。
+              </p>
+            </section>
+          </div>
+
+          <div className="space-y-5">
+            <section className="rounded-2xl border border-[#e1e9e6] bg-white p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold">检查清单</h2>
+                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮编辑；输入中文会自动翻译，保存后只复检当前项。</p>
+                </div>
+                <span className="text-[10px] text-[#9aa8a5]">
+                  {compliance ? new Date(compliance.checked_at).toLocaleString("zh-CN") : ""}
+                </span>
+              </div>
+
+              <div className="mt-4 divide-y divide-[#eef2f0]">
+                {activeChecks.map((check) => {
+                  const style = LEVEL_STYLE[check.level];
+                  return (
+                    <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start" key={check.rule_id}>
+                      <div className="mt-1 flex items-center gap-2 sm:w-36 sm:shrink-0">
+                        <span className={`h-2 w-2 rounded-full ${style.dot}`} />
+                        <span className="text-xs font-semibold">{check.category}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`rounded-full border px-2 py-0.5 text-[9px] ${style.badge}`}>
+                            {style.label}
+                          </span>
+                          <span className="text-[10px] text-[#9aa8a5]">{check.location}</span>
+                        </div>
+                        <p className="mt-1 text-xs leading-6 text-[#1f2a2a]">{check.message}</p>
+                        <p className="mt-0.5 text-[10px] leading-5 text-[#5b6b6b]">{check.suggestion}</p>
+                      </div>
+                      <div className="sm:w-36 sm:shrink-0 sm:text-right">
+                        {check.level !== "pass" ? (
+                          <button
+                            className={`rounded-lg px-3 py-1.5 text-[10px] font-semibold text-white transition ${
+                              check.level === "high"
+                                ? "bg-[#b3412f] hover:bg-[#943426]"
+                                : "bg-[#c8912f] hover:bg-[#a9771f]"
+                            }`}
+                            onClick={() =>
+                              check.rule_id === "COMPOSITION"
+                                ? openCompositionFix()
+                                : openFixDialog(check)
+                            }
+                            type="button"
+                          >
+                            {check.rule_id === "COMPOSITION"
+                              ? "编辑成分/洗护"
+                              : "编辑并翻译"}
+                          </button>
+                        ) : (
+                          <span className="text-sm text-[#0f6b5c]">✓</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#e1e9e6] bg-white p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">同步预览</h2>
+                <span className="text-[10px] text-[#9aa8a5]">修正后即时更新</span>
+              </div>
+              <h3 className="mt-4 text-lg font-bold leading-8">{content.title}</h3>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {content.keywords.map((keyword) => (
+                  <span
+                    className="rounded-md border border-[#e1e9e6] bg-[#f7faf9] px-2 py-0.5 text-[10px] text-[#1f2a2a]"
+                    key={keyword}
+                  >
+                    {keyword}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-3 whitespace-pre-line text-xs leading-6 text-[#5b6b6b]">
+                {content.description}
+              </p>
+              <p className="mt-3 border-t border-[#eef2f0] pt-3 text-[10px] leading-5 text-[#5b6b6b]">
+                成分：{content.fabric} · 洗护：{content.care}
+              </p>
+            </section>
+
+
+          </div>
+        </div>
+      </section>
+
+      {compositionEditor ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1b21]/40 px-4"
+          onClick={() => setCompositionEditor(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold">补充成分与洗护</h2>
+                <p className="mt-1 text-xs leading-5 text-[#5b6b6b]">
+                  可输入中文，保存时自动翻译为 <b>{generation?.language ?? "en"}</b>；请按洗标或检测报告填写。
+                </p>
+              </div>
+              <button
+                className="text-xs text-[#5b6b6b] hover:text-[#1f2a2a]"
+                onClick={() => setCompositionEditor(null)}
+                type="button"
+              >
+                关闭
+              </button>
+            </div>
+
+            {compositionError ? (
+              <p className="mt-4 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+                {compositionError}
+              </p>
+            ) : null}
+            {savingFix ? (
+              <div className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2">
+                <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                  <span>{checkStage}</span>
+                  <span className="tabular-nums">{checkProgress}%</span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#e6eeeb]">
+                  <div
+                    className="h-full rounded-full bg-[#0f6b5c] transition-all duration-500"
+                    style={{ width: `${checkProgress}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+              成分（含百分比）
+              <input
+                className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
+                onChange={(event) =>
+                  setCompositionEditor((current) =>
+                    current ? { ...current, fabric: event.target.value } : current,
+                  )
+                }
+                placeholder="Nylon 82% / Spandex 18%"
+                value={compositionEditor.fabric}
+              />
+            </label>
+
+            <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+              洗护说明
+              <textarea
+                className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
+                onChange={(event) =>
+                  setCompositionEditor((current) =>
+                    current ? { ...current, care: event.target.value } : current,
+                  )
+                }
+                placeholder="Hand wash cold · Do not bleach · Line dry"
+                rows={3}
+                value={compositionEditor.care}
+              />
+            </label>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                className="rounded-lg border border-[#d9e2e0] px-4 py-2 text-xs text-[#5b6b6b]"
+                onClick={() => setCompositionEditor(null)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
+                disabled={savingFix}
+                onClick={saveCompositionFix}
+                type="button"
+              >
+                {savingFix ? "翻译并重检…" : "翻译并保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {fixDialog ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1b21]/40 px-4"
+          onClick={() => setFixDialog(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold">{fixDialog.check.category}</h2>
+                <p className="mt-1 text-xs leading-5 text-[#5b6b6b]">
+                  直接用中文写修正内容即可，保存时会自动翻译为
+                  <span className="mx-1 rounded bg-[#eaf4f0] px-1.5 py-0.5 font-semibold text-[#0f6b5c]">
+                    {generation?.language ?? "en"}
+                  </span>
+                  并重跑合规。
+                </p>
+              </div>
+              <button
+                className="text-xs text-[#5b6b6b] hover:text-[#1f2a2a]"
+                onClick={() => setFixDialog(null)}
+                type="button"
+              >
+                关闭
+              </button>
+            </div>
+
+            {fixDialogError ? (
+              <p className="mt-4 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+                {fixDialogError}
+              </p>
+            ) : null}
+            {savingFix ? (
+              <div className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2">
+                <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                  <span>{checkStage}</span>
+                  <span className="tabular-nums">{checkProgress}%</span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#e6eeeb]">
+                  <div
+                    className="h-full rounded-full bg-[#0f6b5c] transition-all duration-500"
+                    style={{ width: `${checkProgress}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
+              修正内容（可输入中文）
+              <textarea
+                className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm leading-6 outline-none focus:border-[#0f6b5c]"
+                onChange={(event) =>
+                  setFixDialog((current) =>
+                    current ? { ...current, text: event.target.value } : current,
+                  )
+                }
+                placeholder={fixDialog.check.suggestion}
+                rows={4}
+                value={fixDialog.text}
+              />
+            </label>
+            <p className="mt-2 text-[10px] leading-5 text-[#8a9a9a]">
+              保存后会写入当前 listing 并重跑这条规则；若译文仍触发规则，会提示你调整措辞。
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                className="rounded-lg border border-[#d9e2e0] px-4 py-2 text-xs text-[#5b6b6b]"
+                onClick={() => setFixDialog(null)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
+                disabled={savingFix}
+                onClick={saveFixDialog}
+                type="button"
+              >
+                {savingFix ? "翻译并重检…" : "翻译并保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ComplianceFallback() {
+  return (
+    <div className="text-[#1f2a2a]">
+      <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">
+        正在检查合规…
+      </div>
+    </div>
+  );
+}
+
+export default function ComplianceStep(props: StepProps) {
+  return (
+    <Suspense fallback={<ComplianceFallback />}>
+      <ComplianceView {...props} />
+    </Suspense>
+  );
+}

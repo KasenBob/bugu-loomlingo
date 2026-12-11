@@ -119,6 +119,41 @@ export function createProduct(input: { title: string; image_url: string }) {
   });
 }
 
+export type WorkflowStepKey =
+  | "recognize"
+  | "confirm_attributes"
+  | "generate_content"
+  | "compliance"
+  | "assets";
+
+export type WorkflowStep = {
+  step: number;
+  key: WorkflowStepKey | string;
+  title: string;
+  status: "completed" | "current" | "locked";
+  locked: boolean;
+  completed: boolean;
+  blocking_reason: string;
+};
+
+export type ProductWorkflow = {
+  product_id: string;
+  product_status: string;
+  current_step: number;
+  steps: WorkflowStep[];
+  latest_generation_id: string | null;
+  generation_count: number;
+  compliance_score: number | null;
+  images_count: number;
+  blocking_reason: string;
+};
+
+export function getProductWorkflow(productId: string) {
+  return request<ProductWorkflow>(
+    `/api/v1/products/${productId}/workflow`,
+  );
+}
+
 export function listProducts() {
   return request<Product[]>("/api/v1/products");
 }
@@ -238,6 +273,8 @@ export type Generation = {
   language: string;
   variant: string;
   content: GenerationContent;
+  original_content: GenerationContent | null;
+  content_confirmed_at: string | null;
   compliance_score: number | null;
   cost_cny: number | null;
   latency_ms: number | null;
@@ -304,6 +341,12 @@ export async function uploadProductImage(productId: string, file: File) {
 export function deleteProductImage(productId: string, imageId: string) {
   return request<void>(`/api/v1/products/${productId}/images/${imageId}`, {
     method: "DELETE",
+  });
+}
+
+export async function confirmGeneration(generationId: string): Promise<Generation> {
+  return request<Generation>(`/api/v1/generations/${generationId}/confirm`, {
+    method: "POST",
   });
 }
 
@@ -387,6 +430,19 @@ export function checkComplianceItem(generationId: string, ruleId: string) {
   );
 }
 
+
+export function commitCompliance(
+  generationId: string,
+  checks: ComplianceCheck[],
+) {
+  return request<ComplianceResult>(
+    `/api/v1/generations/${generationId}/compliance/commit`,
+    {
+      method: "POST",
+      body: JSON.stringify({ checks }),
+    },
+  );
+}
 
 export async function exportGeneration(
   generationId: string,
@@ -658,5 +714,19 @@ export function translateText(text: string, targetLanguage: string) {
   return request<TranslateResult>(`/api/v1/translate`, {
     method: "POST",
     body: JSON.stringify({ text, target_language: targetLanguage }),
+  });
+}
+
+export type TranslateBatchResult = {
+  translations: string[];
+  target_language: string;
+  model: string;
+  mock: boolean;
+};
+
+export function translateBatch(texts: string[], targetLanguage = "zh") {
+  return request<TranslateBatchResult>(`/api/v1/translate/batch`, {
+    method: "POST",
+    body: JSON.stringify({ texts, target_language: targetLanguage }),
   });
 }

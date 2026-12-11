@@ -8,6 +8,7 @@ not just the service functions.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -50,7 +51,7 @@ def _create_product(client, sku: str | None = None) -> dict:
     return response.json()
 
 
-def _seed_generation(sku: str | None = None) -> tuple[str, str]:
+def _seed_generation(sku: str | None = None, compliance_score: int | None = None) -> tuple[str, str]:
     with SessionLocal() as db:
         product = Product(
             id=str(uuid4()),
@@ -66,18 +67,25 @@ def _seed_generation(sku: str | None = None) -> tuple[str, str]:
             language="en",
             variant="stable",
             content={"title": "Seamless Bra"},
+            compliance_score=compliance_score,
+            content_confirmed_at=(
+                datetime.now(UTC) if compliance_score == 100 else None
+            ),
         )
         db.add_all([product, generation])
         db.commit()
         return product.id, generation.id
 
 
-def _passing_compliance(_generation: Generation) -> dict:
+def _passing_compliance(generation: Generation) -> dict:
     return {
+        "generation_id": generation.id,
         "score": 100,
         "export_allowed": True,
         "counts": {"pass": 1, "warn": 0, "high": 0},
         "checks": [],
+        "rules_version": "test",
+        "checked_at": datetime.now(UTC),
     }
 
 
@@ -437,7 +445,7 @@ def test_reviewer_cannot_review_own_annotation(client, auth, users) -> None:
 def test_image_set_failure_keeps_previous_set(
     client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    product_id, _ = _seed_generation()
+    product_id, _ = _seed_generation(compliance_score=100)
     png = _png(color="red")
 
     monkeypatch.setattr("app.routes.assess_compliance", _passing_compliance)
@@ -545,3 +553,256 @@ def test_single_compliance_rule_rechecks_only_that_rule(client, monkeypatch):
 
     missing = client.post(f"/api/v1/generations/{generation_id}/compliance/UNKNOWN")
     assert missing.status_code == 404
+
+
+# ------------------------------------------------------------------- workflow
+
+
+def _workflow_attributes() -> dict:
+    return {
+        "items": {
+            key: {
+                "value": value,
+                "confidence": 1.0,
+                "evidence": "人工确认",
+                "source": "human",
+            }
+            for key, value in _labels().items()
+        },
+        "overall_confidence": 1.0,
+    }
+
+
+def _seed_workflow_product(
+    *,
+    status: str = "draft",
+    with_attributes: bool = True,
+    generation_score: int | None = None,
+    with_images: bool = False,
+) -> tuple[str, str | None]:
+    with SessionLocal() as db:
+        product = Product(
+            id=str(uuid4()),
+            sku=f"WF-{uuid4().hex[:8]}",
+            title="流程测试样衣",
+            status=status,
+            attributes=_workflow_attributes() if with_attributes else {},
+        )
+        db.add(product)
+        generation_id = None
+        if generation_score is not None:
+            generation = Generation(
+                id=str(uuid4()),
+                product_id=product.id,
+                platform="tiktok",
+                language="en",
+                variant="stable",
+                content={"title": "Seamless Bra"},
+                compliance_score=generation_score,
+            )
+            db.add(generation)
+            generation_id = generation.id
+        if with_images:
+            db.add(
+                ProductImage(
+                    id=str(uuid4()),
+                    product_id=product.id,
+                    image_url="/media/workflow.png",
+                    filename="workflow.png",
+                    kind="upload",
+                    source="upload",
+                    sort_order=0,
+                )
+            )
+        db.commit()
+        return product.id, generation_id
+
+
+def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
+    product = _create_product(client)
+    product_id = product["id"]
+
+    workflow = client.get(f"/api/v1/products/{product_id}/workflow")
+    assert workflow.status_code == 200, workflow.text
+    body = workflow.json()
+    assert body["current_step"] == 1
+    assert body["steps"][0]["status"] == "current"
+    assert body["steps"][1]["locked"] is True
+    assert "上传样衣" in body["blocking_reason"]
+
+    blocked = client.post(
+        f"/api/v1/products/{product_id}/generate",
+        json={"platform": "tiktok", "language": "zh", "variant": "stable"},
+    )
+    assert blocked.status_code == 409
+    assert "识别" in blocked.json()["detail"]
+
+    with SessionLocal() as db:
+        stored = db.get(Product, product_id)
+        assert stored is not None
+        stored.status = "recognized"
+        stored.attributes = _workflow_attributes()
+        db.commit()
+
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 2
+    assert body["steps"][0]["completed"] is True
+    assert body["steps"][1]["status"] == "current"
+
+    blocked = client.post(
+        f"/api/v1/products/{product_id}/generate",
+        json={"platform": "tiktok", "language": "zh", "variant": "stable"},
+    )
+    assert blocked.status_code == 409
+    assert "确认全部属性" in blocked.json()["detail"]
+
+    confirmed = client.post(f"/api/v1/products/{product_id}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 3
+    assert body["steps"][1]["completed"] is True
+
+    generated = client.post(
+        f"/api/v1/products/{product_id}/generate",
+        json={"platform": "tiktok", "language": "zh", "variant": "stable"},
+    )
+    assert generated.status_code == 201, generated.text
+    generation_id = generated.json()["id"]
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 4
+    assert body["latest_generation_id"] == generation_id
+    assert body["generation_count"] == 1
+    assert body["compliance_score"] == 96
+
+    image_set = client.post(
+        f"/api/v1/products/{product_id}/image-set/generate",
+        json={"generation_id": generation_id},
+    )
+    assert image_set.status_code == 409
+    assert "合规未通过" in image_set.json()["detail"]["message"]
+
+    monkeypatch.setattr("app.routes.assess_compliance", _passing_compliance)
+    checked = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert checked.status_code == 200, checked.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 5
+    assert body["steps"][3]["completed"] is True
+    assert body["blocking_reason"] == "请先确认对外文案"
+
+    blocked_unconfirmed = client.post(
+        f"/api/v1/products/{product_id}/image-set/generate",
+        json={"generation_id": generation_id},
+    )
+    assert blocked_unconfirmed.status_code == 409
+    assert blocked_unconfirmed.json()["detail"] == "请先确认对外文案"
+
+    confirmed_copy = client.post(f"/api/v1/generations/{generation_id}/confirm")
+    assert confirmed_copy.status_code == 200, confirmed_copy.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 6
+    assert body["blocking_reason"] == "请先生成套图或上传图片"
+
+    png = _png()
+    monkeypatch.setattr(
+        "app.routes.build_image_set",
+        lambda _generation, _product: [("main", png), ("detail", png)],
+    )
+    created = client.post(
+        f"/api/v1/products/{product_id}/image-set/generate",
+        json={"generation_id": generation_id},
+    )
+    assert created.status_code == 200, created.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 6
+    assert body["blocking_reason"] is None
+    assert body["images_count"] == 2
+    assert all(step["completed"] for step in body["steps"])
+
+
+def test_workflow_unknown_product_and_generation_gates(client) -> None:
+    missing = client.get(f"/api/v1/products/{uuid4()}/workflow")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "样衣不存在"
+
+    missing_compliance = client.post(f"/api/v1/generations/{uuid4()}/compliance")
+    assert missing_compliance.status_code == 409
+    assert "先生成文案" in missing_compliance.json()["detail"]
+
+    product_id, _ = _seed_workflow_product(status="confirmed")
+    no_generation = client.post(
+        f"/api/v1/products/{product_id}/image-set/generate",
+        json={"generation_id": None},
+    )
+    assert no_generation.status_code == 409
+    assert no_generation.json()["detail"] == "请先生成宣传内容"
+
+    missing_generation = client.post(
+        f"/api/v1/products/{product_id}/image-set/generate",
+        json={"generation_id": "missing"},
+    )
+    assert missing_generation.status_code == 404
+
+
+def test_workflow_reads_legacy_rows_without_migration(client) -> None:
+    annotated_id, _ = _seed_workflow_product(
+        status="annotated", generation_score=100, with_images=True
+    )
+    body = client.get(f"/api/v1/products/{annotated_id}/workflow").json()
+    assert body["current_step"] == 5
+    assert body["blocking_reason"] == "请先确认对外文案"
+    assert body["steps"][5]["locked"] is True
+
+    draft_id, _ = _seed_workflow_product(
+        status="draft", with_attributes=False, generation_score=100
+    )
+    body = client.get(f"/api/v1/products/{draft_id}/workflow").json()
+    assert body["current_step"] == 1
+    assert body["steps"][2]["locked"] is True
+    assert body["latest_generation_id"] is not None
+
+
+def test_batch_generation_and_export_require_previous_steps(client) -> None:
+    product = _create_product(client)
+    batch = client.post(
+        f"/api/v1/products/{product['id']}/generations/batch",
+        json={"force": False},
+    )
+    assert batch.status_code == 409
+    assert "识别" in batch.json()["detail"]
+
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=96
+    )
+    exported = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert exported.status_code == 409
+    assert "合规未通过" in exported.json()["detail"]["message"]
+
+
+def test_commit_compliance_persists_score_and_rejects_partial(client):
+    from app.services.compliance_llm import RULE_SPECS
+
+    _, generation_id = _seed_generation()
+    checks = [
+        {
+            "rule_id": item["rule_id"],
+            "category": item["category"],
+            "level": "pass",
+            "message": "ok",
+            "suggestion": "keep",
+            "location": item["location"],
+        }
+        for item in RULE_SPECS
+    ]
+    response = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/commit",
+        json={"checks": checks},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["score"] == 100
+    assert response.json()["export_allowed"] is True
+
+    partial = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/commit",
+        json={"checks": checks[:1]},
+    )
+    assert partial.status_code == 422

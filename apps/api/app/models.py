@@ -47,6 +47,8 @@ class Generation(Base):
     language: Mapped[str] = mapped_column(String(16))
     variant: Mapped[str] = mapped_column(String(16), default="stable")
     content: Mapped[dict] = mapped_column(JSONB, default=dict)
+    original_content: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    content_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     compliance_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_cny: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -35,6 +35,28 @@ class ProductOut(BaseModel):
     created_at: datetime
 
 
+class WorkflowStepOut(BaseModel):
+    step: int
+    key: str
+    title: str
+    status: Literal["completed", "current", "locked"]
+    locked: bool
+    completed: bool
+    blocking_reason: str | None = None
+
+
+class ProductWorkflowOut(BaseModel):
+    product_id: str
+    product_status: str
+    current_step: int
+    steps: list[WorkflowStepOut]
+    latest_generation_id: str | None
+    generation_count: int
+    compliance_score: int | None
+    images_count: int
+    blocking_reason: str | None
+
+
 class ProductImageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -79,6 +101,8 @@ class GenerationOut(BaseModel):
     language: str
     variant: str
     content: dict[str, Any]
+    original_content: dict[str, Any] | None = None
+    content_confirmed_at: datetime | None = None
     compliance_score: int | None
     cost_cny: float | None
     latency_ms: int | None
@@ -92,6 +116,10 @@ class ComplianceCheck(BaseModel):
     message: str
     suggestion: str
     location: str
+
+
+class ComplianceCommit(BaseModel):
+    checks: list[ComplianceCheck]
 
 
 class ExportRequest(BaseModel):
@@ -225,6 +253,18 @@ class TranslateRequest(BaseModel):
 
 class TranslateOut(BaseModel):
     text: str
+    target_language: str
+    model: str
+    mock: bool = False
+
+
+class TranslateBatchRequest(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=20)
+    target_language: Literal["en", "id", "th", "zh"] = "zh"
+
+
+class TranslateBatchOut(BaseModel):
+    translations: list[str]
     target_language: str
     model: str
     mock: bool = False

@@ -287,10 +287,15 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
     source = text.strip()
     if not source:
         return "", "local"
-    if target_language == "zh" or not _CJK.search(source):
+    if target_language == "zh":
+        if _CJK.search(source):
+            return source, "local"
+    elif not _CJK.search(source):
         return source, "local"
 
-    language = LANGUAGE_NAMES.get(target_language, "English")
+    language = "中文" if target_language == "zh" else LANGUAGE_NAMES.get(
+        target_language, "English"
+    )
     body: dict[str, Any] = {
         "model": settings.deepseek_model,
         "messages": [
@@ -304,7 +309,7 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
             {
                 "role": "user",
                 "content": (
-                    f"把下面的中文翻译成{language}。只输出译文，不要解释：\n\n{source}"
+                    f"把下面的文本翻译成{language}。只输出译文，不要解释：\n\n{source}"
                 ),
             },
         ],

@@ -60,6 +60,7 @@ pnpm dev
 | POST | `/api/v1/products` | 创建样衣任务 |
 | GET | `/api/v1/products` | 最近 50 条任务 |
 | GET | `/api/v1/products/{id}` | 任务详情 |
+| GET | `/api/v1/products/{id}/workflow` | 五步流程状态：当前步、锁定步、阻塞原因、最新 generation/合规分/图片数 |
 | DELETE | `/api/v1/products/{id}` | 删除样衣、标注、生成记录与图片（仅 admin） |
 | POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版；非中文时同步刷新中文原版（DeepSeek 优先，失败回退模板） |
@@ -88,6 +89,23 @@ pnpm dev
 | PATCH | `/api/v1/users/{id}` | 改密码/角色/启停（仅 admin） |
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
+
+## 样衣流程门禁
+
+上传样衣是严格顺序向导：上一步完成并保存后，才能进入下一步。状态全部从现有 `products`、`generations`、`product_images` 派生，不新增表，旧库无需迁移。
+
+| 步骤 | 完成条件 | 未完成时 |
+|---|---|---|
+| 1 上传并识别 | 产品已识别，或已有 8 属性 `items` | 锁定后续步骤 |
+| 2 确认属性 | 状态为 `confirmed`/`annotated` 且 8 属性齐全 | `POST /products/{id}/generate` 返回 409 中文原因 |
+| 3 生成内容 | 至少一条 generation | 合规模块无文案可查 |
+| 4 合规检查 | 最新 generation 的 `compliance_score == 100`（无 warn/high） | 套图生成、完整导出返回 409 中文原因 |
+| 5 套图与导出 | 已生成套图或上传图片 | 导出入口保持锁定 |
+
+- `GET /api/v1/products/{id}/workflow` 返回 `current_step`、每步 `completed/locked/blocking_reason`、`latest_generation_id`、`generation_count`、`compliance_score`、`images_count`。
+- 越级写操作统一返回 `409`，`detail` 为可读中文；套图/导出沿用前端已读取的 `{message, score, counts}` 结构。
+- 模板文案的 `compliance_score` 只是生成预估（stable 96），不代表合规通过；必须调用合规检查拿到 100 才能继续。
+- 前端产品详情页按 `workflow` 锁定二级 tab，不再允许任意跳转。
 
 ## 模型配置
 
@@ -122,6 +140,7 @@ pnpm dev
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
 - [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
 - [x] 合规后生成 5 张套图（`/products/[id]/gallery`，可插入/删除/导出，含长图）
+- [x] 五步顺序向导：workflow 状态派生 + 后端 409 门禁（识别→确认→生成→合规→套图/导出）
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
 - [x] 账号/角色：管理员、标注员、复核员；登录、建账号、停用、改密码
 - [x] 标注权限：标注员只能改自己的；复核员不能自审；提交/复核状态机

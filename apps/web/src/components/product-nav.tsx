@@ -1,16 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 type ProductNavProps = {
-  id: string;
   title: string;
   sku: string;
   status: string;
   actions?: ReactNode;
-  showWorkflow?: boolean;
 };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -20,27 +17,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   annotated: { label: "已标注", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
 };
 
-export function ProductNav({
-  id,
-  title,
-  sku,
-  status,
-  actions,
-  showWorkflow = true,
-}: ProductNavProps) {
-  const pathname = usePathname();
-  const base = `/products/${id}`;
-  const tabs = [
-    { href: base, label: "识别结果", active: pathname === base },
-    ...(showWorkflow
-      ? [
-          { href: `${base}/studio`, label: "内容工厂", active: pathname.endsWith("/studio") },
-          { href: `${base}/compliance`, label: "合规检查", active: pathname.endsWith("/compliance") },
-          { href: `${base}/gallery`, label: "套图", active: pathname.endsWith("/gallery") },
-          { href: `${base}/detail`, label: "长图", active: pathname.endsWith("/detail") },
-        ]
-      : []),
-  ];
+export function ProductNav({ title, sku, status, actions }: ProductNavProps) {
   const badge = STATUS[status] ?? {
     label: status,
     tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]",
@@ -68,22 +45,6 @@ export function ProductNav({
         </div>
         {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
       </div>
-
-      <nav className="mt-4 flex items-center gap-1 border-b border-[#d9e2e0]">
-        {tabs.map((tab) => (
-          <Link
-            className={`-mb-px border-b-2 px-3 py-2 text-sm transition ${
-              tab.active
-                ? "border-[#0f6b5c] font-medium text-[#0f6b5c]"
-                : "border-transparent text-[#5b6b6b] hover:text-[#1f2a2a]"
-            }`}
-            href={tab.href}
-            key={tab.href}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </nav>
     </div>
   );
 }

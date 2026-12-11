@@ -1,808 +1,332 @@
 "use client";
 
-import Link from "next/link";
-import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 
-import { ProductNav } from "@/components/product-nav";
+import { ProductStepBar } from "@/components/product-step-bar";
 import { SiteHeader } from "@/components/site-header";
+import ComplianceStep from "@/components/product-steps/compliance-step";
+import CopyConfirmStep from "@/components/product-steps/copy-confirm-step";
+import GalleryStep from "@/components/product-steps/gallery-step";
+import RecognizeAttributesStep from "@/components/product-steps/recognize-attributes-step";
+import StudioStep from "@/components/product-steps/studio-step";
 import {
-  API_BASE,
-  ATTRIBUTE_LABELS,
-  confirmProductAttributes,
-  getAnnotationFields,
   getProduct,
-  recognizeProduct,
-  updateProductAttribute,
-  updateSizeChart,
-  type AnnotationField,
-  type AttributeValue,
+  getProductWorkflow,
+  listGenerations,
+  type Generation,
   type Product,
-  type Recognition,
-  type SizeChartRow,
+  type ProductWorkflow,
 } from "@/lib/api";
+import { getSelectedGenerationId } from "@/lib/selected-generation";
 
-const ATTR_ORDER = [
-  "category",
-  "cup",
-  "strap",
-  "lace",
-  "fabric",
-  "craft",
-  "style",
-  "selling_points",
+const STEP_TITLES = [
+  "识别属性",
+  "确认属性",
+  "内容工厂",
+  "合规检查",
+  "文案确认",
+  "套图与导出",
 ];
 
-function isRecognition(
-  value: Product["attributes"],
-): value is Recognition {
-  return Boolean(value && "items" in value);
-}
-
-const DEFAULT_SIZE_CHART: SizeChartRow[] = [
-  { size: "S", underbust: "68–72", bust: "78–82" },
-  { size: "M", underbust: "73–77", bust: "83–87" },
-  { size: "L", underbust: "78–82", bust: "88–92" },
-  { size: "XL", underbust: "83–88", bust: "93–98" },
-];
-
-function readSizeChart(product: Product): SizeChartRow[] {
-  const raw = (product.attributes as { size_chart?: unknown }).size_chart;
-  if (!Array.isArray(raw)) return DEFAULT_SIZE_CHART;
-  const rows = raw.flatMap((row) => {
-    if (!row || typeof row !== "object") return [];
-    const item = row as Record<string, unknown>;
-    const size = String(item.size ?? "").trim();
-    const underbust = String(item.underbust ?? "").trim();
-    const bust = String(item.bust ?? "").trim();
-    if (!size || !underbust || !bust) return [];
-    return [{ size, underbust, bust }];
-  });
-  return rows.length ? rows : DEFAULT_SIZE_CHART;
-}
-
-function confidenceClass(confidence: number) {
-  if (confidence < 0.8) return "bg-[#c8912f]";
-  if (confidence < 0.9) return "bg-[#7aa99e]";
-  return "bg-[#0f6b5c]";
-}
-
-function AttributeCard({
-  name,
-  item,
-  options,
-  onSave,
-  onConfirm,
-}: {
-  name: string;
-  item: AttributeValue;
-  options: string[];
-  onSave: (key: string, value: string | string[]) => Promise<void>;
-  onConfirm: (key: string) => Promise<void>;
-}) {
-  const low = item.confidence < 0.8;
-  const values = Array.isArray(item.value) ? item.value : [item.value];
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(values.join(" / "));
-  const [busy, setBusy] = useState(false);
-
-  async function save() {
-    const parts = draft
-      .split(/[\/、,，]/)
-      .map((part) => part.trim())
-      .filter(Boolean);
-    if (!parts.length) return;
-    setBusy(true);
-    try {
-      await onSave(name, name === "selling_points" ? parts : parts[0]);
-      setEditing(false);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirm() {
-    setBusy(true);
-    try {
-      await onConfirm(name);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <article
-      className={`rounded-xl border bg-white p-4 ${
-        low ? "border-[#efd3a3]" : "border-[#e1e9e6]"
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="text-[10px] tracking-wide text-[#5b6b6b]">
-            {ATTRIBUTE_LABELS[name] ?? name}
-          </div>
-          {editing ? (
-            <div className="mt-1">
-              <input
-                autoFocus
-                className="w-full rounded-md border border-[#cfe0da] bg-white px-2 py-1.5 text-sm outline-none focus:border-[#0f6b5c]"
-                list={`attr-options-${name}`}
-                onChange={(event) => setDraft(event.target.value)}
-                value={draft}
-              />
-              <datalist id={`attr-options-${name}`}>
-                {options.map((option) => (
-                  <option key={option} value={option} />
-                ))}
-              </datalist>
-              <p className="mt-1 text-[10px] text-[#9aa8a5]">
-                {name === "selling_points"
-                  ? "多个卖点用 / 分隔，例如：聚拢 / 不勒 / 透气"
-                  : "可直接输入，或从候选中选择"}
-              </p>
-            </div>
-          ) : (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {values.map((value) => (
-                <span
-                  className="rounded-md bg-[#f7faf9] px-2 py-0.5 text-sm font-medium text-[#1f2a2a]"
-                  key={value}
-                >
-                  {value}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="text-right">
-          <div
-            className={`text-xs font-semibold ${
-              low ? "text-[#9a6512]" : "text-[#0f6b5c]"
-            }`}
-          >
-            {Math.round(item.confidence * 100)}%
-          </div>
-          {low ? (
-            <span className="mt-1 inline-block rounded-full border border-[#efd3a3] bg-[#fdf1de] px-2 py-0.5 text-[9px] text-[#9a6512]">
-              待确认
-            </span>
-          ) : null}
-        </div>
-      </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#eef2f0]">
-        <div
-          className={`h-full rounded-full ${confidenceClass(item.confidence)}`}
-          style={{ width: `${Math.round(item.confidence * 100)}%` }}
-        />
-      </div>
-      <p className="mt-2 text-[10px] leading-5 text-[#9aa8a5]">
-        依据：{item.evidence}
-      </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {editing ? (
-          <>
-            <button
-              className="rounded-md bg-[#0f6b5c] px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-50"
-              disabled={busy}
-              onClick={save}
-              type="button"
-            >
-              {busy ? "保存中…" : "保存"}
-            </button>
-            <button
-              className="rounded-md border border-[#d9e2e0] bg-white px-2.5 py-1 text-[10px] text-[#5b6b6b] disabled:opacity-50"
-              disabled={busy}
-              onClick={() => setEditing(false)}
-              type="button"
-            >
-              取消
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              className="rounded-md border border-[#d9e2e0] bg-white px-2.5 py-1 text-[10px] text-[#0f6b5c] hover:border-[#0f6b5c]"
-              onClick={() => {
-                setDraft(values.join(" / "));
-                setEditing(true);
-              }}
-              type="button"
-            >
-              修改
-            </button>
-            {low ? (
-              <button
-                className="rounded-md border border-[#efd3a3] bg-[#fdf1de] px-2.5 py-1 text-[10px] text-[#9a6512] hover:border-[#c8912f] disabled:opacity-50"
-                disabled={busy}
-                onClick={confirm}
-                type="button"
-              >
-                {busy ? "确认中…" : "确认无误"}
-              </button>
-            ) : null}
-          </>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function SizeChartCard({
-  rows,
-  onSave,
-}: {
-  rows: SizeChartRow[];
-  onSave: (rows: SizeChartRow[]) => Promise<void>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<SizeChartRow[]>(rows);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  function updateRow(index: number, key: keyof SizeChartRow, value: string) {
-    setDraft((current) =>
-      current.map((row, i) => (i === index ? { ...row, [key]: value } : row)),
-    );
-  }
-
-  function addRow() {
-    if (draft.length >= 12) return;
-    setDraft((current) => [
-      ...current,
-      { size: "", underbust: "", bust: "" },
-    ]);
-  }
-
-  function removeRow(index: number) {
-    if (draft.length <= 1) return;
-    setDraft((current) => current.filter((_, i) => i !== index));
-  }
-
-  async function save() {
-    const clean = draft.map((row) => ({
-      size: row.size.trim(),
-      underbust: row.underbust.trim(),
-      bust: row.bust.trim(),
-    }));
-    if (
-      !clean.length ||
-      clean.some((row) => !row.size || !row.underbust || !row.bust)
-    ) {
-      setError("每一行的尺码、下胸围、上胸围都要填写。");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave(clean);
-      setEditing(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <section className="mt-5 rounded-2xl border border-[#e1e9e6] bg-white p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold">尺码表</h2>
-          <p className="mt-1 text-[10px] text-[#5b6b6b]">
-            商品事实，会写进 Listing、合规检查和导出包。识别不会猜尺码，请按工厂实际数据填写。
-          </p>
-        </div>
-        {!editing ? (
-          <button
-            className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
-            onClick={() => {
-              setDraft(rows);
-              setError(null);
-              setEditing(true);
-            }}
-            type="button"
-          >
-            修改尺码表
-          </button>
-        ) : null}
-      </div>
-
-      {error ? (
-        <p className="mt-3 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
-          {error}
-        </p>
-      ) : null}
-
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full min-w-[520px] border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-[#d9e2e0] bg-[#eef5f2] text-[10px] text-[#5b6b6b]">
-              <th className="px-3 py-2 font-medium">尺码</th>
-              <th className="px-3 py-2 font-medium">下胸围（cm）</th>
-              <th className="px-3 py-2 font-medium">上胸围（cm）</th>
-              {editing ? <th className="w-12 px-3 py-2" /> : null}
-            </tr>
-          </thead>
-          <tbody>
-            {draft.map((row, index) => (
-              <tr className="border-b border-[#eef2f0] last:border-0" key={index}>
-                <td className="px-3 py-2">
-                  {editing ? (
-                    <input
-                      className="w-16 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
-                      onChange={(event) => updateRow(index, "size", event.target.value)}
-                      placeholder="S"
-                      value={row.size}
-                    />
-                  ) : (
-                    <span className="font-semibold">{row.size}</span>
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  {editing ? (
-                    <input
-                      className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
-                      onChange={(event) =>
-                        updateRow(index, "underbust", event.target.value)
-                      }
-                      placeholder="68–72"
-                      value={row.underbust}
-                    />
-                  ) : (
-                    row.underbust
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  {editing ? (
-                    <input
-                      className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
-                      onChange={(event) => updateRow(index, "bust", event.target.value)}
-                      placeholder="78–82"
-                      value={row.bust}
-                    />
-                  ) : (
-                    row.bust
-                  )}
-                </td>
-                {editing ? (
-                  <td className="px-3 py-2 text-right">
-                    <button
-                      className="text-[10px] text-[#b25b4b] hover:underline disabled:opacity-40"
-                      disabled={draft.length <= 1}
-                      onClick={() => removeRow(index)}
-                      type="button"
-                    >
-                      删除
-                    </button>
-                  </td>
-                ) : null}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {editing ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <button
-            className="text-xs font-medium text-[#0f6b5c] hover:underline disabled:opacity-40"
-            disabled={draft.length >= 12}
-            onClick={addRow}
-            type="button"
-          >
-            + 增加一行
-          </button>
-          <div className="flex gap-2">
-            <button
-              className="rounded-lg border border-[#d9e2e0] px-3 py-1.5 text-xs text-[#5b6b6b]"
-              onClick={() => {
-                setDraft(rows);
-                setError(null);
-                setEditing(false);
-              }}
-              type="button"
-            >
-              取消
-            </button>
-            <button
-              className="rounded-lg bg-[#0f6b5c] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-60"
-              disabled={saving}
-              onClick={save}
-              type="button"
-            >
-              {saving ? "保存中…" : "保存尺码表"}
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function ProductView() {
+function ProductWizard() {
   const params = useParams<{ id: string }>();
   const id = params.id;
-  const [product, setProduct] = useState<Product | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [recognizing, setRecognizing] = useState(false);
-  const [recognizeProgress, setRecognizeProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [attributeError, setAttributeError] = useState<string | null>(null);
-  const [sizeChartError, setSizeChartError] = useState<string | null>(null);
-  const [fields, setFields] = useState<AnnotationField[]>([]);
-  const [confirming, setConfirming] = useState(false);
   const router = useRouter();
+  const searchParams = useSearchParams();
 
-  useEffect(() => {
-    let cancelled = false;
+  const [product, setProduct] = useState<Product | null>(null);
+  const [workflow, setWorkflow] = useState<ProductWorkflow | null>(null);
+  const [generations, setGenerations] = useState<Generation[]>([]);
+  const [selectedGenerationId, setSelectedGenerationId] = useState<string | null>(
+    null,
+  );
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [banner, setBanner] = useState("");
 
-    getProduct(id)
-      .then((data) => {
-        if (!cancelled) setProduct(data);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "加载失败");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+  const refresh = useCallback(async () => {
+    const [nextProduct, nextWorkflow, nextGenerations] = await Promise.all([
+      getProduct(id),
+      getProductWorkflow(id),
+      listGenerations(id),
+    ]);
+    setProduct(nextProduct);
+    setWorkflow(nextWorkflow);
+    setGenerations(nextGenerations);
+    setSelectedGenerationId(getSelectedGenerationId(id));
+    return nextWorkflow;
   }, [id]);
 
   useEffect(() => {
-    getAnnotationFields()
-      .then((data) => setFields(data.fields))
-      .catch(() => setFields([]));
-  }, []);
+    let active = true;
+    Promise.all([getProduct(id), getProductWorkflow(id), listGenerations(id)])
+      .then(([nextProduct, nextWorkflow, nextGenerations]) => {
+        if (!active) return;
+        setProduct(nextProduct);
+        setWorkflow(nextWorkflow);
+        setGenerations(nextGenerations);
+        setSelectedGenerationId(getSelectedGenerationId(id));
+        setLoadError("");
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setLoadError(err instanceof Error ? err.message : "加载失败");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  const handleRefresh = useCallback(() => {
+    refresh().catch((err: unknown) => {
+      setBanner(err instanceof Error ? err.message : "刷新流程状态失败");
+    });
+  }, [refresh]);
+
+  const handleBlocked = useCallback(
+    (message: string) => {
+      setBanner(message);
+      handleRefresh();
+    },
+    [handleRefresh],
+  );
+
+  const latestGenerationId = workflow?.latest_generation_id ?? null;
+  const effectiveSelectedId = selectedGenerationId ?? latestGenerationId;
+  const selectedGeneration =
+    generations.find((item) => item.id === effectiveSelectedId) ??
+    generations.find((item) => item.id === latestGenerationId) ??
+    null;
+  const selectedScore = selectedGeneration?.compliance_score ?? null;
+  const selectedConfirmed = Boolean(selectedGeneration?.content_confirmed_at);
+
+  const currentStep = workflow?.current_step ?? 1;
+  const selectedNotCompliant =
+    currentStep >= 5 && selectedScore !== null && selectedScore < 100;
+  // t13 的 workflow 步骤按“最新 generation”推进，而套图/导出按“所选版本”校验：
+  // 当前选中版本已 100 分时，即使 workflow 仍停在 4，也视为第 5 步可用。
+  const selectedCompliant =
+    currentStep >= 4 && selectedScore !== null && selectedScore >= 100;
+  const maxStep = selectedNotCompliant
+    ? 4
+    : selectedConfirmed
+      ? 6
+      : selectedCompliant
+        ? 5
+        : currentStep;
+
+  const rawStep = searchParams.get("step");
+  const requestedStep = /^[1-6]$/.test(rawStep ?? "") ? Number(rawStep) : 0;
+  const activeStep =
+    requestedStep >= 1 && requestedStep <= maxStep ? requestedStep : maxStep;
+
+  const blockedParam = searchParams.get("blocked") === "1";
+  const blockedNotice =
+    blockedParam && workflow
+      ? selectedNotCompliant && maxStep === 4
+        ? `当前选中的文案版本未通过合规检查（${selectedScore ?? 0} 分），请回到第 4 步重新检查。`
+        : workflow.steps.find((step) => step.step === maxStep + 1)
+            ?.blocking_reason || "请先完成上一步流程。"
+      : "";
 
   useEffect(() => {
-    if (!recognizing) return;
-    const timer = window.setInterval(() => {
-      setRecognizeProgress((value) => Math.min(93, value + 3));
-    }, 450);
-    return () => window.clearInterval(timer);
-  }, [recognizing]);
-
-  async function onSaveAttribute(key: string, value: string | string[]) {
-    if (!product) return;
-    setAttributeError(null);
-    try {
-      const updated = await updateProductAttribute(product.id, key, { value });
-      setProduct(updated);
-    } catch (err) {
-      setAttributeError(err instanceof Error ? err.message : "保存失败");
-      throw err;
-    }
-  }
-
-  async function onConfirmAttribute(key: string) {
-    if (!product) return;
-    setAttributeError(null);
-    try {
-      const updated = await updateProductAttribute(product.id, key, {
-        confirm: true,
+    if (!workflow) return;
+    if (requestedStep >= 1 && requestedStep > maxStep) {
+      router.replace(`/products/${id}?step=${maxStep}&blocked=1`, {
+        scroll: false,
       });
-      setProduct(updated);
-    } catch (err) {
-      setAttributeError(err instanceof Error ? err.message : "确认失败");
-      throw err;
     }
-  }
+  }, [id, maxStep, requestedStep, router, workflow]);
 
-  async function onConfirmAll() {
-    if (!product || confirming) return;
-    setAttributeError(null);
-    setConfirming(true);
-    try {
-      await confirmProductAttributes(product.id);
-      router.push(`/products/${product.id}/studio`);
-    } catch (err) {
-      setAttributeError(err instanceof Error ? err.message : "确认失败");
-    } finally {
-      setConfirming(false);
-    }
-  }
+  const goTo = useCallback(
+    (step: number) => {
+      const target = Math.min(Math.max(1, step), maxStep);
+      setBanner("");
+      router.push(`/products/${id}?step=${target}`, { scroll: false });
+    },
+    [id, maxStep, router],
+  );
 
-  async function onSaveSizeChart(rows: SizeChartRow[]) {
-    if (!product) return;
-    setSizeChartError(null);
-    try {
-      const updated = await updateSizeChart(product.id, rows);
-      setProduct(updated);
-    } catch (err) {
-      setSizeChartError(err instanceof Error ? err.message : "尺码表保存失败");
-      throw err;
-    }
-  }
-
-  async function onRecognize() {
-    if (!product || recognizing) return;
-    try {
-      setRecognizing(true);
-      setRecognizeProgress(8);
-      setError(null);
-      const updated = await recognizeProduct(product.id);
-      setProduct(updated);
-      setRecognizeProgress(100);
-      await new Promise((resolve) => window.setTimeout(resolve, 320));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "识别失败");
-    } finally {
-      setRecognizing(false);
-    }
-  }
+  const handleAdvance = useCallback(
+    async (target: number) => {
+      try {
+        const nextWorkflow = await refresh();
+        const nextMax =
+          nextWorkflow.current_step >= 5 &&
+          (selectedScore ?? 100) < 100
+            ? 4
+            : nextWorkflow.current_step;
+        const nextStep = Math.min(target, nextMax);
+        setBanner("");
+        router.push(`/products/${id}?step=${nextStep}`, { scroll: false });
+      } catch (err: unknown) {
+        setBanner(err instanceof Error ? err.message : "流程状态刷新失败");
+      }
+    },
+    [id, refresh, router, selectedScore],
+  );
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+      <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
         <SiteHeader />
-        <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">
-          正在加载识别结果…
+        <div className="mx-auto max-w-6xl px-6 py-20 text-center text-sm text-[#8a9a9a]">
+          正在加载样衣流程…
         </div>
-      </main>
+      </div>
     );
   }
 
-  if (error || !product) {
+  if (!product || !workflow) {
     return (
-      <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+      <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
         <SiteHeader />
-        <div className="mx-auto max-w-6xl px-6 py-16">
-          <p className="text-sm text-[#9a6512]">{error ?? "没有找到这件样衣。"}</p>
-          <Link
-            className="mt-4 inline-block text-sm font-semibold text-[#0f6b5c]"
-            href="/upload"
+        <div className="mx-auto max-w-6xl px-6 py-20">
+          <p className="text-sm text-[#9a6512]">{loadError || "没有找到这件样衣。"}</p>
+          <button
+            className="mt-4 rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#0f6b5c]"
+            onClick={handleRefresh}
+            type="button"
           >
-            ← 返回上传
-          </Link>
+            重新加载
+          </button>
         </div>
-      </main>
+      </div>
     );
   }
 
-  const recognition = isRecognition(product.attributes)
-    ? product.attributes
-    : null;
-  const items = recognition?.items ?? {};
-  const ordered = ATTR_ORDER.filter((key) => items[key]);
-  const extra = Object.keys(items).filter((key) => !ATTR_ORDER.includes(key));
-  const overall = recognition?.overall_confidence ?? 0;
-  const lowCount = Object.values(items).filter(
-    (item) => item.confidence < 0.8,
-  ).length;
-  const missingCount = ATTR_ORDER.filter((key) => !items[key]).length;
-  const pendingCount = lowCount + missingCount;
-  const confirmed = product.status === "confirmed";
+  const nextStep =
+    activeStep < maxStep
+      ? workflow.steps.find((item) => item.step === activeStep + 1) ?? null
+      : null;
+  const lockedNext =
+    maxStep < workflow.steps.length
+      ? workflow.steps.find((item) => item.step === maxStep + 1) ?? null
+      : null;
+  const stepTitle = (step: number) =>
+    workflow.steps.find((item) => item.step === step)?.title ??
+    STEP_TITLES[step - 1] ??
+    "";
 
   return (
-    <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+    <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
-
       <section className="mx-auto max-w-6xl px-6 py-10">
-        <ProductNav
-          id={product.id}
-          title={product.title}
-          sku={product.sku}
-          status={product.status}
-          showWorkflow={confirmed}
-          actions={
-            <>
-              <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={recognizing}
-                onClick={onRecognize}
-                type="button"
-              >
-                {recognizing ? "识别中…" : "重新识别"}
-              </button>
-              {confirmed ? (
-                <Link
-                  className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d]"
-                  href={`/products/${product.id}/studio`}
-                >
-                  内容工厂
-                </Link>
-              ) : null}
-            </>
-          }
+        <ProductStepBar
+          activeStep={activeStep}
+          maxStep={maxStep}
+          onSelect={goTo}
+          steps={workflow.steps}
         />
 
-        {error ? (
-          <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
-            {error}
-          </p>
-        ) : null}
-
-        {attributeError ? (
-          <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
-            {attributeError}
-          </p>
-        ) : null}
-
-        {recognizing ? (
-          <div className="mb-4 rounded-xl border border-[#d8e6e1] bg-white px-4 py-3">
-            <div className="flex items-center justify-between text-xs text-[#5b6b6b]">
-              <span>正在识别 8 个属性，请稍候…</span>
-              <span className="font-semibold text-[#0f6b5c]">{recognizeProgress}%</span>
-            </div>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#eef2f0]">
-              <div
-                className="h-full rounded-full bg-[#0f6b5c] transition-[width] duration-500"
-                style={{ width: `${recognizeProgress}%` }}
-              />
-            </div>
+        {banner || blockedNotice ? (
+          <div className="mt-4 rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-3 text-sm leading-6 text-[#8a5a16]">
+            {banner || blockedNotice}
           </div>
         ) : null}
 
-        <div className="grid gap-5 lg:grid-cols-[0.9fr_1.6fr]">
-          <section className="space-y-5">
-            <div className="overflow-hidden rounded-2xl border border-[#e1e9e6] bg-white">
-              <div className="flex min-h-[360px] items-center justify-center bg-[#f7faf9]">
-                {product.image_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    alt={product.title}
-                    className="max-h-[460px] w-full object-contain"
-                    src={
-                      product.image_url.startsWith("http")
-                        ? product.image_url
-                        : `${API_BASE}${product.image_url}`
-                    }
-                  />
-                ) : (
-                  <span className="text-xs text-[#9aa8a5]">暂无图片</span>
-                )}
-              </div>
-              <div className="flex items-center justify-between border-t border-[#eef2f0] px-4 py-3">
-                <span className="text-[10px] text-[#5b6b6b]">
-                  {recognition?.model ?? "尚未识别"}
-                </span>
-                <span className="text-[10px] text-[#5b6b6b]">
-                  {recognition ? `${recognition.latency_ms}ms` : "—"}
-                </span>
-              </div>
-            </div>
+        {selectedNotCompliant && !blockedParam ? (
+          <div className="mt-4 rounded-xl border border-[#ecc5bd] bg-[#fbeae6] px-4 py-3 text-sm leading-6 text-[#9a2f1f]">
+            当前选中的文案版本未通过合规检查（{selectedScore ?? 0} 分），第 5 步已锁定。
+            请回到第 4 步检查，或切换到已合规的版本。
+          </div>
+        ) : null}
 
-            <div className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">识别质量</h2>
-                <span className="text-xs font-semibold text-[#0f6b5c]">
-                  {recognition ? `${Math.round(overall * 100)}%` : "—"}
-                </span>
-              </div>
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#eef2f0]">
-                <div
-                  className="h-full rounded-full bg-[#0f6b5c]"
-                  style={{ width: `${Math.round(overall * 100)}%` }}
-                />
-              </div>
-              <p className="mt-2 text-[10px] text-[#8a9a9a]">
-                {recognition
-                  ? lowCount > 0
-                    ? `${lowCount} 个字段低于 80%，建议确认。`
-                    : "全部字段高于 80%。"
-                  : "尚未识别。"}
-              </p>
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold">结构化标签</h2>
-              </div>
-              <span className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-3 py-1 text-[10px] text-[#0f6b5c]">
-                {recognition ? `${ordered.length + extra.length} 个属性` : "尚未识别"}
-              </span>
-            </div>
-
-            {recognition && ordered.length > 0 ? (
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {[...ordered, ...extra].map((key) => (
-                  <AttributeCard
-                    item={items[key]}
-                    key={key}
-                    name={key}
-                    onConfirm={onConfirmAttribute}
-                    onSave={onSaveAttribute}
-                    options={fields.find((field) => field.key === key)?.options ?? []}
-                  />
-                ))}
-              </div>
+        <div className="mt-6">
+          {activeStep <= 2 ? (
+            <RecognizeAttributesStep
+              onAdvance={handleAdvance}
+              onRefresh={handleRefresh}
+              phase={activeStep === 1 ? 1 : 2}
+            />
+          ) : activeStep === 3 ? (
+            <StudioStep onBlocked={handleBlocked} onRefresh={handleRefresh} />
+          ) : activeStep === 4 ? (
+            <ComplianceStep onBlocked={handleBlocked} onRefresh={handleRefresh} />
+          ) : activeStep === 5 ? (
+            selectedGeneration ? (
+              <CopyConfirmStep
+                generation={selectedGeneration}
+                onBlocked={handleBlocked}
+                onConfirmed={() => handleAdvance(6)}
+              />
             ) : (
-              <div className="mt-6 rounded-xl border border-dashed border-[#cfe0da] bg-[#f7faf9] px-5 py-10 text-center">
-                <p className="text-sm text-[#5b6b6b]">这件样衣还没有识别结果。</p>
-                <button
-                  className="mt-4 rounded-xl bg-[#0f6b5c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                  disabled={recognizing}
-                  onClick={onRecognize}
-                  type="button"
-                >
-                  {recognizing ? "识别中…" : "开始识别"}
-                </button>
+              <div className="rounded-2xl border border-[#e1e9e6] bg-white p-8 text-sm text-[#8a9a9a]">
+                请先在合规检查页选择一个已通过的文案版本。
               </div>
-            )}
-
-            <p className="mt-4 text-[10px] text-[#8a9a9a]">
-              {recognition?.mock
-                ? recognition.fallback_reason
-                  ? `识别服务已回退：${recognition.fallback_reason}`
-                  : "当前为示例识别结果。"
-                : "识别结果已保存。"}
-            </p>
-          </section>
+            )
+          ) : (
+            <GalleryStep onBlocked={handleBlocked} onRefresh={handleRefresh} />
+          )}
         </div>
 
-        {recognition && ordered.length > 0 ? (
-          <SizeChartCard rows={readSizeChart(product)} onSave={onSaveSizeChart} />
-        ) : null}
-
-        {sizeChartError ? (
-          <p className="mt-3 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
-            {sizeChartError}
-          </p>
-        ) : null}
-
-        {recognition && ordered.length > 0 ? (
-          <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-[#e1e9e6] bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e1e9e6] bg-white px-4 py-3">
+          <button
+            className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={activeStep <= 1}
+            onClick={() => goTo(activeStep - 1)}
+            type="button"
+          >
+            ← 上一步
+          </button>
+          <div className="text-center text-xs text-[#8a9a9a]">
             <div>
-              <p className="text-sm font-semibold text-[#1f2a2a]">
-                {confirmed ? "属性已确认，可以生成文案" : "先确认属性，再生成文案"}
-              </p>
-              <p className="mt-1 text-xs text-[#5b6b6b]">
-                {confirmed
-                  ? "8 个属性已锁定；内容工厂会使用这份属性生成第一版内容。"
-                  : pendingCount > 0
-                    ? `还有 ${pendingCount} 项待确认。逐项点“确认无误”或“修改”，全部通过后再进入下一步。`
-                    : "8 个属性都已达到 80% 以上，可以确认并进入内容工厂。"}
-              </p>
+              第 {activeStep} 步 / 共 {workflow.steps.length} 步
             </div>
-            {confirmed ? (
-              <Link
-                className="inline-flex items-center justify-center rounded-xl bg-[#0f6b5c] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0c5a4d]"
-                href={`/products/${product.id}/studio`}
-              >
-                进入内容工厂 →
-              </Link>
+            {nextStep ? (
+              <div className="mt-1 max-w-[460px]">
+                下一步「{nextStep.title}」：
+                {nextStep.blocking_reason || "完成当前步骤后解锁"}
+              </div>
+            ) : lockedNext ? (
+              <div className="mt-1 max-w-[460px]">
+                下一步「{lockedNext.title}」：
+                {selectedNotCompliant && lockedNext.step === 5
+                  ? "当前选中的文案版本未合规"
+                  : lockedNext.blocking_reason || "完成当前步骤后解锁"}
+              </div>
             ) : (
-              <button
-                className="inline-flex items-center justify-center rounded-xl bg-[#0f6b5c] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:bg-[#9db8b1]"
-                disabled={pendingCount > 0 || confirming}
-                onClick={onConfirmAll}
-                type="button"
-              >
-                {confirming ? "确认中…" : pendingCount > 0 ? `还有 ${pendingCount} 项待确认` : "确认属性，生成内容 →"}
-              </button>
+              <div className="mt-1">流程已完成，可导出素材包</div>
             )}
           </div>
-        ) : null}
+          <button
+            className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={!nextStep}
+            onClick={() => goTo(activeStep + 1)}
+            type="button"
+          >
+            {nextStep
+              ? `下一步：${stepTitle(activeStep + 1)}`
+              : lockedNext
+                ? "下一步（待解锁）"
+                : "已完成"}
+          </button>
+        </div>
       </section>
-
-    </main>
+    </div>
   );
 }
 
-function ProductFallback() {
+function WizardFallback() {
   return (
-    <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+    <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
-      <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">
-        正在加载识别结果…
+      <div className="mx-auto max-w-6xl px-6 py-20 text-center text-sm text-[#8a9a9a]">
+        正在加载样衣流程…
       </div>
-    </main>
+    </div>
   );
 }
 
 export default function Page() {
   return (
-    <Suspense fallback={<ProductFallback />}>
-      <ProductView />
+    <Suspense fallback={<WizardFallback />}>
+      <ProductWizard />
     </Suspense>
   );
 }

@@ -216,9 +216,9 @@ export default function ProductsPage() {
                       {product.status === "confirmed" ? (
                         <Link
                           className="rounded-lg bg-[#0f6b5c] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0c5a4d]"
-                          href={`/products/${product.id}/studio`}
+                          href={`/products/${product.id}`}
                         >
-                          内容工厂
+                          继续流程
                         </Link>
                       ) : null}
                     </div>
