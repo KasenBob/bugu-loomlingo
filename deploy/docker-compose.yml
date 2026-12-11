@@ -1,3 +1,7 @@
+# Compose 项目名默认取目录名（deploy/ -> deploy），卷名因此是 deploy_pgdata/deploy_redisdata；
+# 把本文件拷到 /opt/bugu/shared 后启动，项目名会变成 shared，卷名也随之变化。
+# 这是同一份数据的两个卷：迁移/备份前先 `docker volume ls` 确认，或显式指定
+# `COMPOSE_PROJECT_NAME=bugu docker compose up -d`。容器名固定为 bugu-pg / bugu-redis。
 services:
   db:
     image: pgvector/pgvector:pg16

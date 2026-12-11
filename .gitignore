@@ -28,6 +28,10 @@ uploads/
 *.log
 .release/
 
+# 本地评测素材 / 手工发布产物（不进 Git，报告里引用的是本机路径）
+test_picture/
+bugu-*.tar.gz
+
 # ide
 .vscode/
 .idea/
