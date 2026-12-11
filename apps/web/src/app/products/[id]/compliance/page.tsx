@@ -90,6 +90,52 @@ function ComplianceView() {
   const [savingFix, setSavingFix] = useState(false);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkProgress, setCheckProgress] = useState(0);
+  const [checkStage, setCheckStage] = useState("读取文案与尺码表");
+  const checkTimers = useRef<number[]>([]);
+  const checkHideTimer = useRef<number | null>(null);
+  const skipNextCheck = useRef(false);
+
+  function clearCheckTimers() {
+    checkTimers.current.forEach((timer) => window.clearTimeout(timer));
+    checkTimers.current = [];
+    if (checkHideTimer.current) {
+      window.clearTimeout(checkHideTimer.current);
+      checkHideTimer.current = null;
+    }
+  }
+
+  function startProgress(stage: string) {
+    clearCheckTimers();
+    setChecking(true);
+    setCheckProgress(6);
+    setCheckStage(stage);
+    checkTimers.current = [
+      window.setTimeout(() => {
+        setCheckProgress(32);
+        setCheckStage("AI 逐项语义判定");
+      }, 600),
+      window.setTimeout(() => {
+        setCheckProgress(64);
+        setCheckStage("核对尺码/原产地/功效");
+      }, 2400),
+      window.setTimeout(() => {
+        setCheckProgress(88);
+        setCheckStage("汇总风险与修改建议");
+      }, 5000),
+    ];
+  }
+
+  function finishProgress() {
+    clearCheckTimers();
+    setCheckProgress(100);
+    setCheckStage("检查完成");
+    checkHideTimer.current = window.setTimeout(() => {
+      setChecking(false);
+      setCheckProgress(0);
+    }, 500);
+  }
   const [error, setError] = useState<string | null>(null);
   const [compositionEditor, setCompositionEditor] = useState<{
     fabric: string;
@@ -127,7 +173,34 @@ function ComplianceView() {
 
   useEffect(() => {
     if (!generation) return;
+    if (skipNextCheck.current) {
+      skipNextCheck.current = false;
+      return;
+    }
     let cancelled = false;
+    setChecking(true);
+    setCheckProgress(6);
+    setCheckStage("读取文案与尺码表");
+    const timers = [
+      window.setTimeout(() => {
+        if (!cancelled) {
+          setCheckProgress(32);
+          setCheckStage("AI 逐项语义判定");
+        }
+      }, 600),
+      window.setTimeout(() => {
+        if (!cancelled) {
+          setCheckProgress(64);
+          setCheckStage("核对尺码/原产地/功效");
+        }
+      }, 2400),
+      window.setTimeout(() => {
+        if (!cancelled) {
+          setCheckProgress(88);
+          setCheckStage("汇总风险与修改建议");
+        }
+      }, 5000),
+    ];
     checkCompliance(generation.id)
       .then((result) => {
         if (!cancelled) setCompliance(result);
@@ -136,9 +209,20 @@ function ComplianceView() {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "合规检查失败");
         }
+      })
+      .finally(() => {
+        if (cancelled) return;
+        timers.forEach((timer) => window.clearTimeout(timer));
+        setCheckProgress(100);
+        setCheckStage("检查完成");
+        checkHideTimer.current = window.setTimeout(() => {
+          setChecking(false);
+          setCheckProgress(0);
+        }, 500);
       });
     return () => {
       cancelled = true;
+      timers.forEach((timer) => window.clearTimeout(timer));
     };
   }, [generation]);
 
@@ -146,6 +230,8 @@ function ComplianceView() {
   const warnings = compliance?.counts.warn ?? 0;
   const highs = compliance?.counts.high ?? 0;
   const score = compliance?.score ?? 0;
+  const displayScore = compliance ? score : "—";
+  const displayCount = compliance ? activeChecks.length : "—";
   const exportAllowed = compliance?.export_allowed ?? false;
 
   const savedContentRef = useRef<string | null>(null);
@@ -258,10 +344,13 @@ function ComplianceView() {
     const check = fixDialog.check;
     setSavingFix(true);
     setFixDialogError(null);
+    startProgress("翻译修正内容");
     try {
       const translated = await toTargetLanguage(raw);
       const next = applyRuleFix(content, check, translated);
       const saved = await saveGenerationContent(generation.id, next);
+      setCheckStage("AI 重新判定");
+      skipNextCheck.current = true;
       setGeneration(saved);
       setContent(cloneContent(saved.content));
       const result = await checkCompliance(generation.id);
@@ -275,6 +364,7 @@ function ComplianceView() {
     } catch (err: unknown) {
       setFixDialogError(err instanceof Error ? err.message : "保存失败");
     } finally {
+      finishProgress();
       setSavingFix(false);
     }
   }
@@ -294,6 +384,7 @@ function ComplianceView() {
     if (!compositionEditor || !generation || !content) return;
     setSavingFix(true);
     setCompositionError(null);
+    startProgress("翻译成分与洗护");
     try {
       const [fabric, care] = await Promise.all([
         toTargetLanguage(compositionEditor.fabric),
@@ -311,6 +402,8 @@ function ComplianceView() {
       next.fabric = fabric;
       next.care = care;
       const saved = await saveGenerationContent(generation.id, next);
+      setCheckStage("AI 重新判定");
+      skipNextCheck.current = true;
       setGeneration(saved);
       setContent(cloneContent(saved.content));
       const result = await checkCompliance(generation.id);
@@ -324,17 +417,21 @@ function ComplianceView() {
     } catch (err: unknown) {
       setCompositionError(err instanceof Error ? err.message : "保存失败");
     } finally {
+      finishProgress();
       setSavingFix(false);
     }
   }
 
   async function recheck() {
     if (!generation) return;
+    startProgress("重新读取文案");
     try {
       const result = await checkCompliance(generation.id);
       setCompliance(result);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "重新检查失败");
+    } finally {
+      finishProgress();
     }
   }
 
@@ -433,6 +530,21 @@ function ComplianceView() {
           <span>{generation.variant}</span>
         </div>
 
+        {checking ? (
+          <div className="mb-4 rounded-xl border border-[#d9e2e0] bg-white px-4 py-3">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#0f6b5c]">{checkStage}</span>
+              <span className="tabular-nums text-[#5b6b6b]">{checkProgress}%</span>
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6eeeb]">
+              <div
+                className="h-full rounded-full bg-[#0f6b5c] transition-all duration-500"
+                style={{ width: `${checkProgress}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
+
         {error ? (
           <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
             {error}
@@ -449,12 +561,16 @@ function ComplianceView() {
                 }}
               >
                 <div className="flex h-32 w-32 flex-col items-center justify-center rounded-full bg-white">
-                  <span className="text-4xl font-bold tracking-tight">{score}</span>
+                  <span className="text-4xl font-bold tracking-tight">{displayScore}</span>
                   <span className="mt-1 text-[10px] text-[#5b6b6b]">合规分</span>
                 </div>
               </div>
               <h2 className="mt-5 text-base font-semibold">
-                {exportAllowed ? "可以导出" : `还有 ${pending} 项待修正`}
+                {!compliance
+                  ? "正在检查…"
+                  : exportAllowed
+                    ? "可以导出"
+                    : `还有 ${pending} 项待修正`}
               </h2>
               <p className="mt-2 text-xs leading-6 text-[#5b6b6b]">
                 {exportAllowed
@@ -477,7 +593,7 @@ function ComplianceView() {
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 text-center">
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
-                  <div className="text-xl font-bold text-[#0f6b5c]">{activeChecks.length}</div>
+                  <div className="text-xl font-bold text-[#0f6b5c]">{displayCount}</div>
                   <div className="text-[10px] text-[#5b6b6b]">条规则</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
@@ -489,7 +605,9 @@ function ComplianceView() {
                   <div className="text-[10px] text-[#5b6b6b]">检查耗时</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
-                  <div className="text-xl font-bold text-[#c8912f]">v{compliance?.rules_version ?? "0.1"}</div>
+                  <div className="text-xl font-bold text-[#c8912f]">
+                    {compliance ? `v${compliance.rules_version}` : "—"}
+                  </div>
                   <div className="text-[10px] text-[#5b6b6b]">规则版本</div>
                 </div>
               </div>
@@ -500,7 +618,7 @@ function ComplianceView() {
                 <div>
                   <h2 className="text-sm font-semibold">导出闸门</h2>
                   <p className="mt-1 text-[10px] text-white/60">
-                    高风险 {highs} · 待修正 {warnings} · 合规分 {score}
+                    高风险 {compliance ? highs : "—"} · 待修正 {compliance ? warnings : "—"} · 合规分 {displayScore}
                   </p>
                 </div>
                 <span
@@ -515,15 +633,15 @@ function ComplianceView() {
               </div>
               <div className="mt-4 grid grid-cols-3 gap-2 text-center text-[10px]">
                 <div className="rounded-lg bg-white/10 px-2 py-2">
-                  <div className="text-base font-bold">{highs}</div>
+                  <div className="text-base font-bold">{compliance ? highs : "—"}</div>
                   <div className="text-white/50">高风险</div>
                 </div>
                 <div className="rounded-lg bg-white/10 px-2 py-2">
-                  <div className="text-base font-bold">{warnings}</div>
+                  <div className="text-base font-bold">{compliance ? warnings : "—"}</div>
                   <div className="text-white/50">待修正</div>
                 </div>
                 <div className="rounded-lg bg-white/10 px-2 py-2">
-                  <div className="text-base font-bold">{score}</div>
+                  <div className="text-base font-bold">{displayScore}</div>
                   <div className="text-white/50">合规分</div>
                 </div>
               </div>
@@ -652,6 +770,20 @@ function ComplianceView() {
                 {compositionError}
               </p>
             ) : null}
+            {savingFix ? (
+              <div className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2">
+                <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                  <span>{checkStage}</span>
+                  <span className="tabular-nums">{checkProgress}%</span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#e6eeeb]">
+                  <div
+                    className="h-full rounded-full bg-[#0f6b5c] transition-all duration-500"
+                    style={{ width: `${checkProgress}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
 
             <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
               成分（含百分比）
@@ -736,6 +868,20 @@ function ComplianceView() {
               <p className="mt-4 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
                 {fixDialogError}
               </p>
+            ) : null}
+            {savingFix ? (
+              <div className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2">
+                <div className="flex items-center justify-between text-[10px] text-[#5b6b6b]">
+                  <span>{checkStage}</span>
+                  <span className="tabular-nums">{checkProgress}%</span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#e6eeeb]">
+                  <div
+                    className="h-full rounded-full bg-[#0f6b5c] transition-all duration-500"
+                    style={{ width: `${checkProgress}%` }}
+                  />
+                </div>
+              </div>
             ) : null}
 
             <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
