@@ -407,6 +407,10 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
       const merged = mergeCheck(compliance, updated);
       const committed = await commitCompliance(generation.id, merged.checks);
       setCompliance(committed);
+      if (product) setSelectedGenerationId(product.id, generation.id);
+      setGeneration((prev) =>
+        prev ? { ...prev, compliance_score: committed.score } : prev,
+      );
       onRefresh?.();
       if (updated && updated.level !== "pass") {
         setFixDialogError(`已保存，但该规则仍未通过：${updated.message}`);
@@ -463,6 +467,10 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
       const merged = mergeCheck(compliance, updated);
       const committed = await commitCompliance(generation.id, merged.checks);
       setCompliance(committed);
+      if (product) setSelectedGenerationId(product.id, generation.id);
+      setGeneration((prev) =>
+        prev ? { ...prev, compliance_score: committed.score } : prev,
+      );
       onRefresh?.();
       if (updated && updated.level !== "pass") {
         setCompositionError(`已保存，但成分/洗护仍未通过：${updated.message}`);

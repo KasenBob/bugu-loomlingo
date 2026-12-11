@@ -870,7 +870,22 @@ def confirm_generation_content(
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     if (generation.compliance_score or 0) < 100:
-        raise HTTPException(status_code=409, detail="合规未通过，不能确认文案")
+        # 防御旧分数：以当前内容重新判定一次，避免“合规页已改到 100、
+        # confirm 仍读旧分数”导致第 5 步被误拦。
+        refreshed = assess_compliance(generation)
+        generation.compliance_score = refreshed["score"]
+        db.commit()
+        db.refresh(generation)
+        if refreshed["score"] < 100:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "当前版本合规分仍为 "
+                    f"{refreshed['score']}，请回到第 4 步修正 "
+                    f"{refreshed['counts']['high']} 个高风险、"
+                    f"{refreshed['counts']['warn']} 个待修正项"
+                ),
+            )
     if generation.original_content is None:
         generation.original_content = generation.content
     generation.content_confirmed_at = func.now()
