@@ -90,13 +90,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     ]);
     setProduct(nextProduct);
     setImages(nextImages);
-    const confirmed = generations.filter(
-      (item) => (item.compliance_score ?? 0) >= 100 && item.content_confirmed_at,
-    );
     const preferred = getSelectedGenerationId(id);
-    const target = confirmed.find((item) => item.id === preferred) ?? confirmed[0] ?? null;
+    const target =
+      generations.find((item) => item.id === preferred) ?? generations[0] ?? null;
     setGeneration(target);
-    if (!target) setError("请先在第 5 步确认对外文案，再生成套图。");
+    if (!target) setError("还没有生成文案，请先完成第 3 步。");
   }
 
   useEffect(() => {
@@ -112,15 +110,12 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         setProduct(nextProduct);
         setImages(nextImages);
         const corrected = readCorrected(id);
-        const confirmed = generations.filter(
-          (item) => (item.compliance_score ?? 0) >= 100 && item.content_confirmed_at,
-        );
         const preferred = getSelectedGenerationId(id) ?? corrected?.generationId ?? "";
         const nextSelected =
-          confirmed.find((item) => item.id === preferred) ?? confirmed[0] ?? null;
+          generations.find((item) => item.id === preferred) ?? generations[0] ?? null;
         if (nextSelected?.id) setSelectedGenerationId(id, nextSelected.id);
         setGeneration(nextSelected);
-        if (!nextSelected) setError("请先在第 5 步确认对外文案，再生成套图。");
+        if (!nextSelected) setError("还没有生成文案，请先完成第 3 步。");
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "加载失败");
       } finally {
@@ -140,8 +135,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   async function generate() {
     const active = generation;
-    if ((active?.compliance_score ?? 0) < 100) {
-      setError("当前选中的文案版本未通过合规检查，请先在第 4 步完成合规。");
+    if (!active) {
+      setError("还没有生成文案，请先完成第 3 步。");
       return;
     }
     setGenerating(true);
@@ -346,9 +341,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   const total = images.length + (product.image_url ? 1 : 0);
   const activeGeneration = generation;
-  const compliant = (activeGeneration?.compliance_score ?? 0) >= 100 && Boolean(
-    activeGeneration?.content_confirmed_at,
-  );
 
   return (
     <div className="text-[#1f2a2a]">
@@ -366,7 +358,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!compliant || downloadingSet || images.length === 0}
+                disabled={downloadingSet || images.length === 0}
                 onClick={downloadSet}
                 type="button"
               >
@@ -374,7 +366,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-sm font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:opacity-60"
-                disabled={!compliant || !images.length || longing}
+                disabled={!images.length || longing}
                 onClick={generateLong}
                 type="button"
               >
@@ -382,7 +374,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
-                disabled={!compliant || !activeGeneration || exporting}
+                disabled={!activeGeneration || exporting}
                 onClick={downloadBundle}
                 type="button"
               >
@@ -408,9 +400,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="rounded-full border border-[#e1e9e6] bg-white px-3 py-1.5 text-xs text-[#5b6b6b]">
-              {compliant ? "当前版本已合规" : "当前版本未合规"}
-            </span>
             <span className="rounded-full border border-[#e1e9e6] bg-white px-3 py-1.5 text-xs text-[#5b6b6b]">
               共 {total} 张
             </span>
@@ -439,7 +428,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           </div>
           <button
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
-            disabled={!compliant || generating}
+            disabled={!activeGeneration || generating}
             onClick={generate}
             type="button"
           >
