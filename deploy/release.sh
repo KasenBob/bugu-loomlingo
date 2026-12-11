@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mac 端：发布前检查 -> 构建 Web（内联 NEXT_PUBLIC_API_BASE=/api）-> 打包 -> 打 tag -> push -> GitHub Release
+# Mac 端：发布前检查 -> 构建 Web（内联 NEXT_PUBLIC_API_BASE=，同源 /api/v1）-> 打包 -> 打 tag -> push -> GitHub Release
 # 用法：deploy/release.sh v0.1.0
 #
 # 安全约定：
@@ -61,8 +61,8 @@ if [[ "$DRY_RUN" != "1" ]]; then
   fi
 fi
 
-echo "==> 1/5 构建 Web（NEXT_PUBLIC_API_BASE=/api 在构建期内联）"
-export NEXT_PUBLIC_API_BASE="/api"
+echo "==> 1/5 构建 Web（NEXT_PUBLIC_API_BASE 置空，浏览器走同源 /api/v1，由 Nginx 反代）"
+export NEXT_PUBLIC_API_BASE=""
 export NEXT_TELEMETRY_DISABLED=1
 if [[ -f pnpm-workspace.yaml ]]; then
   pnpm install --frozen-lockfile
