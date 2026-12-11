@@ -8,5 +8,5 @@ export default async function Page({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  redirect(`/products/${id}?step=5`);
+  redirect(`/products/${id}?step=6`);
 }
