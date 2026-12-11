@@ -99,7 +99,6 @@ def _confirmed_generation_count(db: Session, product_id: str) -> int:
         .filter(
             Generation.product_id == product_id,
             Generation.content_confirmed_at.isnot(None),
-            Generation.compliance_score >= 100,
         )
         .scalar()
         or 0
@@ -123,7 +122,8 @@ def build_product_workflow(db: Session, product: Product) -> ProductWorkflowOut:
         and has_recognized_attributes(product)
     )
     step3 = step2 and generation_count > 0
-    step4 = step3 and _compliance_passed(latest)
+    # 第 4 步是“合规检查/修改”工作台，不是通过闸门：文案产出即完成本步。
+    step4 = step3
     step5 = step4 and confirmed_count > 0
     step6 = step5 and images_count > 0
     completed = [step1, step2, step3, step4, step5, step6]

@@ -669,21 +669,12 @@ def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
     assert generated.status_code == 201, generated.text
     generation_id = generated.json()["id"]
     body = client.get(f"/api/v1/products/{product_id}/workflow").json()
-    assert body["current_step"] == 4
+    assert body["current_step"] == 5
+    assert body["steps"][3]["completed"] is True
     assert body["latest_generation_id"] == generation_id
     assert body["generation_count"] == 1
     assert body["compliance_score"] == 96
 
-    image_set = client.post(
-        f"/api/v1/products/{product_id}/image-set/generate",
-        json={"generation_id": generation_id},
-    )
-    assert image_set.status_code == 409
-    assert "合规未通过" in image_set.json()["detail"]["message"]
-
-    monkeypatch.setattr("app.routes.assess_compliance", _passing_compliance)
-    checked = client.post(f"/api/v1/generations/{generation_id}/compliance")
-    assert checked.status_code == 200, checked.text
     body = client.get(f"/api/v1/products/{product_id}/workflow").json()
     assert body["current_step"] == 5
     assert body["steps"][3]["completed"] is True
@@ -774,8 +765,7 @@ def test_batch_generation_and_export_require_previous_steps(client) -> None:
         status="confirmed", generation_score=96
     )
     exported = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert exported.status_code == 409
-    assert "合规未通过" in exported.json()["detail"]["message"]
+    assert exported.status_code == 200, exported.text
 
 
 def test_commit_compliance_persists_score_and_rejects_partial(client):

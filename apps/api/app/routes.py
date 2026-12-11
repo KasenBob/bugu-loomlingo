@@ -269,15 +269,7 @@ def generate_image_set(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    # 套图只使用确认后的文案；合规已在第 4 步完成，这里不再二次判定。
-    if (generation.compliance_score or 0) < 100:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": "合规未通过，不能生成套图；请先修正风险项并确认文案。",
-                "score": generation.compliance_score or 0,
-            },
-        )
+    # 套图只使用确认后的文案；合规是第 4 步的参考信息，不再作为闸门。
     if generation.content_confirmed_at is None:
         raise HTTPException(status_code=409, detail="请先确认对外文案")
 
@@ -877,8 +869,6 @@ def confirm_generation_content(
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
-    if (generation.compliance_score or 0) < 100:
-        raise HTTPException(status_code=409, detail="合规未通过，不能确认文案")
     if generation.original_content is None:
         generation.original_content = generation.content
     generation.content_confirmed_at = func.now()
@@ -971,16 +961,6 @@ def export_generation(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    check = assess_compliance(snapshot)
-    if not check["export_allowed"]:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": "合规未通过，无法导出素材包；请先修正风险项。",
-                "score": check["score"],
-                "counts": check["counts"],
-            },
-        )
     set_images = (
         db.query(ProductImage)
         .filter(ProductImage.product_id == generation.product_id)
