@@ -327,10 +327,14 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
                 break
             last_error = "模型返回内容为空"
         except Exception as exc:
-            last_error = str(exc)
+            if isinstance(exc, (httpx.TransportError, OSError)):
+                last_error = "翻译服务网络不可用，请稍后重试"
+            else:
+                last_error = str(exc)
             translated = ""
         if attempt == 0:
             logger.warning("translation empty/error, retrying: %s", last_error)
+            time.sleep(0.6)
 
     if not translated:
         raise CopyGenerationError(f"翻译失败：{last_error or '模型返回内容为空'}")

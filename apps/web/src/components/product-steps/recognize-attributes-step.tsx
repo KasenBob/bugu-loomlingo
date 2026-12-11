@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, forwardRef, useEffect, useImperativeHandle, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
 import {
@@ -424,7 +424,12 @@ type StepProps = {
   onRefresh?: () => void;
 };
 
-function ProductView({ phase, onAdvance, onRefresh }: StepProps) {
+export type RecognizeAttributesHandle = {
+  confirm: () => void;
+};
+
+const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
+  function ProductView({ phase, onAdvance, onRefresh }, ref) {
   const params = useParams<{ id: string }>();
   const id = params.id;
   const [product, setProduct] = useState<Product | null>(null);
@@ -500,6 +505,10 @@ function ProductView({ phase, onAdvance, onRefresh }: StepProps) {
 
   async function onConfirmAll() {
     if (!product || confirming) return;
+    if (pendingCount > 0) {
+      setAttributeError(`还有 ${pendingCount} 项待确认，请逐项确认或修改。`);
+      return;
+    }
     setAttributeError(null);
     setConfirming(true);
     try {
@@ -511,6 +520,8 @@ function ProductView({ phase, onAdvance, onRefresh }: StepProps) {
       setConfirming(false);
     }
   }
+
+  useImperativeHandle(ref, () => ({ confirm: onConfirmAll }));
 
   async function onSaveSizeChart(rows: SizeChartRow[]) {
     if (!product) return;
@@ -794,24 +805,19 @@ function ProductView({ phase, onAdvance, onRefresh }: StepProps) {
                         : "8 个属性都已达到 80% 以上，可以确认并进入内容生成。"}
                   </p>
                 </div>
-                {confirmed ? (
-                  <span className="inline-flex items-center justify-center rounded-xl border border-[#cfe0da] bg-[#eaf4f0] px-5 py-2.5 text-sm font-semibold text-[#0f6b5c]">
-                    已确认，可进入第 3 步
-                  </span>
-                ) : (
-                  <button
-                    className="inline-flex items-center justify-center rounded-xl bg-[#0f6b5c] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:bg-[#9db8b1]"
-                    disabled={pendingCount > 0 || confirming}
-                    onClick={onConfirmAll}
-                    type="button"
-                  >
-                    {confirming
-                      ? "确认中…"
-                      : pendingCount > 0
-                        ? `还有 ${pendingCount} 项待确认`
-                        : "确认属性，进入内容生成 →"}
-                  </button>
-                )}
+                <span className={`inline-flex items-center justify-center rounded-xl border px-5 py-2.5 text-sm font-semibold ${
+                  confirmed
+                    ? "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
+                    : pendingCount > 0
+                      ? "border-[#f0dfbd] bg-[#fbf3e4] text-[#8a5a16]"
+                      : "border-[#cfe0da] bg-white text-[#0f6b5c]"
+                }`}>
+                  {confirmed
+                    ? "已确认，可进入第 3 步"
+                    : pendingCount > 0
+                      ? `还有 ${pendingCount} 项待确认`
+                      : "属性已确认，可进入第 3 步"}
+                </span>
               </div>
             ) : null}
           </>
@@ -819,7 +825,7 @@ function ProductView({ phase, onAdvance, onRefresh }: StepProps) {
       </section>
     </div>
   );
-}
+});
 
 function ProductFallback() {
   return (
@@ -831,10 +837,20 @@ function ProductFallback() {
   );
 }
 
-export default function RecognizeAttributesStep(props: StepProps) {
+function RecognizeAttributesStepInner(
+  props: StepProps,
+  ref: React.ForwardedRef<RecognizeAttributesHandle>,
+) {
   return (
     <Suspense fallback={<ProductFallback />}>
-      <ProductView {...props} />
+      <ProductView ref={ref} {...props} />
     </Suspense>
   );
 }
+
+const RecognizeAttributesStep = forwardRef<
+  RecognizeAttributesHandle,
+  StepProps
+>(RecognizeAttributesStepInner);
+
+export default RecognizeAttributesStep;

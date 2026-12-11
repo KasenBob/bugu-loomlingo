@@ -561,14 +561,6 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                 {checking ? "检查中…" : "重新检查"}
               </button>
               {exportAllowed ? (
-                <Link
-                  className="rounded-lg bg-[#c8912f] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#a9751f]"
-                  href={`/products/${product.id}?step=5`}
-                >
-                  生成套图 →
-                </Link>
-              ) : null}
-              {exportAllowed ? (
                 <button
                   className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d] disabled:opacity-50"
                   disabled={downloading}

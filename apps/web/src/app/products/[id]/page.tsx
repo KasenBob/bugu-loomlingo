@@ -10,7 +10,9 @@ import CopyConfirmStep, {
   type CopyConfirmHandle,
 } from "@/components/product-steps/copy-confirm-step";
 import GalleryStep from "@/components/product-steps/gallery-step";
-import RecognizeAttributesStep from "@/components/product-steps/recognize-attributes-step";
+import RecognizeAttributesStep, {
+  type RecognizeAttributesHandle,
+} from "@/components/product-steps/recognize-attributes-step";
 import StudioStep from "@/components/product-steps/studio-step";
 import {
   getProduct,
@@ -49,6 +51,7 @@ function ProductWizard() {
   const [confirmedJump, setConfirmedJump] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const confirmRef = useRef<CopyConfirmHandle | null>(null);
+  const recognizeRef = useRef<RecognizeAttributesHandle | null>(null);
 
   const refresh = useCallback(async () => {
     const [nextProduct, nextWorkflow, nextGenerations] = await Promise.all([
@@ -212,6 +215,7 @@ function ProductWizard() {
       ? workflow.steps.find((item) => item.step === activeStep + 1) ?? null
       : null;
   const isCopyConfirmStep = activeStep === 5;
+  const isRecognizeStep = activeStep === 2;
   const lockedNext =
     maxStep < workflow.steps.length
       ? workflow.steps.find((item) => item.step === maxStep + 1) ?? null
@@ -248,6 +252,7 @@ function ProductWizard() {
         <div className="mt-6">
           {activeStep <= 2 ? (
             <RecognizeAttributesStep
+              ref={recognizeRef}
               onAdvance={handleAdvance}
               onRefresh={handleRefresh}
               phase={activeStep === 1 ? 1 : 2}
@@ -312,10 +317,14 @@ function ProductWizard() {
           </div>
           <button
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={isCopyConfirmStep ? confirming : !nextStep}
+            disabled={isCopyConfirmStep ? confirming : isRecognizeStep ? false : !nextStep}
             onClick={() => {
               if (isCopyConfirmStep) {
                 confirmRef.current?.confirm();
+                return;
+              }
+              if (isRecognizeStep) {
+                recognizeRef.current?.confirm();
                 return;
               }
               goTo(activeStep + 1);
@@ -326,7 +335,9 @@ function ProductWizard() {
               ? confirming
                 ? "正在确认…"
                 : "下一步：套图与导出"
-              : nextStep
+              : isRecognizeStep
+                ? "下一步：生成内容"
+                : nextStep
                 ? `下一步：${stepTitle(activeStep + 1)}`
                 : lockedNext
                   ? "下一步（待解锁）"
