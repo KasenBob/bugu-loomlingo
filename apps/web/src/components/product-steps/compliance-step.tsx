@@ -736,7 +736,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold">检查清单</h2>
-                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮编辑；输入中文会自动翻译，保存后只复检当前项。</p>
+                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮编辑，支持中文输入自动翻译。</p>
                 </div>
                 <span className="text-[10px] text-[#9aa8a5]">
                   {compliance ? new Date(compliance.checked_at).toLocaleString("zh-CN") : ""}

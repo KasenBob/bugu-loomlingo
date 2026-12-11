@@ -262,16 +262,7 @@ function ProductWizard() {
               <CopyConfirmStep
                 ref={confirmRef}
                 generation={selectedGeneration}
-                onBlocked={(message) => {
-                  if (message.includes("合规未通过")) {
-                    router.replace(`/products/${id}?step=4`, { scroll: false });
-                    refresh().catch(() => {
-                      /* 回到第 4 步后由页面重新拉取真实分数 */
-                    });
-                    return;
-                  }
-                  setBanner(message);
-                }}
+                onBlocked={setBanner}
                 onBusyChange={setConfirming}
                 onConfirmed={() => {
                   if (selectedGeneration) {
@@ -286,7 +277,7 @@ function ProductWizard() {
               />
             ) : (
               <div className="rounded-2xl border border-[#f0dfbd] bg-[#fbf3e4] p-8 text-sm leading-6 text-[#8a5a16]">
-                当前版本没有通过合规检查，不能确认文案。请回到第 4 步修正风险项，或选择一个 100 分的版本。
+                还没有生成文案，请先完成第 3 步。
               </div>
             )
           ) : (

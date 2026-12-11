@@ -387,7 +387,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               套图生成与编辑
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b6b6b]">
-              根据已通过合规的文案生成主图、卖点图、材质图、尺码图、场景图；可以继续插入自己的图片，最后连同详情长图一起导出。
+              生成主图、卖点图、材质图、尺码图、场景图，也可以插入自己的图片。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -592,7 +592,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         ) : null}
 
         <div className="mt-8 rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] p-5 text-xs leading-5 text-[#8a5a16]">
-          导出顺序：先在「合规检查」把风险项修正完，再回本页生成套图。完整素材包包含：5 张套图、你插入的图片、详情长图、listing、尺码表、合规报告和 manifest。
+          完整素材包包含：5 张套图、你插入的图片、详情长图、listing、尺码表、合规报告和 manifest。
         </div>
       </section>
     </div>

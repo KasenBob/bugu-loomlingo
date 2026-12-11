@@ -248,7 +248,7 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
         <p className="text-xs font-medium tracking-[0.18em] text-[#c8912f]">STEP 05 · 文案确认</p>
         <h2 className="mt-2 text-xl font-semibold text-[#1f2a2a]">确认对外文案</h2>
         <p className="mt-1 text-sm leading-6 text-[#5b6b6b]">
-          左边是生成时的原始文案，右边是合规修改后的文案。确认后，套图只使用这一份文案，不再选择版本，也不再做合规检查。
+          对照原始文案与合规修改后的文案。
         </p>
         {changedLabels.length > 0 ? (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -259,13 +259,7 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
               </span>
             ))}
           </div>
-        ) : (
-          <p className="mt-3 text-xs text-[#8a9a9a]">
-            {hasOriginal
-              ? "原始文案与当前文案一致，没有合规改动。"
-              : "该版本生成于旧版，原始文案未留存；确认后以当前合规文案为准。"}
-          </p>
-        )}
+        ) : null}
       </div>
 
       {translationPartial ? (
@@ -292,9 +286,6 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
           <h3 className="text-sm font-semibold text-[#1f2a2a]">原始文案</h3>
-          <p className="mt-1 text-xs text-[#8a9a9a]">
-            {hasOriginal ? "生成时的版本，仅用于对照" : "旧版未留存原始文案，仅显示当前内容"}
-          </p>
           <div className="mt-4 space-y-3">
             <div>
               <p className="mb-1 text-xs font-medium text-[#8a9a9a]">标题</p>
