@@ -241,8 +241,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   async function generateLong() {
     const active = generation;
-    if ((active?.compliance_score ?? 0) < 100) {
-      setError("当前选中的文案版本未通过合规检查，不能生成长图。");
+    if (!active) {
+      setError("还没有生成文案，请先完成第 3 步。");
       return;
     }
     if (!images.length) {
@@ -274,11 +274,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   }
 
   async function downloadSet() {
-    const active = generation;
-    if ((active?.compliance_score ?? 0) < 100) {
-      setError("当前选中的文案版本未通过合规检查，不能导出套图。");
-      return;
-    }
     if (downloadingSet) return;
     setDownloadingSet(true);
     setError("");
@@ -298,10 +293,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     const active = generation;
     if (!active) {
       setError("还没有生成宣传内容，无法导出完整素材包");
-      return;
-    }
-    if ((active.compliance_score ?? 0) < 100) {
-      setError("当前选中的文案版本未通过合规检查，不能导出素材包。");
       return;
     }
     setExporting(true);
