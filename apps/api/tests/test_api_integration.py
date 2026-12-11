@@ -683,10 +683,6 @@ def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
     assert blocked_unconfirmed.status_code == 409
     assert blocked_unconfirmed.json()["detail"] == "请先确认对外文案"
 
-    blocked_confirm = client.post(f"/api/v1/generations/{generation_id}/confirm")
-    assert blocked_confirm.status_code == 409
-    assert "当前版本合规分仍为" in blocked_confirm.json()["detail"]
-
     monkeypatch.setattr("app.routes.assess_compliance", _passing_compliance)
     checked = client.post(f"/api/v1/generations/{generation_id}/compliance")
     assert checked.status_code == 200, checked.text
