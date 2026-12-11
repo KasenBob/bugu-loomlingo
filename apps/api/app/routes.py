@@ -869,6 +869,8 @@ def confirm_generation_content(
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
+    if (generation.compliance_score or 0) < 100:
+        raise HTTPException(status_code=409, detail="合规未通过，不能确认文案")
     if generation.original_content is None:
         generation.original_content = generation.content
     generation.content_confirmed_at = func.now()

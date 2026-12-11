@@ -669,16 +669,12 @@ def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
     assert generated.status_code == 201, generated.text
     generation_id = generated.json()["id"]
     body = client.get(f"/api/v1/products/{product_id}/workflow").json()
-    assert body["current_step"] == 5
-    assert body["steps"][3]["completed"] is True
+    assert body["current_step"] == 4
+    assert body["steps"][3]["completed"] is False
     assert body["latest_generation_id"] == generation_id
     assert body["generation_count"] == 1
     assert body["compliance_score"] == 96
-
-    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
-    assert body["current_step"] == 5
-    assert body["steps"][3]["completed"] is True
-    assert body["blocking_reason"] == "请先确认对外文案"
+    assert body["blocking_reason"] == "请先完成合规检查并确保通过"
 
     blocked_unconfirmed = client.post(
         f"/api/v1/products/{product_id}/image-set/generate",
@@ -686,6 +682,18 @@ def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
     )
     assert blocked_unconfirmed.status_code == 409
     assert blocked_unconfirmed.json()["detail"] == "请先确认对外文案"
+
+    blocked_confirm = client.post(f"/api/v1/generations/{generation_id}/confirm")
+    assert blocked_confirm.status_code == 409
+    assert blocked_confirm.json()["detail"] == "合规未通过，不能确认文案"
+
+    monkeypatch.setattr("app.routes.assess_compliance", _passing_compliance)
+    checked = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert checked.status_code == 200, checked.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 5
+    assert body["steps"][3]["completed"] is True
+    assert body["blocking_reason"] == "请先确认对外文案"
 
     confirmed_copy = client.post(f"/api/v1/generations/{generation_id}/confirm")
     assert confirmed_copy.status_code == 200, confirmed_copy.text

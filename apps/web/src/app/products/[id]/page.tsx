@@ -114,10 +114,19 @@ function ProductWizard() {
   const selectedConfirmed = Boolean(selectedGeneration?.content_confirmed_at);
 
   const currentStep = workflow?.current_step ?? 1;
-  // 合规检查只是第 4 步的编辑工作台，不再作为第 5 步的通过闸门。
-  // 只要当前版本已有文案，确认后即可进入套图。
-  const selectedReady = Boolean(selectedGeneration?.content);
-  const baseMaxStep = selectedConfirmed ? 6 : selectedReady ? 5 : currentStep;
+  // 第 4 步必须通过合规检查才能进入第 5 步；第 5 步确认后直接进入套图，
+  // 第 6 步不再重复合规判定。
+  const selectedCompliant =
+    selectedScore !== null && selectedScore >= 100;
+  const selectedNotCompliant =
+    Boolean(selectedGeneration?.content) && !selectedCompliant;
+  const baseMaxStep = selectedNotCompliant
+    ? 4
+    : selectedConfirmed
+      ? 6
+      : selectedCompliant
+        ? 5
+        : currentStep;
   const maxStep = confirmedJump ? 6 : baseMaxStep;
 
   const rawStep = searchParams.get("step");
@@ -128,8 +137,10 @@ function ProductWizard() {
   const blockedParam = searchParams.get("blocked") === "1";
   const blockedNotice =
     blockedParam && workflow
-      ? workflow.steps.find((step) => step.step === maxStep + 1)
-          ?.blocking_reason || "请先完成上一步流程。"
+      ? selectedNotCompliant && maxStep === 4
+        ? `当前选中的文案版本未通过合规检查（${selectedScore ?? 0} 分），请回到第 4 步重新检查。`
+        : workflow.steps.find((step) => step.step === maxStep + 1)
+            ?.blocking_reason || "请先完成上一步流程。"
       : "";
 
   useEffect(() => {
@@ -232,7 +243,14 @@ function ProductWizard() {
         ) : null}
 
         <div className="mt-6">
-          {activeStep <= 2 ? (
+          {selectedNotCompliant && !blockedParam ? (
+          <div className="mt-4 rounded-xl border border-[#ecc5bd] bg-[#fbeae6] px-4 py-3 text-sm leading-6 text-[#9a2f1f]">
+            当前选中的文案版本未通过合规检查（{selectedScore ?? 0} 分），第 5 步已锁定。
+            请回到第 4 步检查，或切换到已合规的版本。
+          </div>
+        ) : null}
+
+        {activeStep <= 2 ? (
             <RecognizeAttributesStep
               ref={recognizeRef}
               onAdvance={handleAdvance}
@@ -289,7 +307,9 @@ function ProductWizard() {
             ) : lockedNext ? (
               <div className="mt-1 max-w-[460px]">
                 下一步「{lockedNext.title}」：
-                {lockedNext.blocking_reason || "完成当前步骤后解锁"}
+                {selectedNotCompliant && lockedNext.step === 5
+                  ? "当前选中的文案版本未合规"
+                  : lockedNext.blocking_reason || "完成当前步骤后解锁"}
               </div>
             ) : (
               <div className="mt-1">流程已完成，可导出素材包</div>
