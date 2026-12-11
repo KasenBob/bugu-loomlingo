@@ -246,13 +246,6 @@ function ProductWizard() {
         ) : null}
 
         <div className="mt-6">
-          {selectedNotCompliant && !blockedParam ? (
-          <div className="mt-4 rounded-xl border border-[#ecc5bd] bg-[#fbeae6] px-4 py-3 text-sm leading-6 text-[#9a2f1f]">
-            当前选中的文案版本未通过合规检查（{selectedScore ?? 0} 分），第 5 步已锁定。
-            请回到第 4 步检查，或切换到已合规的版本。
-          </div>
-        ) : null}
-
         {activeStep <= 2 ? (
             <RecognizeAttributesStep
               ref={recognizeRef}
@@ -269,7 +262,16 @@ function ProductWizard() {
               <CopyConfirmStep
                 ref={confirmRef}
                 generation={selectedGeneration}
-                onBlocked={setBanner}
+                onBlocked={(message) => {
+                  if (message.includes("合规未通过")) {
+                    router.replace(`/products/${id}?step=4`, { scroll: false });
+                    refresh().catch(() => {
+                      /* 回到第 4 步后由页面重新拉取真实分数 */
+                    });
+                    return;
+                  }
+                  setBanner(message);
+                }}
                 onBusyChange={setConfirming}
                 onConfirmed={() => {
                   if (selectedGeneration) {
