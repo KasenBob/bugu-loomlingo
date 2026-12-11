@@ -29,6 +29,7 @@ from app.schemas import (
     BatchGenerateRequest,
     BatchGenerationError,
     BatchGenerationOut,
+    ComplianceCheck,
     ComplianceOut,
     ContentUpdate,
     ExportRequest,
@@ -53,7 +54,7 @@ from app.services.annotation import (
     upsert_annotation,
     validate_for_submit,
 )
-from app.services.compliance_llm import assess_compliance
+from app.services.compliance_llm import RULE_SPECS, assess_compliance, assess_single
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
@@ -804,13 +805,15 @@ def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Respon
 def update_generation_content(
     generation_id: str,
     payload: ContentUpdate,
+    recheck: bool = True,
     db: Session = Depends(get_db),
 ) -> Generation:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     generation.content = payload.content
-    generation.compliance_score = assess_compliance(generation)["score"]
+    if recheck:
+        generation.compliance_score = assess_compliance(generation)["score"]
     db.commit()
     db.refresh(generation)
     return generation
@@ -830,6 +833,20 @@ def check_generation(
     db.commit()
     db.refresh(generation)
     return result
+
+
+@router.post("/generations/{generation_id}/compliance/{rule_id}", response_model=ComplianceCheck)
+def check_generation_item(
+    generation_id: str,
+    rule_id: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    if rule_id not in {item["rule_id"] for item in RULE_SPECS}:
+        raise HTTPException(status_code=404, detail="合规规则不存在")
+    return assess_single(generation, rule_id)
 
 
 @router.post("/generations/{generation_id}/export")

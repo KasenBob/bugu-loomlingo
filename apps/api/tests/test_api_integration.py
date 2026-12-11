@@ -520,3 +520,28 @@ def test_cannot_delete_an_image_through_another_product(client, auth) -> None:
     assert (
         len(client.get(f"/api/v1/products/{owner['id']}/images").json()) == 1
     )
+
+
+def test_single_compliance_rule_rechecks_only_that_rule(client, monkeypatch):
+    _, generation_id = _seed_generation()
+    calls: list[str] = []
+
+    def fake_single(_generation: Generation, rule_id: str) -> dict:
+        calls.append(rule_id)
+        return {
+            "rule_id": rule_id,
+            "category": "原产地/认证",
+            "level": "pass",
+            "message": "已标注原产地",
+            "suggestion": "保持",
+            "location": "description",
+        }
+
+    monkeypatch.setattr("app.routes.assess_single", fake_single)
+    response = client.post(f"/api/v1/generations/{generation_id}/compliance/ORIGIN")
+    assert response.status_code == 200, response.text
+    assert response.json()["rule_id"] == "ORIGIN"
+    assert calls == ["ORIGIN"]
+
+    missing = client.post(f"/api/v1/generations/{generation_id}/compliance/UNKNOWN")
+    assert missing.status_code == 404

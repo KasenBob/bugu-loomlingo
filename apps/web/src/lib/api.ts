@@ -362,16 +362,27 @@ export function listGenerations(id: string) {
 export function saveGenerationContent(
   generationId: string,
   content: GenerationContent,
+  recheck = true,
 ) {
-  return request<Generation>(`/api/v1/generations/${generationId}/content`, {
-    method: "PATCH",
-    body: JSON.stringify({ content }),
-  });
+  return request<Generation>(
+    `/api/v1/generations/${generationId}/content?recheck=${recheck ? "true" : "false"}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    },
+  );
 }
 
 export function checkCompliance(generationId: string) {
   return request<ComplianceResult>(
     `/api/v1/generations/${generationId}/compliance`,
+    { method: "POST" },
+  );
+}
+
+export function checkComplianceItem(generationId: string, ruleId: string) {
+  return request<ComplianceCheck>(
+    `/api/v1/generations/${generationId}/compliance/${ruleId}`,
     { method: "POST" },
   );
 }

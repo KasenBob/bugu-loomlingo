@@ -76,8 +76,8 @@ RULE_SPECS: list[dict[str, str]] = [
     },
 ]
 
-_MEDICAL = re.compile(r"治疗|治愈|抗菌|杀菌|丰胸|减肥|矫正|医用|医疗级", re.I)
-_ABSOLUTE = re.compile(r"best\s*seller|no\.?\s*1|top\s*1|第一品牌|绝对|永久|顶级", re.I)
+_MEDICAL = re.compile(r"治疗|治愈|抗菌|杀菌|丰胸|减肥|矫正|医用|医疗级", re.IGNORECASE)
+_ABSOLUTE = re.compile(r"best\s*seller|no\.?\s*1|top\s*1|第一品牌|绝对|永久|顶级", re.IGNORECASE)
 
 
 def _prompt(generation: Generation) -> str:
@@ -125,7 +125,7 @@ def _prompt(generation: Generation) -> str:
 必须且只能输出上面 8 个 rule_id，每个一次。"""
 
 
-def _call_llm(generation: Generation) -> dict[str, Any]:
+def _request_llm(prompt: str) -> dict[str, Any]:
     settings = get_settings()
     if not settings.deepseek_api_key:
         raise RuntimeError("DEEPSEEK_API_KEY 未配置")
@@ -136,7 +136,7 @@ def _call_llm(generation: Generation) -> dict[str, Any]:
                 "role": "system",
                 "content": "你是严格的跨境商品合规审核员，只输出 JSON。",
             },
-            {"role": "user", "content": _prompt(generation)},
+            {"role": "user", "content": prompt},
         ],
         "temperature": 0.1,
         "max_tokens": 3000,
@@ -147,9 +147,13 @@ def _call_llm(generation: Generation) -> dict[str, Any]:
         try:
             payload = _post(body, settings)
             return _parse_json(_message_content(payload))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - retry any provider error
             last_error = exc
     raise last_error or RuntimeError("LLM compliance review returned no content")
+
+
+def _call_llm(generation: Generation) -> dict[str, Any]:
+    return _request_llm(_prompt(generation))
 
 
 def _fallback_check(generation: Generation, rule_id: str) -> dict[str, Any]:
@@ -218,6 +222,64 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
         "rules_version": RULES_VERSION,
         "checked_at": datetime.now(UTC),
     }
+
+
+def _single_prompt(generation: Generation, spec: dict[str, str]) -> str:
+    content = json.dumps(generation.content or {}, ensure_ascii=False, indent=2)
+    return f"""你是普宁内衣产业带的跨境商品合规审核员。只审核下面这一条规则，不要审核其他规则。
+
+【文案语言】{generation.language}
+【平台】{generation.platform}
+【版本】{generation.variant}
+【文案 JSON】
+{content}
+
+【规则】{spec['rule_id']}（{spec['category']}）：{spec['what']}
+【判定】
+- pass：语义上满足要求，或没有该风险；允许同义表达、翻译表达、不同句式。
+- warn：可能有问题，需要人工确认；不确定时用 warn，不要直接判 pass。
+- high：明确违反，必须修改才能上架。
+- 不要因为“没有出现某个关键词”就判 warn；先理解句子的意思。
+- 不要编造文案里没有的信息。
+- IMAGE 只审文案层面的图片描述；图片本身默认人工复核，没有描述风险时判 pass。
+- message 与 suggestion 各不超过 80 个汉字。
+- 只输出 JSON，不要 markdown，不要解释。
+
+【输出格式】
+{{"rule_id":"{spec['rule_id']}","level":"pass|warn|high","message":"一句话依据","suggestion":"可执行建议"}}"""
+
+
+def _normalize_single(generation: Generation, spec: dict[str, str], raw: dict[str, Any]) -> dict[str, Any]:
+    level = raw.get("level")
+    if level not in {"pass", "warn", "high"}:
+        return _fallback_check(generation, spec["rule_id"])
+    check = {
+        "rule_id": spec["rule_id"],
+        "category": spec["category"],
+        "level": level,
+        "message": str(raw.get("message") or "")[:300],
+        "suggestion": str(raw.get("suggestion") or "")[:300],
+        "location": spec["location"],
+    }
+    if check["rule_id"] == "CLAIM_EFFICACY" and _MEDICAL.search(_text(generation.content or {})):
+        check.update(level="high", message="检测到医疗/功效类表述，需删除或改为非医疗描述。", suggestion="删除治疗、抗菌、丰胸、减肥、矫正、医用等表述。")
+    if check["rule_id"] == "ABSOLUTE" and _ABSOLUTE.search(_text(generation.content or {})):
+        check.update(level="high", message="检测到无法证明的绝对化表述。", suggestion="改为可证明的 Top-rated、long-lasting 等表述。")
+    return check
+
+
+def assess_single(generation: Generation, rule_id: str) -> dict[str, Any]:
+    """Review only one rule, so fixing one field does not rerun all checks."""
+    spec = next((item for item in RULE_SPECS if item["rule_id"] == rule_id), None)
+    if spec is None:
+        raise KeyError(rule_id)
+    if rule_id == "IMAGE":
+        return _fallback_check(generation, rule_id)
+    try:
+        return _normalize_single(generation, spec, _request_llm(_single_prompt(generation, spec)))
+    except Exception:
+        logger.exception("LLM single-rule review failed; falling back to rules")
+        return _fallback_check(generation, rule_id)
 
 
 def assess_compliance(generation: Generation) -> dict[str, Any]:

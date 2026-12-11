@@ -8,6 +8,7 @@ import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import {
   checkCompliance,
+  checkComplianceItem,
   exportGeneration,
   getProduct,
   listGenerations,
@@ -256,6 +257,27 @@ function ComplianceView() {
   }, [content, exportAllowed, generation, product]);
   const pending = warnings + highs;
 
+  function mergeCheck(prev: ComplianceResult, updated: ComplianceCheck): ComplianceResult {
+    const checks = prev.checks.map((item) =>
+      item.rule_id === updated.rule_id ? updated : item,
+    );
+    const counts = checks.reduce(
+      (acc, item) => {
+        acc[item.level] += 1;
+        return acc;
+      },
+      { pass: 0, warn: 0, high: 0 } as Record<ComplianceCheck["level"], number>,
+    );
+    return {
+      ...prev,
+      checks,
+      counts,
+      score: Math.max(0, 100 - counts.warn * 6 - counts.high * 15),
+      export_allowed: counts.warn === 0 && counts.high === 0,
+      checked_at: new Date().toISOString(),
+    };
+  }
+
   const CHINESE = /[\u4e00-\u9fff]/;
 
   function openFixDialog(check: ComplianceCheck) {
@@ -354,14 +376,15 @@ function ComplianceView() {
     try {
       const translated = await toTargetLanguage(raw);
       const next = applyRuleFix(content, check, translated);
-      const saved = await saveGenerationContent(generation.id, next);
-      setCheckStage("AI 重新判定");
+      const saved = await saveGenerationContent(generation.id, next, false);
+      setCheckStage("只复检本项");
       skipNextCheck.current = true;
       setGeneration(saved);
       setContent(cloneContent(saved.content));
-      const result = await checkCompliance(generation.id);
+      const updated = await checkComplianceItem(generation.id, check.rule_id);
+      if (!compliance) throw new Error("合规结果尚未加载，请先重新检查");
+      const result = mergeCheck(compliance, updated);
       setCompliance(result);
-      const updated = result.checks.find((item) => item.rule_id === check.rule_id);
       if (updated && updated.level !== "pass") {
         setFixDialogError(`已保存，但该规则仍未通过：${updated.message}`);
         return;
@@ -407,14 +430,15 @@ function ComplianceView() {
       const next = cloneContent(content);
       next.fabric = fabric;
       next.care = care;
-      const saved = await saveGenerationContent(generation.id, next);
-      setCheckStage("AI 重新判定");
+      const saved = await saveGenerationContent(generation.id, next, false);
+      setCheckStage("只复检本项");
       skipNextCheck.current = true;
       setGeneration(saved);
       setContent(cloneContent(saved.content));
-      const result = await checkCompliance(generation.id);
+      const updated = await checkComplianceItem(generation.id, "COMPOSITION");
+      if (!compliance) throw new Error("合规结果尚未加载，请先重新检查");
+      const result = mergeCheck(compliance, updated);
       setCompliance(result);
-      const updated = result.checks.find((item) => item.rule_id === "COMPOSITION");
       if (updated && updated.level !== "pass") {
         setCompositionError(`已保存，但成分/洗护仍未通过：${updated.message}`);
         return;
@@ -678,7 +702,7 @@ function ComplianceView() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold">检查清单</h2>
-                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮编辑；输入中文会自动翻译成目标语言。</p>
+                  <p className="mt-1 text-xs text-[#5b6b6b]">点击右侧按钮编辑；输入中文会自动翻译，保存后只复检当前项。</p>
                 </div>
                 <span className="text-[10px] text-[#9aa8a5]">
                   {compliance ? new Date(compliance.checked_at).toLocaleString("zh-CN") : ""}
