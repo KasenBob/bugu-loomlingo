@@ -120,6 +120,7 @@ export default function UploadPage() {
     }
 
     const [main, ...details] = images;
+    let createdProductId: string | null = null;
 
     try {
       setError(null);
@@ -131,6 +132,7 @@ export default function UploadPage() {
       setPhase("creating");
       const title = main.file.name.replace(/\.[^.]+$/, "") || "未命名样衣";
       const product = await createProduct({ title, image_url: uploaded.url });
+      createdProductId = product.id;
 
       if (details.length > 0) {
         setProgress(50);
@@ -147,6 +149,10 @@ export default function UploadPage() {
       await new Promise((resolve) => window.setTimeout(resolve, 320));
       router.push(`/products/${product.id}`);
     } catch (err) {
+      if (createdProductId) {
+        router.push(`/products/${createdProductId}`);
+        return;
+      }
       setPhase("error");
       setError(err instanceof Error ? err.message : "上传失败，请重试。");
     }
