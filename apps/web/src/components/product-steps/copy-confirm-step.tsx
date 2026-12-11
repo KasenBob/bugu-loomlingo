@@ -309,7 +309,7 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e1e9e6] bg-white px-5 py-4">
         <p className="text-xs leading-5 text-[#8a9a9a]">
-          确认后本版文案锁定；如需改字，请返回合规页修改并重新确认。套图只使用确认后的内容。
+          确认后本版文案锁定，直接进入套图；如需改字，请在合规页修改后重新确认。
         </p>
         <button
           className="rounded-lg bg-[#0f6b5c] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-40"
@@ -317,7 +317,7 @@ export default function CopyConfirmStep({ generation, onConfirmed, onBlocked }: 
           onClick={handleConfirm}
           type="button"
         >
-          {busy ? "正在确认…" : "确认文案，进入套图"}
+          {busy ? "正在确认…" : "确认文案，直接进入套图"}
         </button>
       </div>
     </div>

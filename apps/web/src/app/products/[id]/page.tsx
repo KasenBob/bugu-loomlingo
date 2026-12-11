@@ -44,6 +44,7 @@ function ProductWizard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [banner, setBanner] = useState("");
+  const [confirmedJump, setConfirmedJump] = useState(false);
 
   const refresh = useCallback(async () => {
     const [nextProduct, nextWorkflow, nextGenerations] = await Promise.all([
@@ -112,13 +113,14 @@ function ProductWizard() {
   // 当前选中版本已 100 分时，即使 workflow 仍停在 4，也视为第 5 步可用。
   const selectedCompliant =
     currentStep >= 4 && selectedScore !== null && selectedScore >= 100;
-  const maxStep = selectedNotCompliant
+  const baseMaxStep = selectedNotCompliant
     ? 4
     : selectedConfirmed
       ? 6
       : selectedCompliant
         ? 5
         : currentStep;
+  const maxStep = confirmedJump ? 6 : baseMaxStep;
 
   const rawStep = searchParams.get("step");
   const requestedStep = /^[1-6]$/.test(rawStep ?? "") ? Number(rawStep) : 0;
@@ -146,6 +148,7 @@ function ProductWizard() {
   const goTo = useCallback(
     (step: number) => {
       const target = Math.min(Math.max(1, step), maxStep);
+      if (step < 6) setConfirmedJump(false);
       setBanner("");
       router.push(`/products/${id}?step=${target}`, { scroll: false });
     },
@@ -253,7 +256,13 @@ function ProductWizard() {
               <CopyConfirmStep
                 generation={selectedGeneration}
                 onBlocked={handleBlocked}
-                onConfirmed={() => handleAdvance(6)}
+                onConfirmed={() => {
+                  setConfirmedJump(true);
+                  router.push(`/products/${id}?step=6`, { scroll: false });
+                  refresh().catch(() => {
+                    /* 确认已成功；流程状态刷新失败不阻断进入套图 */
+                  });
+                }}
               />
             ) : (
               <div className="rounded-2xl border border-[#e1e9e6] bg-white p-8 text-sm text-[#8a9a9a]">
