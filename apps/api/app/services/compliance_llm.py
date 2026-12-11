@@ -103,6 +103,10 @@ def _prompt(generation: Generation) -> str:
 - high：明确违反，必须修改才能上架。
 - 不要因为“没有出现某个关键词”就判 warn；先理解句子的意思。
 - 不要编造文案里没有的信息。
+- 成分：必须同时出现纤维名称和百分比。只有 Nylon/Spandex、棉/氨纶等名称、没有任何百分比时判 warn；只有 stretch fabric、bahan stretch、其他 等笼统描述时判 high；洗护完整不能抵消成分缺失。
+- 原产地：跨境平台 listing 未写原产地/制造地/进口商时判 high；写了但只到城市/工厂、没有国家时判 warn。
+- 尺码：只有 S–XL 和上下胸围数字、没有 cm 单位或测量方法时判 warn；有测量方法但缺目标市场换算时判 warn；两者都有才判 pass。
+- 功效：{generation.platform} 为 id 时，push-up、lift、聚拢、托高按 KN-COMP-002 判 warn，建议改为 supportive fit；非 id 平台普通 push-up/support 描述可以 pass。
 - IMAGE 只审文案层面的图片描述；图片本身交给人工复核，默认 pass。
 - message 与 suggestion 各不超过 80 个汉字，避免长解释。
 - 只输出 JSON，不要 markdown，不要解释。

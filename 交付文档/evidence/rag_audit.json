@@ -1,0 +1,1291 @@
+{
+ "generated_at": "2026-12-11",
+ "real_generations": 114,
+ "source_rows": 456,
+ "score_min": 0.059,
+ "score_mean": 0.0987,
+ "score_max": 0.257,
+ "source_code_counts": {
+  "KN-FAB-012": 28,
+  "KN-FAB-018": 114,
+  "KN-SIZE-007": 15,
+  "KN-CRAFT-008": 107,
+  "KN-PLAT-001": 9,
+  "KN-CARE-001": 93,
+  "KN-CRAFT-021": 90
+ },
+ "texts_citing_code": 0,
+ "source_count_distribution": {
+  "4": 114
+ },
+ "retrieval_products": [
+  {
+   "product_id": "7795de68-7830-4524-9486-d8218ef2fa66",
+   "sku": "PN-20261205-E37D",
+   "title": "无痕冰丝通勤文胸（待标注示例）",
+   "query": "无痕冰丝通勤文胸（待标注示例） PN-20261205-E37D",
+   "recognized": {},
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.186
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.145
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.103
+    },
+    {
+     "code": "KN-SIZE-003",
+     "title": "尺码库 · 亚洲→东南亚换算",
+     "category": "尺码",
+     "score": 0.089
+    }
+   ],
+   "meta": {
+    "query": "无痕冰丝通勤文胸（待标注示例） PN-20261205-E37D",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 3
+   },
+   "latency_ms": 3
+  },
+  {
+   "product_id": "63f94585-3fe8-45a0-9a38-d361f5f3dbc1",
+   "sku": "PN-20261204-5D5B",
+   "title": "无痕果冻条聚拢文胸",
+   "query": "无痕果冻条聚拢文胸 PN-20261204-5D5B 文胸 3/4 杯 可拆卸 无痕冰丝 锦纶 82% / 氨纶 18% 果冻条 / 无钢圈 / 无感标签 通勤 / 无痕 聚拢 不勒 透气 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "无痕冰丝",
+    "craft": "果冻条 / 无钢圈 / 无感标签",
+    "strap": "可拆卸",
+    "style": "通勤 / 无痕",
+    "fabric": "锦纶 82% / 氨纶 18%",
+    "category": "文胸",
+    "selling_points": [
+     "聚拢",
+     "不勒",
+     "透气",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.214
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.189
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.183
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.178
+    }
+   ],
+   "meta": {
+    "query": "无痕果冻条聚拢文胸 PN-20261204-5D5B 文胸 3/4 杯 可拆卸 无痕冰丝 锦纶 82% / 氨纶 18% 果冻条 / 无钢圈 / 无感标签 通勤 / 无痕 聚拢 不勒 透气 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "b94facc2-a483-4d77-83a4-b01a53bd672b",
+   "sku": "PN-20261207-A01A",
+   "title": "Qwen 测试 IMG_4647.jpeg",
+   "query": "Qwen 测试 IMG_4647.jpeg PN-20261207-A01A 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 果冻条 通勤 聚拢 不勒 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "无痕冰丝",
+    "craft": "果冻条",
+    "strap": "固定",
+    "style": "通勤",
+    "fabric": "锦纶/氨纶",
+    "category": "文胸",
+    "selling_points": [
+     "聚拢",
+     "不勒",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.192
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.153
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.147
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.119
+    }
+   ],
+   "meta": {
+    "query": "Qwen 测试 IMG_4647.jpeg PN-20261207-A01A 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 果冻条 通勤 聚拢 不勒 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 2
+   },
+   "latency_ms": 2
+  },
+  {
+   "product_id": "c843d5eb-98e4-4911-bb96-00dbc28aa3d1",
+   "sku": "PN-20261210-6F7E",
+   "title": "IMG_4656",
+   "query": "IMG_4656 PN-20261210-6F7E 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.12
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.076
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    }
+   ],
+   "meta": {
+    "query": "IMG_4656 PN-20261210-6F7E 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "452e3de0-7fe8-45a4-8530-d68de65a4d4f",
+   "sku": "PN-20261207-5FF0",
+   "title": "Qwen 测试 IMG_4648.jpeg",
+   "query": "Qwen 测试 IMG_4648.jpeg PN-20261207-5FF0 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 无钢圈 通勤 聚拢 不勒 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "无痕冰丝",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "通勤",
+    "fabric": "锦纶/氨纶",
+    "category": "文胸",
+    "selling_points": [
+     "聚拢",
+     "不勒",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.183
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.144
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.127
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.087
+    }
+   ],
+   "meta": {
+    "query": "Qwen 测试 IMG_4648.jpeg PN-20261207-5FF0 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 无钢圈 通勤 聚拢 不勒 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "b9ca2075-9e20-40f1-9f3d-200cd6d4479b",
+   "sku": "PN-20261207-1271",
+   "title": "Qwen 测试 IMG_4649.jpeg",
+   "query": "Qwen 测试 IMG_4649.jpeg PN-20261207-1271 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 无钢圈 通勤 聚拢 不勒 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "无痕冰丝",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "通勤",
+    "fabric": "锦纶/氨纶",
+    "category": "文胸",
+    "selling_points": [
+     "聚拢",
+     "不勒",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.181
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.149
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.125
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.086
+    }
+   ],
+   "meta": {
+    "query": "Qwen 测试 IMG_4649.jpeg PN-20261207-1271 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 无钢圈 通勤 聚拢 不勒 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "3b112578-3e20-4b3f-94b9-339cd261a46c",
+   "sku": "PN-20261207-5032",
+   "title": "Qwen-VL 测试样衣",
+   "query": "Qwen-VL 测试样衣 PN-20261207-5032 文胸 3/4 杯 固定 光面 其他 无钢圈 无痕 舒适 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "无痕",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "舒适",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.137
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.132
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.114
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.059
+    }
+   ],
+   "meta": {
+    "query": "Qwen-VL 测试样衣 PN-20261207-5032 文胸 3/4 杯 固定 光面 其他 无钢圈 无痕 舒适 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "2b5206ea-28af-4d5d-9bd3-d8c8e8410c06",
+   "sku": "PN-20261210-E0C8",
+   "title": "IMG_4655",
+   "query": "IMG_4655 PN-20261210-E0C8 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 无钢圈 通勤 不勒 透气 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "无痕冰丝",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "通勤",
+    "fabric": "锦纶/氨纶",
+    "category": "文胸",
+    "selling_points": [
+     "不勒",
+     "透气",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.22
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.178
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.098
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.084
+    }
+   ],
+   "meta": {
+    "query": "IMG_4655 PN-20261210-E0C8 文胸 3/4 杯 固定 无痕冰丝 锦纶/氨纶 无钢圈 通勤 不勒 透气 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "4dc4b2c0-1e2f-4ed6-a1a4-7978a8281c5f",
+   "sku": "PN-20261210-F6E6",
+   "title": "IMG_4656",
+   "query": "IMG_4656 PN-20261210-F6E6 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适 不勒",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适",
+     "不勒"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.116
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.11
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.097
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.092
+    }
+   ],
+   "meta": {
+    "query": "IMG_4656 PN-20261210-F6E6 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适 不勒",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "441d4cf3-2f61-41cb-906c-bb1d1bfe2f24",
+   "sku": "PN-20261210-2C15",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-2C15 文胸 无钢圈 固定 光面 其他 无钢圈 运动 舒适 透气",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "舒适",
+     "透气"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.112
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.099
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.092
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.059
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-2C15 文胸 无钢圈 固定 光面 其他 无钢圈 运动 舒适 透气",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "993b3706-0397-4705-ae94-0da3a6375b72",
+   "sku": "PN-20261210-8772",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-8772 文胸 无钢圈 固定 光面 其他 无钢圈 运动 舒适 透气",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "舒适",
+     "透气"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.112
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.077
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.071
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.059
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-8772 文胸 无钢圈 固定 光面 其他 无钢圈 运动 舒适 透气",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "e4afcdea-7457-470d-854f-c7b209baeacb",
+   "sku": "PN-20261210-1B99",
+   "title": "IMG_4650",
+   "query": "IMG_4650 PN-20261210-1B99 文胸 3/4 杯 可拆卸 蕾丝 锦纶/氨纶 其他 性感 聚拢 舒适",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "蕾丝",
+    "craft": "其他",
+    "strap": "可拆卸",
+    "style": "性感",
+    "fabric": "锦纶/氨纶",
+    "category": "文胸",
+    "selling_points": [
+     "聚拢",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.191
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.155
+    },
+    {
+     "code": "KN-PLAT-001",
+     "title": "平台规则 · TikTok Shop",
+     "category": "平台",
+     "score": 0.096
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.091
+    }
+   ],
+   "meta": {
+    "query": "IMG_4650 PN-20261210-1B99 文胸 3/4 杯 可拆卸 蕾丝 锦纶/氨纶 其他 性感 聚拢 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "c62f8750-3206-43d8-94f6-75174a30e425",
+   "sku": "PN-20261210-2576",
+   "title": "IMG_4657",
+   "query": "IMG_4657 PN-20261210-2576 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.12
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4657 PN-20261210-2576 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "81e380da-9f7b-4cf4-871e-501e0bea00ab",
+   "sku": "PN-20261210-5D43",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-5D43 文胸 3/4 杯 固定 光面 锦纶 82% / 氨纶 18% 无钢圈 运动 透气 舒适 不勒",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "锦纶 82% / 氨纶 18%",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适",
+     "不勒"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.257
+    },
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.108
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.093
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.089
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-5D43 文胸 3/4 杯 固定 光面 锦纶 82% / 氨纶 18% 无钢圈 运动 透气 舒适 不勒",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "add619b0-9945-49ca-87e9-490387a6a175",
+   "sku": "PN-20261210-3FC8",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-3FC8 文胸 无钢圈 固定 光面 其他 无钢圈 运动 舒适 透气",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "舒适",
+     "透气"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.113
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.112
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.077
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.059
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-3FC8 文胸 无钢圈 固定 光面 其他 无钢圈 运动 舒适 透气",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "4000f820-f9f5-478d-abf0-f168e5c46c55",
+   "sku": "PN-20261210-D769",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-D769 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.11
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-D769 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "2b98fb21-9aa6-4dbb-9d2c-d83ebbcc86af",
+   "sku": "PN-20261210-1F99",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-1F99 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.11
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-1F99 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "b43e03d0-92a4-4522-8515-6afa3b54b838",
+   "sku": "PN-20261210-572C",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-572C 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.094
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-572C 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "f73f13de-6c3c-40e7-9aa7-186a3b49413e",
+   "sku": "PN-20261210-B6EE",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-B6EE 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.11
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-B6EE 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "9b2026a1-4c67-46ff-bfdb-447fc5a0ee83",
+   "sku": "PN-20261210-FA91",
+   "title": "IMG_4653",
+   "query": "IMG_4653 PN-20261210-FA91 文胸 3/4 杯 固定 蕾丝 其他 其他 性感 透气 舒适",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "蕾丝",
+    "craft": "其他",
+    "strap": "固定",
+    "style": "性感",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.207
+    },
+    {
+     "code": "KN-PLAT-001",
+     "title": "平台规则 · TikTok Shop",
+     "category": "平台",
+     "score": 0.095
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.094
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.08
+    }
+   ],
+   "meta": {
+    "query": "IMG_4653 PN-20261210-FA91 文胸 3/4 杯 固定 蕾丝 其他 其他 性感 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 1
+   },
+   "latency_ms": 1
+  },
+  {
+   "product_id": "287d1a47-5045-4459-bd2f-e7cd3a6be461",
+   "sku": "PN-20261210-7DE8",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261210-7DE8 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.11
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261210-7DE8 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "49a25ea2-cdbd-4991-a97a-7d76954e490f",
+   "sku": "PN-20261211-0F40",
+   "title": "IMG_4647",
+   "query": "IMG_4647 PN-20261211-0F40 文胸 3/4 杯 固定 光面 其他 无钢圈 无痕 舒适 无痕",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "无痕",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "舒适",
+     "无痕"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.146
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.122
+    },
+    {
+     "code": "KN-SIZE-007",
+     "title": "尺码库 · 下胸围与罩杯测量",
+     "category": "尺码",
+     "score": 0.094
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.063
+    }
+   ],
+   "meta": {
+    "query": "IMG_4647 PN-20261211-0F40 文胸 3/4 杯 固定 光面 其他 无钢圈 无痕 舒适 无痕",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "25fac413-e4ff-408a-aafd-a7e389ecf8c3",
+   "sku": "PN-20261210-85F2",
+   "title": "IMG_4653",
+   "query": "IMG_4653 PN-20261210-85F2 文胸 3/4 杯 固定 蕾丝 其他 其他 性感 透气 舒适",
+   "recognized": {
+    "cup": "3/4 杯",
+    "lace": "蕾丝",
+    "craft": "其他",
+    "strap": "固定",
+    "style": "性感",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.207
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.097
+    },
+    {
+     "code": "KN-FAB-012",
+     "title": "面料库 · 冰丝面料",
+     "category": "面料",
+     "score": 0.094
+    },
+    {
+     "code": "KN-PLAT-001",
+     "title": "平台规则 · TikTok Shop",
+     "category": "平台",
+     "score": 0.083
+    }
+   ],
+   "meta": {
+    "query": "IMG_4653 PN-20261210-85F2 文胸 3/4 杯 固定 蕾丝 其他 其他 性感 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  },
+  {
+   "product_id": "cba11014-85f0-4abc-ae4e-25e93927715b",
+   "sku": "PN-20261211-E022",
+   "title": "IMG_4654",
+   "query": "IMG_4654 PN-20261211-E022 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+   "recognized": {
+    "cup": "无钢圈",
+    "lace": "光面",
+    "craft": "无钢圈",
+    "strap": "固定",
+    "style": "运动",
+    "fabric": "其他",
+    "category": "文胸",
+    "selling_points": [
+     "透气",
+     "舒适"
+    ]
+   },
+   "hits": [
+    {
+     "code": "KN-FAB-018",
+     "title": "面料库 · 蕾丝与网纱",
+     "category": "面料",
+     "score": 0.114
+    },
+    {
+     "code": "KN-CRAFT-008",
+     "title": "工艺库 · 无感标签",
+     "category": "工艺",
+     "score": 0.11
+    },
+    {
+     "code": "KN-CARE-001",
+     "title": "洗护库 · 内衣洗护标识",
+     "category": "洗护",
+     "score": 0.075
+    },
+    {
+     "code": "KN-CRAFT-021",
+     "title": "工艺库 · 果冻条支撑结构",
+     "category": "工艺",
+     "score": 0.067
+    }
+   ],
+   "meta": {
+    "query": "IMG_4654 PN-20261211-E022 文胸 无钢圈 固定 光面 其他 无钢圈 运动 透气 舒适",
+    "retrieved": 4,
+    "embedding_model": "hash-1536 (demo)",
+    "mode": "pgvector-cosine",
+    "latency_ms": 0
+   },
+   "latency_ms": 0
+  }
+ ]
+}

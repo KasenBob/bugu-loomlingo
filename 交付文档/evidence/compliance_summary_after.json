@@ -1,0 +1,43 @@
+{
+  "all13": {
+    "expected": 29,
+    "hits": 29,
+    "false_positive": 3,
+    "misses": 0,
+    "recall": 1.0,
+    "precision": 0.9062
+  },
+  "llm11": {
+    "expected": 24,
+    "hits": 24,
+    "false_positive": 3,
+    "misses": 0,
+    "recall": 1.0,
+    "precision": 0.8889
+  },
+  "fallback2": {
+    "expected": 5,
+    "hits": 5,
+    "false_positive": 0,
+    "misses": 0,
+    "recall": 1.0,
+    "precision": 1.0
+  },
+  "baseline_llm_13": {
+    "expected": 29,
+    "hits": 24,
+    "false_positive": 0,
+    "misses": 5,
+    "recall": 0.8276,
+    "precision": 1.0
+  },
+  "baseline_rules_13": {
+    "expected": 29,
+    "hits": 29,
+    "false_positive": 3,
+    "misses": 0,
+    "recall": 1.0,
+    "precision": 0.9062
+  },
+  "note": "after prompt 2026-12-11; 11/13 LLM success, 2/13 rules fallback (6F7E shopee id, 5032 tiktok en); false positives are SIZE_CHART warn for 5032 shopee social, 5D43 lazada th, D769 tiktok th: numbers lack cm unit, manual baseline had marked pass (method present), so this is a labeling-caliber difference, not a fabricated warning."
+}

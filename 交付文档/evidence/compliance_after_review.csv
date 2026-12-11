@@ -1,0 +1,14 @@
+﻿id,sku,platform,language,variant,stored_score,after_score,engine,wall_ms,manual_C,after_C,manual_S,after_S,manual_O,after_O,manual_E,after_E
+cfdbbe07-7ec4-4bd5-8780-fcbcd1fc0814,PN-20261210-8772,tiktok,en,promo,94,94,0.3.0-llm,5533,pass,pass,fail,warn,pass,pass,pass,pass
+c5b5063c-9734-49b6-acca-f7fbae688132,PN-20261207-5032,shopee,en,social,88,73,0.3.0-llm,5203,fail,warn,pass,warn,fail,high,pass,pass
+82ad79d3-4959-4260-9d12-323083d7d90e,PN-20261210-1B99,shopee,en,stable,67,73,0.3.0-llm,9538,fail,warn,fail,warn,fail,high,pass,pass
+c916892d-7304-4fce-b5f6-501745e70b7d,PN-20261210-1B99,tiktok,en,stable,67,73,0.3.0-llm,5578,fail,warn,fail,warn,fail,high,pass,pass
+3c33659f-90ed-41a3-a8ba-0df16145d7b1,PN-20261210-1B99,shopee,id,stable,96,67,0.3.0-llm,14157,fail,warn,fail,warn,fail,high,fail,warn
+a54d532b-5815-4b1e-b4cd-2ab77c2f7ecd,PN-20261210-6F7E,tiktok,zh,stable,73,64,0.3.0-llm,5404,fail,high,fail,warn,fail,high,pass,pass
+0602d5bc-09d2-4f64-86a7-0f2c565b7680,PN-20261210-5D43,lazada,th,stable,88,79,0.3.0-llm,6446,pass,pass,pass,warn,fail,high,pass,pass
+6a83e9ac-1804-495f-a693-9f99e552fe00,PN-20261210-6F7E,shopee,id,stable,96,73,0.2.2-fallback,39636,fail,high,fail,warn,fail,warn,pass,pass
+61e66918-07ed-4a7e-bba6-6bbadd146a45,PN-20261211-E022,lazada,id,stable,88,64,0.3.0-llm,7279,fail,high,fail,warn,fail,high,pass,pass
+6d14041c-621a-4793-a3df-fb5bee2ff732,PN-20261210-8772,tiktok,en,stable,94,85,0.3.0-llm,5960,pass,pass,pass,pass,fail,high,pass,pass
+4cfcf255-0faf-486e-8836-932b24df4b12,PN-20261210-1F99,tiktok,zh,stable,73,64,0.3.0-llm,6477,fail,high,fail,warn,fail,high,pass,pass
+e6e6d983-fb66-4b3a-94f3-be6ec4abc2a6,PN-20261207-5032,tiktok,en,stable,96,79,0.2.2-fallback,40056,fail,high,pass,pass,fail,warn,pass,pass
+71fd090c-27ba-4016-b0e5-ce8ea31ff621,PN-20261210-D769,tiktok,th,stable,100,94,0.3.0-llm,12624,pass,pass,pass,warn,pass,pass,pass,pass

@@ -1,0 +1,28 @@
+{
+  "db": "loomlingo",
+  "products": 24,
+  "generations_total": 134,
+  "generations_real": 114,
+  "generations_mock": 20,
+  "knowledge_chunks": 12,
+  "annotations": 3,
+  "annotations_reviewed": 1,
+  "real_skus": 16,
+  "real_platforms": {
+    "tiktok": 74,
+    "shopee": 20,
+    "lazada": 20
+  },
+  "real_languages": {
+    "en": 61,
+    "id": 15,
+    "zh": 18,
+    "th": 20
+  },
+  "real_variants": {
+    "stable": 112,
+    "social": 1,
+    "promo": 1
+  },
+  "note": "read-only snapshot 2026-12-11; used for 2.2 sample coverage"
+}

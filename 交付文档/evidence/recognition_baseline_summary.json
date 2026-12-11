@@ -1,0 +1,50 @@
+{
+ "samples": 10,
+ "model": "qwen3.7-plus",
+ "mock": false,
+ "latency_ms": {
+  "min": 6454,
+  "median": 6559.5,
+  "p95": 7320,
+  "max": 8267
+ },
+ "overall_confidence": {
+  "mean": 0.8829,
+  "min": 0.8625,
+  "max": 0.9025
+ },
+ "tokens": {
+  "mean": 2185.7,
+  "min": 1951,
+  "max": 2557
+ },
+ "field_match": {
+  "category": {
+   "match": 10,
+   "total": 10,
+   "acc": 1.0
+  },
+  "strap": {
+   "match": 7,
+   "total": 10,
+   "acc": 0.7
+  },
+  "lace": {
+   "match": 10,
+   "total": 10,
+   "acc": 1.0
+  }
+ },
+ "selling_points_supported": {
+  "match": 7,
+  "total": 10,
+  "acc": 0.7
+ },
+ "scorable_total": {
+  "match": 34,
+  "total": 40,
+  "acc": 0.85
+ },
+ "abstain_fabric": 10,
+ "cup_invalid_option": 3
+}

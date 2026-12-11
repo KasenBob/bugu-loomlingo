@@ -1,0 +1,53 @@
+{
+  "samples": 10,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "latency_ms": {
+    "min": 6702,
+    "median": 7116.5,
+    "p95": 7499,
+    "max": 7524
+  },
+  "overall_confidence": {
+    "mean": 0.9056,
+    "min": 0.885,
+    "max": 0.9287
+  },
+  "tokens": {
+    "mean": 2376.4,
+    "min": 2142,
+    "max": 2755
+  },
+  "field_match": {
+    "category": {
+      "match": 10,
+      "total": 10,
+      "acc": 1.0
+    },
+    "strap": {
+      "match": 10,
+      "total": 10,
+      "acc": 1.0
+    },
+    "lace": {
+      "match": 10,
+      "total": 10,
+      "acc": 1.0
+    }
+  },
+  "selling_points_supported": {
+    "match": 7,
+    "total": 10,
+    "acc": 0.7
+  },
+  "scorable_total": {
+    "match": 37,
+    "total": 40,
+    "acc": 0.925
+  },
+  "abstain_fabric": 10,
+  "cup_semantic_error": 0,
+  "note": "after prompt; first 10 images are the comparison set; 12 total runs including IMG_4657/4658 for same-product consistency only",
+  "comparison_samples": 10,
+  "runs_total": 12
+}

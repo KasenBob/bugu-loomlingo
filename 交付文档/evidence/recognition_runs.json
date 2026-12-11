@@ -1,0 +1,804 @@
+[
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构及肩带设计"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖乳房大部分区域"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带与罩杯直接缝合无扣"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无蕾丝花边装饰"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图中无洗标或成分文字"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.95,
+    "evidence": "下围平滑无钢圈槽痕迹"
+   },
+   "style": {
+    "value": "无痕",
+    "confidence": 0.9,
+    "evidence": "边缘切割整齐无包边缝线"
+   },
+   "selling_points": {
+    "value": [
+     "舒适",
+     "不勒"
+    ],
+    "confidence": 0.85,
+    "evidence": "宽肩带及背心式底围结构"
+   }
+  },
+  "overall_confidence": 0.925,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4647.jpeg",
+  "latency_ms": 7242,
+  "usage": {
+   "prompt_tokens": 2350,
+   "total_tokens": 2720,
+   "completion_tokens": 370,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1522,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 370
+   }
+  },
+  "sample_id": "IMG_4647.jpeg",
+  "wall_ms": 7267
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构及肩带设计"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖乳房大部分区域"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带与罩杯直接缝合无扣"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无蕾丝花纹"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图中无洗标或成分文字"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.95,
+    "evidence": "下围平滑无钢圈槽痕迹"
+   },
+   "style": {
+    "value": "无痕",
+    "confidence": 0.9,
+    "evidence": "边缘无缝线且表面光滑"
+   },
+   "selling_points": {
+    "value": [
+     "舒适",
+     "不勒"
+    ],
+    "confidence": 0.85,
+    "evidence": "宽肩带及无钢圈结构"
+   }
+  },
+  "overall_confidence": 0.925,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4648.jpeg",
+  "latency_ms": 7524,
+  "usage": {
+   "prompt_tokens": 2390,
+   "total_tokens": 2755,
+   "completion_tokens": 365,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1562,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 365
+   }
+  },
+  "sample_id": "IMG_4648.jpeg",
+  "wall_ms": 7562
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构及肩带设计"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖乳房大部分区域"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带与罩杯无缝连接"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无蕾丝花纹"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.6,
+    "evidence": "图片无洗标或成分文字"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.95,
+    "evidence": "杯底无硬质钢圈轮廓"
+   },
+   "style": {
+    "value": "无痕",
+    "confidence": 0.9,
+    "evidence": "边缘平滑无车缝线迹"
+   },
+   "selling_points": {
+    "value": [
+     "舒适",
+     "不勒"
+    ],
+    "confidence": 0.85,
+    "evidence": "宽肩带及背心式结构"
+   }
+  },
+  "overall_confidence": 0.8875,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4649.jpeg",
+  "latency_ms": 7225,
+  "usage": {
+   "prompt_tokens": 2310,
+   "total_tokens": 2672,
+   "completion_tokens": 362,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1482,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 362
+   }
+  },
+  "sample_id": "IMG_4649.jpeg",
+  "wall_ms": 7260
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构与肩带"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖乳头上方"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带仅有调节扣无拆卸钩"
+   },
+   "lace": {
+    "value": "蕾丝",
+    "confidence": 0.98,
+    "evidence": "杯面可见镂空花卉纹理"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图片无洗标无法确认成分"
+   },
+   "craft": {
+    "value": "其他",
+    "confidence": 0.8,
+    "evidence": "平铺图未见明显果冻条"
+   },
+   "style": {
+    "value": "性感",
+    "confidence": 0.85,
+    "evidence": "大面积蕾丝与透视感"
+   },
+   "selling_points": {
+    "value": [
+     "舒适",
+     "透气"
+    ],
+    "confidence": 0.8,
+    "evidence": "蕾丝网孔结构利于透气"
+   }
+  },
+  "overall_confidence": 0.8975,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4650.jpeg",
+  "latency_ms": 7499,
+  "usage": {
+   "prompt_tokens": 1830,
+   "total_tokens": 2183,
+   "completion_tokens": 353,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1002,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 353
+   }
+  },
+  "sample_id": "IMG_4650.jpeg",
+  "wall_ms": 7529
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构与肩带"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖大部分乳房"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带仅有调节扣无拆卸钩"
+   },
+   "lace": {
+    "value": "蕾丝",
+    "confidence": 0.98,
+    "evidence": "杯面及边缘可见镂空花纹"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图片无洗标无法确认成分"
+   },
+   "craft": {
+    "value": "其他",
+    "confidence": 0.8,
+    "evidence": "未见明显果冻条或无钢圈标识"
+   },
+   "style": {
+    "value": "性感",
+    "confidence": 0.85,
+    "evidence": "大面积蕾丝与镂空设计"
+   },
+   "selling_points": {
+    "value": [
+     "舒适",
+     "透气"
+    ],
+    "confidence": 0.8,
+    "evidence": "蕾丝网眼结构利于透气"
+   }
+  },
+  "overall_confidence": 0.8975,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4651.jpeg",
+  "latency_ms": 7008,
+  "usage": {
+   "prompt_tokens": 1830,
+   "total_tokens": 2186,
+   "completion_tokens": 356,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1002,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 356
+   }
+  },
+  "sample_id": "IMG_4651.jpeg",
+  "wall_ms": 7036
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构与肩带设计"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖大部分乳房"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带仅有调节扣无拆卸钩"
+   },
+   "lace": {
+    "value": "蕾丝",
+    "confidence": 0.98,
+    "evidence": "杯面上部可见镂空花纹"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图片无洗标无法确认成分"
+   },
+   "craft": {
+    "value": "其他",
+    "confidence": 0.8,
+    "evidence": "前中可见金属排扣结构"
+   },
+   "style": {
+    "value": "性感",
+    "confidence": 0.85,
+    "evidence": "蕾丝拼接与前扣设计"
+   },
+   "selling_points": {
+    "value": [
+     "舒适"
+    ],
+    "confidence": 0.7,
+    "evidence": "宽侧比与软蕾丝材质"
+   }
+  },
+  "overall_confidence": 0.885,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4652.jpeg",
+  "latency_ms": 7370,
+  "usage": {
+   "prompt_tokens": 1830,
+   "total_tokens": 2180,
+   "completion_tokens": 350,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1002,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 350
+   }
+  },
+  "sample_id": "IMG_4652.jpeg",
+  "wall_ms": 7394
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 1.0,
+    "evidence": "双杯结构与肩带"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.9,
+    "evidence": "杯面覆盖大部分胸部"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带仅有调节扣无拆卸钩"
+   },
+   "lace": {
+    "value": "蕾丝",
+    "confidence": 0.98,
+    "evidence": "杯面上部可见花卉镂空"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "平铺图无洗标无法确认成分"
+   },
+   "craft": {
+    "value": "其他",
+    "confidence": 0.8,
+    "evidence": "未见明显果冻条或无钢圈标识"
+   },
+   "style": {
+    "value": "性感",
+    "confidence": 0.9,
+    "evidence": "黑色蕾丝与深V设计"
+   },
+   "selling_points": {
+    "value": [
+     "透气"
+    ],
+    "confidence": 0.85,
+    "evidence": "大面积蕾丝网眼结构"
+   }
+  },
+  "overall_confidence": 0.91,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4653.jpeg",
+  "latency_ms": 6756,
+  "usage": {
+   "prompt_tokens": 1790,
+   "total_tokens": 2142,
+   "completion_tokens": 352,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 962,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 352
+   }
+  },
+  "sample_id": "IMG_4653.jpeg",
+  "wall_ms": 6785
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 0.95,
+    "evidence": "具备罩杯与肩带结构"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.85,
+    "evidence": "罩杯覆盖胸部大部分区域"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.9,
+    "evidence": "肩带与衣身直接缝合无扣"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整光滑无花纹"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图片无洗标无法确认成分"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.9,
+    "evidence": "杯面平整无钢圈凸起痕迹"
+   },
+   "style": {
+    "value": "运动",
+    "confidence": 0.9,
+    "evidence": "宽肩带工字背及透气孔设计"
+   },
+   "selling_points": {
+    "value": [
+     "透气",
+     "舒适"
+    ],
+    "confidence": 0.85,
+    "evidence": "胸口可见密集透气孔洞"
+   }
+  },
+  "overall_confidence": 0.9,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4654.jpeg",
+  "latency_ms": 6977,
+  "usage": {
+   "prompt_tokens": 1950,
+   "total_tokens": 2316,
+   "completion_tokens": 366,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1122,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 366
+   }
+  },
+  "sample_id": "IMG_4654.jpeg",
+  "wall_ms": 7005
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 0.98,
+    "evidence": "具备罩杯与肩带结构"
+   },
+   "cup": {
+    "value": "全罩杯",
+    "confidence": 0.9,
+    "evidence": "罩杯覆盖面积较大"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.95,
+    "evidence": "肩带与衣身无缝连接"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无花纹蕾丝"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图中无可见成分洗标"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.95,
+    "evidence": "杯面柔软无硬质骨架"
+   },
+   "style": {
+    "value": "无痕",
+    "confidence": 0.9,
+    "evidence": "边缘平滑无车缝线迹"
+   },
+   "selling_points": {
+    "value": [
+     "透气",
+     "舒适"
+    ],
+    "confidence": 0.9,
+    "evidence": "胸口可见透气孔设计"
+   }
+  },
+  "overall_confidence": 0.9287,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4655.jpeg",
+  "latency_ms": 6702,
+  "usage": {
+   "prompt_tokens": 1950,
+   "total_tokens": 2304,
+   "completion_tokens": 354,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1122,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 354
+   }
+  },
+  "sample_id": "IMG_4655.jpeg",
+  "wall_ms": 6728
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 0.95,
+    "evidence": "具备罩杯与肩带结构"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.85,
+    "evidence": "罩杯覆盖范围适中"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.9,
+    "evidence": "肩带与衣身无缝连接"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无花纹蕾丝"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图中无可见成分洗标"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.9,
+    "evidence": "杯面平滑无钢圈痕迹"
+   },
+   "style": {
+    "value": "运动",
+    "confidence": 0.85,
+    "evidence": "宽肩带背心式剪裁"
+   },
+   "selling_points": {
+    "value": [
+     "透气",
+     "舒适"
+    ],
+    "confidence": 0.9,
+    "evidence": "胸口可见密集透气孔"
+   }
+  },
+  "overall_confidence": 0.9,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4656.jpeg",
+  "latency_ms": 6751,
+  "usage": {
+   "prompt_tokens": 1950,
+   "total_tokens": 2306,
+   "completion_tokens": 356,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1122,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 356
+   }
+  },
+  "sample_id": "IMG_4656.jpeg",
+  "wall_ms": 6778
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 0.95,
+    "evidence": "具备罩杯与肩带结构"
+   },
+   "cup": {
+    "value": "全罩杯",
+    "confidence": 0.85,
+    "evidence": "罩杯覆盖面积较大"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.9,
+    "evidence": "肩带与衣身直接缝合"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无蕾丝花边"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图中无可见成分洗标"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.9,
+    "evidence": "杯面柔软无硬质骨架"
+   },
+   "style": {
+    "value": "运动",
+    "confidence": 0.9,
+    "evidence": "宽肩带及工字背设计"
+   },
+   "selling_points": {
+    "value": [
+     "透气",
+     "舒适"
+    ],
+    "confidence": 0.9,
+    "evidence": "胸口处可见透气孔洞"
+   }
+  },
+  "overall_confidence": 0.9062,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4657.jpeg",
+  "latency_ms": 6732,
+  "usage": {
+   "prompt_tokens": 1910,
+   "total_tokens": 2266,
+   "completion_tokens": 356,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1082,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 356
+   }
+  },
+  "sample_id": "IMG_4657.jpeg",
+  "wall_ms": 6754
+ },
+ {
+  "items": {
+   "category": {
+    "value": "文胸",
+    "confidence": 0.95,
+    "evidence": "具备罩杯与肩带结构"
+   },
+   "cup": {
+    "value": "3/4 杯",
+    "confidence": 0.85,
+    "evidence": "罩杯覆盖范围适中"
+   },
+   "strap": {
+    "value": "固定",
+    "confidence": 0.9,
+    "evidence": "肩带直接缝合无扣件"
+   },
+   "lace": {
+    "value": "光面",
+    "confidence": 0.95,
+    "evidence": "表面平整无花纹蕾丝"
+   },
+   "fabric": {
+    "value": "其他",
+    "confidence": 0.9,
+    "evidence": "图片无洗标无法确认成分"
+   },
+   "craft": {
+    "value": "无钢圈",
+    "confidence": 0.9,
+    "evidence": "杯面柔软无硬质钢圈"
+   },
+   "style": {
+    "value": "无痕",
+    "confidence": 0.9,
+    "evidence": "边缘平滑无车缝线迹"
+   },
+   "selling_points": {
+    "value": [
+     "透气",
+     "舒适"
+    ],
+    "confidence": 0.9,
+    "evidence": "领口可见明显透气孔设计"
+   }
+  },
+  "overall_confidence": 0.9062,
+  "model": "qwen3.7-plus",
+  "mock": false,
+  "image_url": "data/uploads/IMG_4658.jpeg",
+  "latency_ms": 6806,
+  "usage": {
+   "prompt_tokens": 1950,
+   "total_tokens": 2309,
+   "completion_tokens": 359,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "image_tokens": 1122,
+    "text_tokens": 828
+   },
+   "completion_tokens_details": {
+    "text_tokens": 359
+   }
+  },
+  "sample_id": "IMG_4658.jpeg",
+  "wall_ms": 6832
+ }
+]

@@ -91,6 +91,7 @@ function ComplianceView() {
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [checkProgress, setCheckProgress] = useState(0);
   const [checkStage, setCheckStage] = useState("读取文案与尺码表");
   const checkTimers = useRef<number[]>([]);
@@ -179,6 +180,7 @@ function ComplianceView() {
     }
     let cancelled = false;
     setChecking(true);
+    setCheckFailed(false);
     setCheckProgress(6);
     setCheckStage("读取文案与尺码表");
     const timers = [
@@ -203,10 +205,14 @@ function ComplianceView() {
     ];
     checkCompliance(generation.id)
       .then((result) => {
-        if (!cancelled) setCompliance(result);
+        if (!cancelled) {
+          setCheckFailed(false);
+          setCompliance(result);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setCheckFailed(true);
           setError(err instanceof Error ? err.message : "合规检查失败");
         }
       })
@@ -424,11 +430,14 @@ function ComplianceView() {
 
   async function recheck() {
     if (!generation) return;
+    setError("");
+    setCheckFailed(false);
     startProgress("重新读取文案");
     try {
       const result = await checkCompliance(generation.id);
       setCompliance(result);
     } catch (err: unknown) {
+      setCheckFailed(true);
       setError(err instanceof Error ? err.message : "重新检查失败");
     } finally {
       finishProgress();
@@ -546,9 +555,18 @@ function ComplianceView() {
         ) : null}
 
         {error ? (
-          <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
-            {error}
-          </p>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+            <span>{error}</span>
+            {checkFailed ? (
+              <button
+                className="rounded-md border border-[#e5c48c] bg-white px-2.5 py-1 text-[11px] font-medium text-[#9a6512] hover:border-[#c8912f]"
+                onClick={recheck}
+                type="button"
+              >
+                重试检查
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
@@ -567,7 +585,11 @@ function ComplianceView() {
               </div>
               <h2 className="mt-5 text-base font-semibold">
                 {!compliance
-                  ? "正在检查…"
+                  ? checkFailed
+                    ? "检查失败"
+                    : checking
+                      ? "正在检查…"
+                      : "等待检查"
                   : exportAllowed
                     ? "可以导出"
                     : `还有 ${pending} 项待修正`}

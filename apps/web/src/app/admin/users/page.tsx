@@ -127,8 +127,16 @@ export default function AdminUsersPage() {
         </div>
 
         {error ? (
-          <div className="mt-6 rounded-lg border border-[#f0d5c8] bg-[#fdf1e9] px-3 py-2 text-xs text-[#9a4a24]">
-            {error}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#f0d5c8] bg-[#fdf1e9] px-3 py-2 text-xs text-[#9a4a24]">
+            <span>{error}</span>
+            <button
+              className="rounded-md border border-[#e6b79d] bg-white px-2.5 py-1 text-[11px] font-medium text-[#9a4a24] hover:border-[#c8912f] disabled:opacity-60"
+              disabled={busy}
+              onClick={() => void reload()}
+              type="button"
+            >
+              重试
+            </button>
           </div>
         ) : null}
 
@@ -189,6 +197,13 @@ export default function AdminUsersPage() {
               </tr>
             </thead>
             <tbody>
+              {users.length === 0 ? (
+                <tr className="border-t border-[#edf2f0]">
+                  <td className="px-4 py-10 text-center text-xs text-[#8a9a9a]" colSpan={5}>
+                    还没有可管理的账号，先在上方新建一个。
+                  </td>
+                </tr>
+              ) : null}
               {users.map((item) => (
                 <tr className="border-t border-[#edf2f0]" key={item.id}>
                   <td className="px-4 py-3 font-medium text-[#1f2a2a]">{item.display_name}</td>

@@ -72,6 +72,7 @@ function GalleryView() {
   const [generating, setGenerating] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [downloadingSet, setDownloadingSet] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -254,6 +255,8 @@ function GalleryView() {
   }
 
   async function downloadSet() {
+    if (downloadingSet) return;
+    setDownloadingSet(true);
     setError("");
     try {
       const res = await fetch(imageSetExportUrl(id));
@@ -261,10 +264,13 @@ function GalleryView() {
       saveBlob(await res.blob(), `images-${product?.sku ?? id}.zip`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "下载失败");
+    } finally {
+      setDownloadingSet(false);
     }
   }
 
   async function downloadBundle() {
+    if (exporting) return;
     const active = generations.find((item) => item.id === selectedId) ?? generation;
     if (!active) {
       setError("还没有生成宣传内容，无法导出完整素材包");
@@ -317,18 +323,20 @@ function GalleryView() {
           actions={
             <>
               <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c]"
+                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={uploading}
                 onClick={() => inputRef.current?.click()}
                 type="button"
               >
-                添加图片
+                {uploading ? "上传中…" : "添加图片"}
               </button>
               <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c]"
+                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={downloadingSet || images.length === 0}
                 onClick={downloadSet}
                 type="button"
               >
-                导出套图 ZIP
+                {downloadingSet ? "导出中…" : "导出套图 ZIP"}
               </button>
               <button
                 className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-sm font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:opacity-60"

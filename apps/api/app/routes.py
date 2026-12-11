@@ -3,11 +3,14 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
-from sqlalchemy import delete, or_
+from PIL import Image
+from sqlalchemy import delete, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_roles
@@ -15,8 +18,6 @@ from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
 from app.models import Annotation, Generation, Product, ProductImage, User
-logger = logging.getLogger(__name__)
-
 from app.schemas import (
     AnnotationOut,
     AnnotationQueueItem,
@@ -62,11 +63,26 @@ from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/v1")
 settings = get_settings()
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000
+
+
+def _validate_image(content: bytes) -> None:
+    """Reject payloads that only pretend to be images (extension is not proof)."""
+    try:
+        with Image.open(BytesIO(content)) as image:
+            width, height = image.size
+            image.verify()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="文件内容不是有效图片") from exc
+    if width * height > MAX_IMAGE_PIXELS:
+        raise HTTPException(status_code=400, detail="图片像素过大，请压缩后再上传")
 
 
 @router.post("/translate", response_model=TranslateOut)
@@ -89,9 +105,10 @@ async def upload_image(file: UploadFile = File(...)) -> UploadOut:
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
 
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 10MB")
+    _validate_image(content)
 
     filename = f"{uuid4().hex}{suffix}"
     directory = Path(settings.storage_dir)
@@ -129,9 +146,10 @@ async def add_product_image(
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 10MB")
+    _validate_image(content)
     rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     if len(rows) >= 20:
         raise HTTPException(status_code=400, detail="单款套图最多 20 张")
@@ -140,7 +158,8 @@ async def add_product_image(
     directory = Path(settings.storage_dir) / "sets" / product_id
     directory.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid4().hex}{suffix}"
-    (directory / filename).write_bytes(content)
+    target = directory / filename
+    target.write_bytes(content)
     image = ProductImage(
         id=str(uuid4()),
         product_id=product_id,
@@ -151,7 +170,13 @@ async def add_product_image(
         sort_order=next_order,
     )
     db.add(image)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        # Keep the database and the filesystem consistent when the insert fails.
+        db.rollback()
+        target.unlink(missing_ok=True)
+        raise
     db.refresh(image)
     return image
 
@@ -223,6 +248,9 @@ def generate_image_set(
             },
         )
 
+    # Serialize concurrent regenerations of the same product: otherwise two
+    # requests can both keep their own generated rows and leave a duplicate set.
+    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
     upload_rows = (
         db.query(ProductImage)
         .filter(ProductImage.product_id == product_id, ProductImage.source == "upload")
@@ -235,41 +263,61 @@ def generate_image_set(
             status_code=400, detail="套图最多 20 张，请先删除一些已上传图片"
         )
 
-    for old in (
+    generated_rows = (
         db.query(ProductImage)
-        .filter(
-            ProductImage.product_id == product_id, ProductImage.source == "generated"
-        )
+        .filter(ProductImage.product_id == product_id, ProductImage.source == "generated")
         .all()
-    ):
-        target = Path(settings.storage_dir) / old.image_url.removeprefix("/media/")
-        db.delete(old)
+    )
+
+    # Render the new set before touching the old rows/files: a failure while
+    # building must not leave the product without its previous image set.
+    rendered = list(build_image_set(snapshot, product))
+
+    directory = Path(settings.storage_dir) / "sets" / product_id
+    directory.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    old_paths = [
+        Path(settings.storage_dir) / row.image_url.removeprefix("/media/")
+        for row in generated_rows
+    ]
+    created: list[ProductImage] = []
+    try:
+        for index, (kind, data) in enumerate(rendered):
+            filename = f"generated-{kind}-{uuid4().hex[:8]}.png"
+            target = directory / filename
+            target.write_bytes(data)
+            written.append(target)
+            image = ProductImage(
+                id=str(uuid4()),
+                product_id=product_id,
+                image_url=f"/media/sets/{product_id}/{filename}",
+                filename=f"{kind}.png",
+                kind=kind,
+                source="generated",
+                sort_order=index,
+            )
+            db.add(image)
+            created.append(image)
+        for row in generated_rows:
+            db.delete(row)
+        for index, image in enumerate(upload_rows):
+            image.sort_order = 5 + index
+        db.commit()
+    except Exception:
+        db.rollback()
+        for target in written:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+    # Old files are removed only after the database swap commits.
+    for target in old_paths:
         try:
             target.unlink(missing_ok=True)
         except OSError:
             pass
-    for index, image in enumerate(upload_rows):
-        image.sort_order = 5 + index
-    db.commit()
-
-    directory = Path(settings.storage_dir) / "sets" / product_id
-    directory.mkdir(parents=True, exist_ok=True)
-    created: list[ProductImage] = []
-    for index, (kind, data) in enumerate(build_image_set(snapshot, product)):
-        filename = f"generated-{kind}-{uuid4().hex[:8]}.png"
-        (directory / filename).write_bytes(data)
-        image = ProductImage(
-            id=str(uuid4()),
-            product_id=product_id,
-            image_url=f"/media/sets/{product_id}/{filename}",
-            filename=f"{kind}.png",
-            kind=kind,
-            source="generated",
-            sort_order=index,
-        )
-        db.add(image)
-        created.append(image)
-    db.commit()
     for image in created:
         db.refresh(image)
     return created
@@ -364,7 +412,11 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)) -> Pro
         status="draft",
     )
     db.add(product)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="SKU 已存在，请更换后再试") from exc
     db.refresh(product)
     return product
 
@@ -501,26 +553,26 @@ def delete_product(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    # Lock the product before touching its images so a concurrent image-set
+    # regeneration cannot deadlock with the delete (same lock order).
+    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
 
     image_url = product.image_url
-    set_images = (
-        db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
-    )
-    for image in set_images:
-        target = Path(settings.storage_dir) / image.image_url.removeprefix("/media/")
-        try:
-            target.unlink(missing_ok=True)
-        except OSError:
-            pass
+    targets = [
+        Path(settings.storage_dir) / image.image_url.removeprefix("/media/")
+        for image in db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    ]
+    if image_url and image_url.startswith("/media/"):
+        targets.append(Path(settings.storage_dir) / Path(image_url).name)
+
     db.execute(delete(ProductImage).where(ProductImage.product_id == product_id))
     db.execute(delete(Generation).where(Generation.product_id == product_id))
     db.execute(delete(Annotation).where(Annotation.product_id == product_id))
     db.execute(delete(Product).where(Product.id == product_id))
     db.commit()
 
-    if image_url and image_url.startswith("/media/"):
-        filename = Path(image_url).name
-        target = Path(settings.storage_dir) / filename
+    # Remove files only after the delete transaction commits.
+    for target in targets:
         try:
             target.unlink(missing_ok=True)
         except OSError:
@@ -733,10 +785,10 @@ def list_generations(
 def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Response:
     generation = db.get(Generation, generation_id)
     if not generation:
-        raise HTTPException(status_code=404, detail="generation not found")
+        raise HTTPException(status_code=404, detail="生成记录不存在")
     product = db.get(Product, generation.product_id)
     if not product:
-        raise HTTPException(status_code=404, detail="product not found")
+        raise HTTPException(status_code=404, detail="样衣不存在")
     png = build_detail_page(generation, product)
     return Response(
         content=png,
@@ -1031,7 +1083,11 @@ def submit_annotation(
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
     )
     if annotation is not None:
-        if annotation.labeler_id != user.id and user.role != "admin":
+        if (
+            annotation.labeler_id is not None
+            and annotation.labeler_id != user.id
+            and user.role != "admin"
+        ):
             raise HTTPException(status_code=403, detail="只能提交自己标注的样本")
         if annotation.status in {"submitted", "reviewed"}:
             raise HTTPException(status_code=409, detail="该样本已提交，无需重复提交")
@@ -1040,6 +1096,7 @@ def submit_annotation(
         if payload.notes is not None:
             annotation.notes = payload.notes
         if annotation.labeler_id is None:
+            # Legacy row created before auth: claim it on submit.
             annotation.labeler_id = user.id
             annotation.labeler = user.display_name
     else:

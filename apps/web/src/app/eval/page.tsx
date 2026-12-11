@@ -47,6 +47,7 @@ function Metric({
 export default function EvalPage() {
   const [data, setData] = useState<EvalSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,16 +63,27 @@ export default function EvalPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   if (error) {
     return (
       <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
         <SiteHeader />
         <div className="mx-auto max-w-6xl px-6 py-16">
-          <p className="rounded-xl border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-sm text-[#9a6512]">
-            {error}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-sm text-[#9a6512]">
+            <span>{error}</span>
+            <button
+              className="rounded-md border border-[#e5c48c] bg-white px-3 py-1.5 text-xs font-medium text-[#9a6512] hover:border-[#c8912f]"
+              onClick={() => {
+                setError(null);
+                setData(null);
+                setReloadKey((key) => key + 1);
+              }}
+              type="button"
+            >
+              重试
+            </button>
+          </div>
         </div>
       </main>
     );

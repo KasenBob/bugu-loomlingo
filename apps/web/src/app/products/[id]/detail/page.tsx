@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ProductNav } from "@/components/product-nav";
 import { SiteHeader } from "@/components/site-header";
 import { getProduct, longImageUrl, type Product } from "@/lib/api";
@@ -12,12 +12,58 @@ function LongView() {
   const id = params.id;
   const [product, setProduct] = useState<Product | null>(null);
   const [imageUrl, setImageUrl] = useState("");
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageError, setImageError] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const imageUrlRef = useRef<string | null>(null);
 
-  function reload() {
-    setImageUrl(`${longImageUrl(id)}?t=${Date.now()}`);
+  const releaseImage = useCallback(() => {
+    if (imageUrlRef.current) {
+      URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = null;
+    }
+  }, []);
+
+  const loadImage = useCallback(async () => {
+    setImageLoading(true);
+    setImageError("");
+    setImageUrl("");
+    try {
+      const res = await fetch(longImageUrl(id));
+      if (!res.ok) {
+        let message = "长图生成失败";
+        try {
+          const body = (await res.json()) as { detail?: string };
+          if (body.detail) message = body.detail;
+        } catch {
+          // keep default
+        }
+        throw new Error(message);
+      }
+      const blob = await res.blob();
+      releaseImage();
+      const url = URL.createObjectURL(blob);
+      imageUrlRef.current = url;
+      setImageUrl(url);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : "长图加载失败");
+    } finally {
+      setImageLoading(false);
+    }
+  }, [id, releaseImage]);
+
+  async function reload() {
+    setError("");
+    setImageError("");
+    try {
+      const nextProduct = await getProduct(id);
+      setProduct(nextProduct);
+      await loadImage();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载失败");
+    }
   }
 
   useEffect(() => {
@@ -27,7 +73,7 @@ function LongView() {
         const nextProduct = await getProduct(id);
         if (!active) return;
         setProduct(nextProduct);
-        setImageUrl(`${longImageUrl(id)}?t=${Date.now()}`);
+        await loadImage();
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "加载失败");
       } finally {
@@ -36,8 +82,9 @@ function LongView() {
     })();
     return () => {
       active = false;
+      releaseImage();
     };
-  }, [id]);
+  }, [id, loadImage, releaseImage]);
 
   async function download() {
     setDownloading(true);
@@ -143,7 +190,9 @@ function LongView() {
         ) : null}
 
         <div className="rounded-2xl border border-[#d9e2e0] bg-white p-4 shadow-sm">
-          {imageUrl ? (
+          {imageLoading ? (
+            <div className="py-20 text-center text-sm text-[#8a9a9a]">正在生成长图…</div>
+          ) : imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               alt="按套图顺序生成的长图"
@@ -152,7 +201,7 @@ function LongView() {
             />
           ) : (
             <div className="py-20 text-center text-sm text-[#8a9a9a]">
-              还没有套图，请先在套图页生成或上传图片。
+              {imageError || "还没有可拼接的套图，请先在套图页生成或上传图片。"}
             </div>
           )}
         </div>

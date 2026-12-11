@@ -51,6 +51,7 @@ export default function LabelPage() {
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [itemsLoading, setItemsLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -61,22 +62,32 @@ export default function LabelPage() {
         if (cancelled) return;
         setItems(queue);
         setStats(nextStats);
+        setError("");
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "加载标注队列失败");
+      })
+      .finally(() => {
+        if (!cancelled) setItemsLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [filter, user]);
 
-  async function refresh() {
-    const [queue, nextStats] = await Promise.all([
-      getAnnotationQueue(filter),
-      getAnnotationStats(),
-    ]);
-    setItems(queue);
-    setStats(nextStats);
+  async function refresh(nextFilter?: string) {
+    setItemsLoading(true);
+    try {
+      const [queue, nextStats] = await Promise.all([
+        getAnnotationQueue(nextFilter ?? filter),
+        getAnnotationStats(),
+      ]);
+      setItems(queue);
+      setStats(nextStats);
+      setError("");
+    } finally {
+      setItemsLoading(false);
+    }
   }
 
   async function handleFiles(files: FileList | null) {
@@ -92,7 +103,7 @@ export default function LabelPage() {
         });
       }
       setFilter("pending");
-      await refresh();
+      await refresh("pending");
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传失败");
     } finally {
@@ -251,7 +262,11 @@ export default function LabelPage() {
                   : "border-[#d9e2e0] bg-white text-[#5b6b6b]"
               }`}
               key={item.key}
-              onClick={() => setFilter(item.key)}
+              onClick={() => {
+                if (filter === item.key) return;
+                setFilter(item.key);
+                setItemsLoading(true);
+              }}
               type="button"
             >
               {item.label}
@@ -259,7 +274,12 @@ export default function LabelPage() {
           ))}
         </div>
 
-        {items.length === 0 ? (
+        {itemsLoading ? (
+          <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
+            <div className="text-sm font-medium">加载中…</div>
+            <p className="mt-2 text-xs text-[#9aa8a5]">正在读取当前筛选下的标注任务。</p>
+          </div>
+        ) : items.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
             <div className="text-sm font-medium">当前没有任务</div>
             <p className="mt-2 text-xs text-[#9aa8a5]">先上传样衣图，或切换到其他筛选。</p>

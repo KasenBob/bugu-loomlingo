@@ -41,6 +41,7 @@ function LabelDetailView() {
   const [reviewNote, setReviewNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -92,6 +93,7 @@ function LabelDetailView() {
       setAnnotation(saved);
       setMessage("草稿已保存");
     } catch (err) {
+      setMessage("");
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
@@ -99,6 +101,8 @@ function LabelDetailView() {
   }
 
   async function handleSubmit() {
+    if (submitting) return;
+    setSubmitting(true);
     setSaving(true);
     setError("");
     try {
@@ -106,8 +110,10 @@ function LabelDetailView() {
       setAnnotation(saved);
       setMessage("已提交，等待复核");
     } catch (err) {
+      setMessage("");
       setError(err instanceof Error ? err.message : "提交失败");
     } finally {
+      setSubmitting(false);
       setSaving(false);
     }
   }
@@ -123,6 +129,7 @@ function LabelDetailView() {
       setAnnotation(saved);
       setMessage(decision === "reviewed" ? "复核通过，可用于评测" : "已驳回，标注员可修改后重新提交");
     } catch (err) {
+      setMessage("");
       setError(err instanceof Error ? err.message : "复核失败");
     } finally {
       setSaving(false);
@@ -388,11 +395,11 @@ function LabelDetailView() {
                 </button>
                 <button
                   className="rounded-lg bg-[#0f6b5c] px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={saving || progress < 8}
+                  disabled={saving || submitting || progress < 8}
                   onClick={() => void handleSubmit()}
                   type="button"
                 >
-                  提交标注
+                  {submitting ? "提交中…" : "提交标注"}
                 </button>
                 <span className="text-[11px] text-[#9aa8a5]">
                   {progress < 8 ? `还差 ${8 - progress} 项` : "8 项已齐"}

@@ -1,0 +1,1133 @@
+[
+ {
+  "id": "cfdbbe07-7ec4-4bd5-8780-fcbcd1fc0814",
+  "sku": "PN-20261210-8772",
+  "platform": "tiktok",
+  "language": "en",
+  "variant": "promo",
+  "stored_score": 94,
+  "result": {
+   "generation_id": "cfdbbe07-7ec4-4bd5-8780-fcbcd1fc0814",
+   "score": 94,
+   "export_allowed": false,
+   "counts": {
+    "pass": 7,
+    "warn": 1,
+    "high": 0
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "pass",
+     "message": "已写明 Nylon 82% / Spandex 18% 纤维名称与比例，并附冷水手洗、不可漂白、阴干洗护。",
+     "suggestion": "保持；上架时确保吊牌成分与洗护标识和文案一致。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表只有 S–XL 与上下胸围数字，未标 cm 单位，也未说明测量方法或目标市场换算。",
+     "suggestion": "补充 cm 单位、下胸围/上胸围测量示意及 US/EU 码对照。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "pass",
+     "message": "文案已注明中国广东普宁制造，含国家层级原产地信息。",
+     "suggestion": "保持；如平台要求，可补进口商或责任方信息。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露、绝对化图片字样或水印。",
+     "suggestion": "图片素材需人工复核，确认无品牌标识与水印。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅描述支撑、透气、无感标签等穿着体验，未涉及医疗、抗菌、丰胸或矫正功效。",
+     "suggestion": "保持；后续避免加入抗菌、聚拢幅度等不可证明表述。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "文案未出现 Best Seller、No.1、100% 等绝对化表述。",
+     "suggestion": "保持；促销素材中同样避免排名与销量绝对化用语。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "促销版文案未出现限时、折扣或秒杀字样，无虚假促销风险。",
+     "suggestion": "若需加促销信息，须为真实可证明的活动价与时间。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "未出现品牌 logo、明星肖像或专利结构指向，果冻条为通用结构描述。",
+     "suggestion": "保持；图片与包装不得出现第三方品牌元素。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:02.668736+00:00"
+  },
+  "wall_ms": 5533
+ },
+ {
+  "id": "c5b5063c-9734-49b6-acca-f7fbae688132",
+  "sku": "PN-20261207-5032",
+  "platform": "shopee",
+  "language": "en",
+  "variant": "social",
+  "stored_score": 88,
+  "result": {
+   "generation_id": "c5b5063c-9734-49b6-acca-f7fbae688132",
+   "score": 73,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 2,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "warn",
+     "message": "仅写 Nylon / Spandex 纤维名称，未给任何百分比；洗护方式完整。",
+     "suggestion": "补充如 Nylon 82% / Spandex 18% 的配比，与洗护并列展示。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "有下胸围/胸围测量提示和 S–XL 数字，但数字缺 cm 单位与目标市场换算。",
+     "suggestion": "尺码表加 cm 单位，并注明对应尺码换算方式，减少退货。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "全文未出现原产地、制造地或进口商信息。",
+     "suggestion": "标题或详情补充 Made in China / 产地中国及进口商信息。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露、绝对化图片文案或水印。",
+     "suggestion": "图片本身请人工复核，确认无暴露、无水印、无品牌 logo。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅有 push-up、lifted look 等外形描述，无医疗、抗菌、丰胸等功效承诺。",
+     "suggestion": "保持现有表述，勿扩展为矫正、抗菌或丰胸类功效。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "当前种草版无 Best Seller、No.1、100% 等绝对化表述。",
+     "suggestion": "保持；若复用促销版标题，需删除 Best Seller 类表述。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "种草版未出现限时、折扣、秒杀等促销话术。",
+     "suggestion": "保持；促销信息仅放在促销版且须真实可证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文本未涉及品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "保持；上架图片请人工确认无第三方品牌与肖像元素。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:07.872801+00:00"
+  },
+  "wall_ms": 5203
+ },
+ {
+  "id": "82ad79d3-4959-4260-9d12-323083d7d90e",
+  "sku": "PN-20261210-1B99",
+  "platform": "shopee",
+  "language": "en",
+  "variant": "stable",
+  "stored_score": 67,
+  "result": {
+   "generation_id": "82ad79d3-4959-4260-9d12-323083d7d90e",
+   "score": 73,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 2,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "warn",
+     "message": "只写 Nylon / Spandex 纤维名称，缺少锦纶与氨纶百分比；洗护说明完整。",
+     "suggestion": "补充成分比例，如 Nylon 82% / Spandex 18%，与检测报告一致。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表 S–XL 只列出胸围与下胸围数字，无 cm 单位、测量方法和目标市场对应换算。",
+     "suggestion": "补上 cm 单位、上下胸围测量方法，并说明亚洲码与当地码对应。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "全文未出现原产地、制造地或进口商信息。",
+     "suggestion": "标题或描述补充 Made in China／普宁制造，并写明进口商或责任方。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露、绝对化图片文字或水印，仅含穿戴效果描述。",
+     "suggestion": "文本通过；主图比例、真人穿着与画面文字需人工复核。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "push-up、lift、fuller 属普通塑形与支撑描述，未承诺医疗、丰胸或永久效果。",
+     "suggestion": "保持；避免追加矫正、抗菌、丰胸等功效表述。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "稳健版未出现 Best Seller、No.1、100%、顶级等无法证明的绝对化表述。",
+     "suggestion": "保持；促销版 Best Seller 表述勿用于本版标题。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版无限时、折扣、秒杀等促销话术。",
+     "suggestion": "保持；如后续加促销，须真实可证并保留依据。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文本未出现品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "保持；配图与吊牌商标需人工排查侵权风险。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:17.411065+00:00"
+  },
+  "wall_ms": 9538
+ },
+ {
+  "id": "c916892d-7304-4fce-b5f6-501745e70b7d",
+  "sku": "PN-20261210-1B99",
+  "platform": "tiktok",
+  "language": "en",
+  "variant": "stable",
+  "stored_score": 67,
+  "result": {
+   "generation_id": "c916892d-7304-4fce-b5f6-501745e70b7d",
+   "score": 73,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 2,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "warn",
+     "message": "仅写 Nylon / Spandex 纤维名称，未标注百分比；洗护说明完整但不能替代成分比例。",
+     "suggestion": "补充锦纶/氨纶百分比，如 Nylon 82% / Spandex 18%，与实测一致。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表只有 S–XL 与上下胸围数字，缺 cm 单位与测量方法，也无目标市场码换算。",
+     "suggestion": "标注单位 cm，说明测量下胸围/上胸围方法，并给出 US/EU 码对应。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "文案及尺码表均未出现原产地、制造地或进口商信息，跨境 listing 缺失。",
+     "suggestion": "补充 Made in China 及制造地/进口商信息，与合规标签保持一致。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露、图片绝对化文案或水印，图片本身需人工复核。",
+     "suggestion": "保持现有描述，主图按 1:1 或 3:4 人工复核是否合规。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅有 push-up、lifted look、舒适支撑等穿着描述，未承诺医疗、丰胸、矫正等功效。",
+     "suggestion": "保持；避免后续加入抗菌、塑形矫正等功效表述。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "稳健版标题与卖点无 Best Seller、No.1、100% 等绝对化用语。",
+     "suggestion": "保持；如启用 promo 版，需删除 Best Seller 等不可证明表述。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版未出现限时、折扣、秒杀等促销信息，符合稳健版要求。",
+     "suggestion": "保持；促销信息如需上线，须真实可证明并放入 promo 版。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文本未出现品牌 logo、明星肖像、专利结构或其他侵权描述。",
+     "suggestion": "保持；上架前人工复核图片与蕾丝花型是否涉及他人版权。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:22.989159+00:00"
+  },
+  "wall_ms": 5578
+ },
+ {
+  "id": "3c33659f-90ed-41a3-a8ba-0df16145d7b1",
+  "sku": "PN-20261210-1B99",
+  "platform": "shopee",
+  "language": "id",
+  "variant": "stable",
+  "stored_score": 96,
+  "result": {
+   "generation_id": "3c33659f-90ed-41a3-a8ba-0df16145d7b1",
+   "score": 67,
+   "export_allowed": false,
+   "counts": {
+    "pass": 4,
+    "warn": 3,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "warn",
+     "message": "仅写 Nilon/Spandex，未标注纤维百分比；洗护方式完整。",
+     "suggestion": "补充准确成分比例，如 Nilon 82% / Spandex 18%，并保留洗护说明。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表仅有 S–XL 和上下胸围数字，缺 cm 单位及测量方法。",
+     "suggestion": "标注 cm 并说明测量下胸围/上胸围，最好补充亚洲码换算。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "文案未写原产地/制造地/进口商，跨境 listing 需补充。",
+     "suggestion": "补充真实原产地、制造地及进口商信息。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露、绝对化图片文案或水印。",
+     "suggestion": "保持文案；图片本身请人工复核尺寸与合规。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "warn",
+     "message": "含 Push-Up 和聚拢/更丰满表述，id 平台建议弱化。",
+     "suggestion": "改为 supportive fit、nyaman 等支撑舒适表述，避免丰胸暗示。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "stable 文案未出现 Best Seller、No.1、100% 等绝对化用语。",
+     "suggestion": "保持；若后续做促销版，需确保销量/折扣可证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "stable 版无限时、折扣、秒杀等促销表述。",
+     "suggestion": "保持稳健版无促销；促销版需真实可证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文案未出现品牌 logo、明星肖像、专利结构或明显侵权描述。",
+     "suggestion": "保持；上架前人工复核图片与商标授权。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:37.146709+00:00"
+  },
+  "wall_ms": 14157
+ },
+ {
+  "id": "a54d532b-5815-4b1e-b4cd-2ab77c2f7ecd",
+  "sku": "PN-20261210-6F7E",
+  "platform": "tiktok",
+  "language": "zh",
+  "variant": "stable",
+  "stored_score": 73,
+  "result": {
+   "generation_id": "a54d532b-5815-4b1e-b4cd-2ab77c2f7ecd",
+   "score": 64,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 1,
+    "high": 2
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "high",
+     "message": "面料仅写“其他”，未给出任何纤维名称与比例，洗护虽完整也不能替代成分。",
+     "suggestion": "补充纤维名称及百分比，如“锦纶78%/氨纶22%”，并保留现有洗护说明。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表只有 S–XL 与上下胸围数字，没有 cm 单位、测量方法，也没有目标市场换算。",
+     "suggestion": "标注 cm，说明测量下胸围和上胸围的方法，并补充美码、欧码换算。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "全文未出现原产地、制造地或进口商信息，跨境 listing 缺项。",
+     "suggestion": "补充“中国制造”及制造地或进口商名称，确保与报关信息一致。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露、绝对化图片文案或水印；图片本身无法审核。",
+     "suggestion": "保持；图片需人工复核是否合规，重点检查贴身展示尺度。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅描述无钢圈减少压迫、透气舒适等穿着体验，未涉及医疗、抗菌、丰胸等功效承诺。",
+     "suggestion": "保持；避免后续加入“矫正”“聚拢塑形”等未经证明的表述。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "未出现 Best Seller、No.1、100%、顶级、最 等绝对化用语。",
+     "suggestion": "保持；促销版也勿使用无法证明的排名或销量表述。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版文案无任何限时、折扣、秒杀表述，符合稳健版规范。",
+     "suggestion": "保持；如切换促销版，须确保优惠与库存信息真实可证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文案未出现品牌 logo、明星肖像、他人专利结构或侵权描述。",
+     "suggestion": "保持；如引用果冻条等结构，仅作功能描述，不宣称专利。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:42.551505+00:00"
+  },
+  "wall_ms": 5404
+ },
+ {
+  "id": "0602d5bc-09d2-4f64-86a7-0f2c565b7680",
+  "sku": "PN-20261210-5D43",
+  "platform": "lazada",
+  "language": "th",
+  "variant": "stable",
+  "stored_score": 88,
+  "result": {
+   "generation_id": "0602d5bc-09d2-4f64-86a7-0f2c565b7680",
+   "score": 79,
+   "export_allowed": false,
+   "counts": {
+    "pass": 6,
+    "warn": 1,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "pass",
+     "message": "已写明纤维名称与比例：ไนลอน 82% / สแปนเด็กซ์ 18%；并附手洗冷水、不可漂白、阴凉晾干的洗护说明。",
+     "suggestion": "保持现状即可；上架时同步填写平台的材质与洗护属性。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表只写了 S–XL 与围度数字，缺少 cm 单位，也缺少泰国当地尺码的换算说明。",
+     "suggestion": "数字后补 cm 单位，并补充亚洲码与泰国尺码的对应换算说明。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "全文未出现原产地、制造地或进口商信息，跨境 listing 属于必填项缺失。",
+     "suggestion": "补充制造地（如 Made in China / ผลิตในจีน）及进口商或责任方信息。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案没有过度暴露的描述，也没有绝对化图片文字或水印的描述。",
+     "suggestion": "保持现状；图片本身仍建议由人工复核。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "只有透气、舒适、不勒、稳固等普通穿着描述，没有宣称医疗、抗菌或矫正功效。",
+     "suggestion": "保持现状，避免后续添加塑形、治疗类表述。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "未出现 Best Seller、No.1、100%、顶级等无法证明的绝对化用语；成分百分比属正常标注。",
+     "suggestion": "保持现状，促销文案中也不要添加排名类用词。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版文案无限时、折扣或秒杀等促销用语，符合版本要求。",
+     "suggestion": "保持现状；如需促销内容，请使用可证明的促销版。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文案未涉及品牌 logo、明星肖像、专利结构或他人商标描述。",
+     "suggestion": "保持现状；避免在标题和主图中添加第三方品牌元素。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:48:48.997832+00:00"
+  },
+  "wall_ms": 6446
+ },
+ {
+  "id": "6a83e9ac-1804-495f-a693-9f99e552fe00",
+  "sku": "PN-20261210-6F7E",
+  "platform": "shopee",
+  "language": "id",
+  "variant": "stable",
+  "stored_score": 96,
+  "result": {
+   "generation_id": "6a83e9ac-1804-495f-a693-9f99e552fe00",
+   "score": 73,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 2,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "high",
+     "message": "缺少成分比例或洗护说明。",
+     "suggestion": "补充纤维名称与百分比，并写清洗护方式。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "有尺码表，但未说明测量方式/亚洲→东南亚换算。",
+     "suggestion": "补一句：Measure your underbust and bust; Asian sizing.",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "warn",
+     "message": "未写原产地/进口商信息。",
+     "suggestion": "补充：Made in Puning, Guangdong, China.",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "图片规则已过：无过度暴露、无绝对化文案、无水印。",
+     "suggestion": "上线前仍需人工复核主图与场景图。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "未发现医疗/丰胸/抗菌等功效宣称。",
+     "suggestion": "保持描述聚焦穿着体验，不做效果承诺。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "未发现绝对化用语。",
+     "suggestion": "保留可证明的限定词，避免“最”“第一”。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "未发现限时/折扣促销表述。",
+     "suggestion": "如做活动，保留活动截图与价格证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "未发现品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "生成图与文案上线前做一次品牌/肖像/专利检索。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.2.2-fallback",
+   "checked_at": "2026-12-11 01:49:28.634244+00:00"
+  },
+  "wall_ms": 39636
+ },
+ {
+  "id": "61e66918-07ed-4a7e-bba6-6bbadd146a45",
+  "sku": "PN-20261211-E022",
+  "platform": "lazada",
+  "language": "id",
+  "variant": "stable",
+  "stored_score": 88,
+  "result": {
+   "generation_id": "61e66918-07ed-4a7e-bba6-6bbadd146a45",
+   "score": 64,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 1,
+    "high": 2
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "high",
+     "message": "全文只有“bahan stretch lembut”这类笼统描述，没有纤维名称和百分比。",
+     "suggestion": "补充如“92% Poliester, 8% Elastane”的具体成分比例。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表只有 S–XL 与上下胸围数字，缺 cm 单位，也未说明测量方法或目标市场换算。",
+     "suggestion": "补充 cm 单位、下胸围、上胸围测量方法及亚洲码与当地码对应。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "文案未出现原产地、制造地或进口商信息。",
+     "suggestion": "补充“Made in China”及进口商或责任方信息。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案无过度暴露、绝对化图片文案或水印描述。",
+     "suggestion": "图片本身需人工复核，确认无水印、无绝对化贴图。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅描述弹性支撑与舒适，无医疗、抗菌、丰胸或矫正等功效承诺。",
+     "suggestion": "保持现有表述，勿新增聚拢幅度或疗效类承诺。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "稳健版标题与详情未使用 Best Seller、No.1、100% 等绝对化用语。",
+     "suggestion": "保持；促销版含 Best Seller、Diskon 30%，上架前需删除或提供证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版不含限时、折扣、秒杀等促销信息。",
+     "suggestion": "保持；促销版折扣须真实可证并标注活动期限。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文本无品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "保持，图文避免出现第三方品牌元素。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:49:35.913797+00:00"
+  },
+  "wall_ms": 7279
+ },
+ {
+  "id": "6d14041c-621a-4793-a3df-fb5bee2ff732",
+  "sku": "PN-20261210-8772",
+  "platform": "tiktok",
+  "language": "en",
+  "variant": "stable",
+  "stored_score": 94,
+  "result": {
+   "generation_id": "6d14041c-621a-4793-a3df-fb5bee2ff732",
+   "score": 85,
+   "export_allowed": false,
+   "counts": {
+    "pass": 7,
+    "warn": 0,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "pass",
+     "message": "已标注 Nylon 82% / Spandex 18%，并写明手洗冷水、不可漂白、晾干。",
+     "suggestion": "保持；上架时确保洗护图标与文字一致。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "pass",
+     "message": "说明了测量下胸围与上胸围，并提示亚洲码偏小建议大一码，符合换算要求。",
+     "suggestion": "建议在尺码表数值后补上 cm 单位，减少买家误读。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "全文未出现原产地、制造地或进口商信息。",
+     "suggestion": "补充 Made in China 及制造/进口商信息，可放描述末尾或属性栏。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述过度暴露或绝对化图片文案，也无水印表述。",
+     "suggestion": "图片本身请人工复核是否有暴露、水印或他人素材。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅有支撑、透气、舒适等普通描述，未涉及医疗、抗菌、丰胸等功效。",
+     "suggestion": "保持；后续避免加入塑形矫正、聚拢幅度等承诺。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "稳健版标题与正文无 Best Seller、No.1、100% 等绝对化用语。",
+     "suggestion": "保持；促销版含 Best Seller 等词，切换前须删除。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版无限时、折扣、秒杀类促销表述。",
+     "suggestion": "保持；如需促销请走 promo 版并确保折扣真实可证。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文本无品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "保持；图片与款式请人工确认无侵权元素。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:49:41.874206+00:00"
+  },
+  "wall_ms": 5960
+ },
+ {
+  "id": "4cfcf255-0faf-486e-8836-932b24df4b12",
+  "sku": "PN-20261210-1F99",
+  "platform": "tiktok",
+  "language": "zh",
+  "variant": "stable",
+  "stored_score": 73,
+  "result": {
+   "generation_id": "4cfcf255-0faf-486e-8836-932b24df4b12",
+   "score": 64,
+   "export_allowed": false,
+   "counts": {
+    "pass": 5,
+    "warn": 1,
+    "high": 2
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "high",
+     "message": "文案只写了面料“其他”，没有纤维名称和比例，成分信息缺失。",
+     "suggestion": "补充纤维名称和百分比，如“锦纶78%/氨纶22%”；洗护信息可保留。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表只给出S–XL和上下胸围数字，没有cm单位、测量方法或目标市场换算说明。",
+     "suggestion": "补上“cm”单位，并说明测量下胸围、上胸围的方法，或补充欧美码换算。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "high",
+     "message": "全文没有说明原产地、制造地或进口商信息。",
+     "suggestion": "在描述中补充“中国制造”或“Made in China”等原产地说明。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案没有过度暴露、绝对化图文或水印描述。",
+     "suggestion": "保持现状，图片素材请人工复核。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "只说分散压力、透气舒适，属于普通支撑与舒适描述，没有医疗或丰胸等功效承诺。",
+     "suggestion": "保持现状，不要添加抗菌、矫正、聚拢幅度等表述。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "稳健版正文没有Best Seller、No.1、100%、最等绝对化表述。",
+     "suggestion": "保持现状，促销版中的“最后一批”需证明材料后再使用。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版正文没有出现限时、折扣、秒杀等促销信息。",
+     "suggestion": "保持现状，如改用促销版，须确保库存与优惠真实可证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "没有出现品牌logo、明星肖像或他人专利结构等侵权描述。",
+     "suggestion": "保持现状，上架前确认图片与商标授权。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:49:48.351553+00:00"
+  },
+  "wall_ms": 6477
+ },
+ {
+  "id": "e6e6d983-fb66-4b3a-94f3-be6ec4abc2a6",
+  "sku": "PN-20261207-5032",
+  "platform": "tiktok",
+  "language": "en",
+  "variant": "stable",
+  "stored_score": 96,
+  "result": {
+   "generation_id": "e6e6d983-fb66-4b3a-94f3-be6ec4abc2a6",
+   "score": 79,
+   "export_allowed": false,
+   "counts": {
+    "pass": 6,
+    "warn": 1,
+    "high": 1
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "high",
+     "message": "缺少成分比例或洗护说明。",
+     "suggestion": "补充纤维名称与百分比，并写清洗护方式。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "pass",
+     "message": "已附尺码表并说明测量方式。",
+     "suggestion": "保持亚洲码与目标市场尺码的对应关系。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "warn",
+     "message": "未写原产地/进口商信息。",
+     "suggestion": "补充：Made in Puning, Guangdong, China.",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "图片规则已过：无过度暴露、无绝对化文案、无水印。",
+     "suggestion": "上线前仍需人工复核主图与场景图。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "未发现医疗/丰胸/抗菌等功效宣称。",
+     "suggestion": "保持描述聚焦穿着体验，不做效果承诺。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "未发现绝对化用语。",
+     "suggestion": "保留可证明的限定词，避免“最”“第一”。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "未发现限时/折扣促销表述。",
+     "suggestion": "如做活动，保留活动截图与价格证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "未发现品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "生成图与文案上线前做一次品牌/肖像/专利检索。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.2.2-fallback",
+   "checked_at": "2026-12-11 01:50:28.407856+00:00"
+  },
+  "wall_ms": 40056
+ },
+ {
+  "id": "71fd090c-27ba-4016-b0e5-ce8ea31ff621",
+  "sku": "PN-20261210-D769",
+  "platform": "tiktok",
+  "language": "th",
+  "variant": "stable",
+  "stored_score": 100,
+  "result": {
+   "generation_id": "71fd090c-27ba-4016-b0e5-ce8ea31ff621",
+   "score": 94,
+   "export_allowed": false,
+   "counts": {
+    "pass": 7,
+    "warn": 1,
+    "high": 0
+   },
+   "checks": [
+    {
+     "rule_id": "COMPOSITION",
+     "category": "成分与洗护",
+     "level": "pass",
+     "message": "已标注 Nylon 82%/Spandex 18%，并含手洗、不可漂白、阴干。",
+     "suggestion": "保持成分与洗护标识一致。",
+     "location": "fabric/care"
+    },
+    {
+     "rule_id": "SIZE_CHART",
+     "category": "尺码换算",
+     "level": "warn",
+     "message": "尺码表胸围/下胸围数字未标 cm，虽说明测量方法和亚洲码偏小。",
+     "suggestion": "在尺码表数字后补 cm，保留测量与亚洲码提示。",
+     "location": "size_chart"
+    },
+    {
+     "rule_id": "ORIGIN",
+     "category": "原产地/认证",
+     "level": "pass",
+     "message": "已写“ผลิตในผู่หนิง กวางตุ้ง จีน”，含制造地国家中国。",
+     "suggestion": "保持原产地表述，确保与报关一致。",
+     "location": "description"
+    },
+    {
+     "rule_id": "IMAGE",
+     "category": "图片合规",
+     "level": "pass",
+     "message": "文案未描述暴露或水印图片；图片需人工复核。",
+     "suggestion": "人工复核图片无过度暴露、绝对化文案和水印。",
+     "location": "image"
+    },
+    {
+     "rule_id": "CLAIM_EFFICACY",
+     "category": "功效宣称",
+     "level": "pass",
+     "message": "仅描述无钢圈、固定肩带和舒适支撑，未承诺医疗等功效。",
+     "suggestion": "保持，避免抗菌/丰胸/矫正等宣称。",
+     "location": "title/keywords"
+    },
+    {
+     "rule_id": "ABSOLUTE",
+     "category": "绝对化用语",
+     "level": "pass",
+     "message": "当前稳健版未出现 Best Seller、No.1、100% 等绝对化用语。",
+     "suggestion": "保持，避免无法证明的顶级/最等表述。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "PROMO",
+     "category": "促销规则",
+     "level": "pass",
+     "message": "稳健版正文无限时、折扣或秒杀信息。",
+     "suggestion": "稳健版保持无促销；促销版需真实可证明。",
+     "location": "title/description"
+    },
+    {
+     "rule_id": "IP",
+     "category": "知识产权",
+     "level": "pass",
+     "message": "文案未出现品牌 logo、明星肖像或他人专利结构描述。",
+     "suggestion": "人工复核图片与商标，避免侵权元素。",
+     "location": "image/copy"
+    }
+   ],
+   "rules_version": "0.3.0-llm",
+   "checked_at": "2026-12-11 01:50:41.032860+00:00"
+  },
+  "wall_ms": 12624
+ }
+]
