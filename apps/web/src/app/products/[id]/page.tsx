@@ -22,7 +22,10 @@ import {
   type Product,
   type ProductWorkflow,
 } from "@/lib/api";
-import { getSelectedGenerationId } from "@/lib/selected-generation";
+import {
+  getSelectedGenerationId,
+  setSelectedGenerationId as saveSelectedGenerationId,
+} from "@/lib/selected-generation";
 
 const STEP_TITLES = [
   "识别属性",
@@ -269,6 +272,9 @@ function ProductWizard() {
                 onBlocked={setBanner}
                 onBusyChange={setConfirming}
                 onConfirmed={() => {
+                  if (selectedGeneration) {
+                    saveSelectedGenerationId(id, selectedGeneration.id);
+                  }
                   setConfirmedJump(true);
                   router.push(`/products/${id}?step=6`, { scroll: false });
                   refresh().catch(() => {
