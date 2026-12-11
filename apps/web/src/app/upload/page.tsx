@@ -10,9 +10,11 @@ import {
   createProduct,
   recognizeProduct,
   uploadImage,
+  uploadProductImage,
 } from "@/lib/api";
 
 type Phase = "idle" | "uploading" | "creating" | "recognizing" | "error";
+type PickedImage = { file: File; url: string };
 
 const PHASES: { key: Exclude<Phase, "idle" | "error">; label: string }[] = [
   { key: "uploading", label: "上传图片" },
@@ -33,19 +35,22 @@ const ATTR_ORDER = [
 
 export default function UploadPage() {
   const router = useRouter();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [images, setImages] = useState<PickedImage[]>([]);
+  const imagesRef = useRef<PickedImage[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
+
+  useEffect(() => {
     return () => {
-      if (preview) URL.revokeObjectURL(preview);
+      imagesRef.current.forEach((item) => URL.revokeObjectURL(item.url));
     };
-  }, [preview]);
+  }, []);
 
   useEffect(() => {
     if (phase !== "recognizing") return;
@@ -55,46 +60,84 @@ export default function UploadPage() {
     return () => window.clearInterval(timer);
   }, [phase]);
 
-  function selectFile(next: File | null) {
+  function selectFiles(next: FileList | File[] | null) {
     if (!next) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(next.type)) {
-      setError("只支持 JPG / PNG / WebP。");
+    const incoming = Array.from(next);
+    if (incoming.length === 0) return;
+
+    if (images.length + incoming.length > 5) {
+      setError("最多上传 5 张：1 张主图 + 最多 4 张细节图。");
       return;
     }
-    if (next.size > 10 * 1024 * 1024) {
-      setError("图片不能超过 10MB。");
-      return;
+
+    for (const item of incoming) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(item.type)) {
+        setError("只支持 JPG / PNG / WebP。");
+        return;
+      }
+      if (item.size > 10 * 1024 * 1024) {
+        setError("单张图片不能超过 10MB。");
+        return;
+      }
     }
+
     setError(null);
     setPhase("idle");
     setProgress(0);
-    setFile(next);
-    setPreview(URL.createObjectURL(next));
+    setImages((current) => [
+      ...current,
+      ...incoming.map((item) => ({
+        file: item,
+        url: URL.createObjectURL(item),
+      })),
+    ]);
   }
 
   function onFileChange(event: ChangeEvent<HTMLInputElement>) {
-    selectFile(event.target.files?.[0] ?? null);
+    selectFiles(event.target.files);
+    event.target.value = "";
   }
 
   function onDrop(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     setDragging(false);
-    selectFile(event.dataTransfer.files?.[0] ?? null);
+    selectFiles(event.dataTransfer.files);
+  }
+
+  function removeImage(index: number) {
+    setImages((current) => {
+      const target = current[index];
+      if (target) URL.revokeObjectURL(target.url);
+      return current.filter((_, currentIndex) => currentIndex !== index);
+    });
+    setPhase("idle");
+    setProgress(0);
   }
 
   async function onSubmit() {
-    if (!file || ["uploading", "creating", "recognizing"].includes(phase)) return;
+    if (images.length === 0 || ["uploading", "creating", "recognizing"].includes(phase)) {
+      return;
+    }
+
+    const [main, ...details] = images;
 
     try {
       setError(null);
       setProgress(6);
       setPhase("uploading");
-      const uploaded = await uploadImage(file);
+      const uploaded = await uploadImage(main.file);
 
-      setProgress(34);
+      setProgress(30);
       setPhase("creating");
-      const title = file.name.replace(/\.[^.]+$/, "") || "未命名样衣";
+      const title = main.file.name.replace(/\.[^.]+$/, "") || "未命名样衣";
       const product = await createProduct({ title, image_url: uploaded.url });
+
+      if (details.length > 0) {
+        setProgress(50);
+        for (const detail of details) {
+          await uploadProductImage(product.id, detail.file);
+        }
+      }
 
       setProgress(68);
       setPhase("recognizing");
@@ -134,26 +177,67 @@ export default function UploadPage() {
               <span className="text-[10px] text-[#8a9a9a]">JPG / PNG / WebP · ≤10MB</span>
             </div>
 
-            {preview ? (
-              <div className="relative overflow-hidden rounded-lg border border-[#e1e9e6] bg-[#f7faf9]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  alt="样衣预览"
-                  className="max-h-[420px] w-full object-contain"
-                  src={preview}
-                />
-                <button
-                  className="absolute right-3 top-3 rounded-lg border border-[#e1e9e6] bg-white/90 px-3 py-1.5 text-xs text-[#5b6b6b] hover:text-[#0f6b5c]"
-                  onClick={() => {
-                    setFile(null);
-                    setPreview(null);
-                    setPhase("idle");
-                    if (inputRef.current) inputRef.current.value = "";
-                  }}
-                  type="button"
-                >
-                  换一张
-                </button>
+            {images.length > 0 ? (
+              <div className="space-y-3">
+                <div className="relative overflow-hidden rounded-lg border border-[#e1e9e6] bg-[#f7faf9]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    alt="样衣主图预览"
+                    className="max-h-[420px] w-full object-contain"
+                    src={images[0].url}
+                  />
+                  <span className="absolute left-3 top-3 rounded-full bg-[#0f6b5c] px-2.5 py-1 text-[10px] font-medium text-white">
+                    主图 · 用于识别
+                  </span>
+                  <button
+                    className="absolute right-3 top-3 rounded-lg border border-[#e1e9e6] bg-white/90 px-3 py-1.5 text-xs text-[#5b6b6b] hover:text-[#0f6b5c]"
+                    onClick={() => removeImage(0)}
+                    type="button"
+                  >
+                    移除
+                  </button>
+                </div>
+
+                {images.length > 1 ? (
+                  <div className="grid grid-cols-3 gap-2">
+                    {images.slice(1).map((item, index) => (
+                      <div
+                        className="relative overflow-hidden rounded-lg border border-[#e1e9e6] bg-[#f7faf9]"
+                        key={item.url}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          alt={`细节图 ${index + 1}`}
+                          className="h-24 w-full object-cover"
+                          src={item.url}
+                        />
+                        <button
+                          className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white/90 text-[11px] text-[#9a6512]"
+                          onClick={() => removeImage(index + 1)}
+                          type="button"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {images.length < 5 ? (
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-dashed border-[#cfe0da] bg-[#f7faf9] px-4 py-3 text-xs text-[#5b6b6b] hover:border-[#0f6b5c]">
+                    <span>+ 添加细节图 / 场景图</span>
+                    <span className="text-[10px] text-[#8a9a9a]">
+                      还可添加 {5 - images.length} 张
+                    </span>
+                    <input
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      multiple
+                      onChange={onFileChange}
+                      type="file"
+                    />
+                  </label>
+                ) : null}
               </div>
             ) : (
               <label
@@ -174,11 +258,13 @@ export default function UploadPage() {
                   ↑
                 </span>
                 <span className="mt-3 text-sm font-medium">拖拽样衣图到这里</span>
-                <span className="mt-1 text-xs text-[#8a9a9a]">或点击选择文件</span>
+                <span className="mt-1 text-xs text-[#8a9a9a]">
+                  可一次选多张，第一张作主图，其余作细节图
+                </span>
                 <input
-                  ref={inputRef}
                   accept="image/jpeg,image/png,image/webp"
                   className="hidden"
+                  multiple
                   onChange={onFileChange}
                   type="file"
                 />
@@ -193,15 +279,21 @@ export default function UploadPage() {
 
             <div className="mt-4 flex flex-col gap-3 border-t border-[#eef2f0] pt-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="truncate text-[11px] text-[#8a9a9a]">
-                {file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)}MB` : "未选择图片"}
+                {images.length > 0
+                  ? `已选 ${images.length} 张 · 主图 ${images[0].file.name}`
+                  : "未选择图片"}
               </p>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:bg-[#9fb8b1]"
-                disabled={!file || busy}
+                disabled={images.length === 0 || busy}
                 onClick={onSubmit}
                 type="button"
               >
-                {busy ? "处理中…" : "上传并识别"}
+                {busy
+                  ? "处理中…"
+                  : images.length > 1
+                    ? `上传并识别（${images.length} 张）`
+                    : "上传并识别"}
               </button>
             </div>
 
@@ -277,7 +369,7 @@ export default function UploadPage() {
               <ul className="mt-2 space-y-1.5 text-[11px] leading-5 text-[#5b6b6b]">
                 <li>平铺或挂拍，正面完整露出杯型与肩带。</li>
                 <li>浅色背景，避免花纹干扰工艺识别。</li>
-                <li>有洗标或成分标时，加拍一张细节图。</li>
+                <li>第一张作主图用于识别；洗标、成分标、面料细节可一起上传，最多 5 张。</li>
               </ul>
             </section>
           </aside>
