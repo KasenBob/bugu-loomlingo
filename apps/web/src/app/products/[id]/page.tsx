@@ -112,7 +112,7 @@ function ProductWizard() {
 
   const currentStep = workflow?.current_step ?? 1;
   const selectedNotCompliant =
-    currentStep >= 5 && selectedScore !== null && selectedScore < 100;
+    currentStep >= 5 && (selectedScore === null || selectedScore < 100);
   // t13 的 workflow 步骤按“最新 generation”推进，而套图/导出按“所选版本”校验：
   // 当前选中版本已 100 分时，即使 workflow 仍停在 4，也视为第 5 步可用。
   const selectedCompliant =
@@ -261,7 +261,7 @@ function ProductWizard() {
               <CopyConfirmStep
                 ref={confirmRef}
                 generation={selectedGeneration}
-                onBlocked={handleBlocked}
+                onBlocked={setBanner}
                 onBusyChange={setConfirming}
                 onConfirmed={() => {
                   setConfirmedJump(true);
@@ -272,8 +272,8 @@ function ProductWizard() {
                 }}
               />
             ) : (
-              <div className="rounded-2xl border border-[#e1e9e6] bg-white p-8 text-sm text-[#8a9a9a]">
-                请先在合规检查页选择一个已通过的文案版本。
+              <div className="rounded-2xl border border-[#f0dfbd] bg-[#fbf3e4] p-8 text-sm leading-6 text-[#8a5a16]">
+                当前版本没有通过合规检查，不能确认文案。请回到第 4 步修正风险项，或选择一个 100 分的版本。
               </div>
             )
           ) : (
