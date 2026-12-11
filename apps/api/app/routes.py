@@ -853,7 +853,9 @@ def update_generation_content(
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
-    generation.content = payload.content
+    if generation.content != payload.content:
+        generation.content = payload.content
+        generation.content_confirmed_at = None
     if recheck:
         generation.compliance_score = assess_compliance(generation)["score"]
     db.commit()

@@ -697,6 +697,20 @@ def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
     assert body["current_step"] == 6
     assert body["blocking_reason"] == "请先生成套图或上传图片"
 
+    generation = client.get(f"/api/v1/products/{product_id}/generations").json()[0]
+    edited_content = dict(generation["content"])
+    edited_content["title"] = edited_content["title"] + " (edited)"
+    edited = client.patch(
+        f"/api/v1/generations/{generation_id}/content?recheck=false",
+        json={"content": edited_content},
+    )
+    assert edited.status_code == 200, edited.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["current_step"] == 5
+    assert body["steps"][4]["completed"] is False
+    assert body["blocking_reason"] == "请先确认对外文案"
+    assert client.post(f"/api/v1/generations/{generation_id}/confirm").status_code == 200
+
     png = _png()
     monkeypatch.setattr(
         "app.routes.build_image_set",
