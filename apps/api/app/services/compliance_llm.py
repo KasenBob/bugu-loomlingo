@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.models import Generation
 from app.services.compliance import (
     PENALTY,
+    SIZE_MEASURE,
     _text,
     check_listing,
 )
@@ -23,7 +24,7 @@ from app.services.llm import _message_content, _parse_json, _post
 
 logger = logging.getLogger(__name__)
 
-RULES_VERSION = "0.3.0-llm"
+RULES_VERSION = "0.3.1-llm"
 
 RULE_SPECS: list[dict[str, str]] = [
     {
@@ -36,7 +37,7 @@ RULE_SPECS: list[dict[str, str]] = [
         "rule_id": "SIZE_CHART",
         "category": "尺码换算",
         "location": "size_chart",
-        "what": "是否说明如何测量（下胸围/上胸围）或亚洲码与目标市场的换算；不要求固定关键词。",
+        "what": "默认单位是 cm，不要求写 cm；有尺码表并说明下胸围/上胸围测量方法即通过，不强制要求亚洲码换算。",
     },
     {
         "rule_id": "ORIGIN",
@@ -105,7 +106,7 @@ def _prompt(generation: Generation) -> str:
 - 不要编造文案里没有的信息。
 - 成分：必须同时出现纤维名称和百分比。只有 Nylon/Spandex、棉/氨纶等名称、没有任何百分比时判 warn；只有 stretch fabric、bahan stretch、其他 等笼统描述时判 high；洗护完整不能抵消成分缺失。
 - 原产地：跨境平台 listing 未写原产地/制造地/进口商时判 high；写了但只到城市/工厂、没有国家时判 warn。
-- 尺码：只有 S–XL 和上下胸围数字、没有 cm 单位或测量方法时判 warn；有测量方法但缺目标市场换算时判 warn；两者都有才判 pass。
+- 尺码：默认单位是 cm，不要因为没写“cm”判 warn。有尺码表且说明下胸围/上胸围测量方法即 pass；只有数字、没有测量方法且没有亚洲码/目标市场换算时才 warn。
 - 功效：{generation.platform} 为 id 时，push-up、lift、聚拢、托高按 KN-COMP-002 判 warn，建议改为 supportive fit；非 id 平台普通 push-up/support 描述可以 pass。
 - IMAGE 只审文案层面的图片描述；图片本身交给人工复核，默认 pass。
 - message 与 suggestion 各不超过 80 个汉字，避免长解释。
@@ -209,6 +210,26 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
             suggestion="改为可证明的 Top-rated、long-lasting 等表述。",
         )
 
+    size = by_id.get("SIZE_CHART")
+    rows = (generation.content or {}).get("size_chart") or []
+    chart_text = " ".join(
+        str(value)
+        for row in rows
+        if isinstance(row, dict)
+        for value in row.values()
+    )
+    if (
+        size
+        and size["level"] == "warn"
+        and rows
+        and SIZE_MEASURE.search(f"{text} {chart_text}")
+    ):
+        size.update(
+            level="pass",
+            message="尺码表默认使用 cm，并说明了测量方法。",
+            suggestion="保持尺码表与测量说明一致。",
+        )
+
     counts = {"pass": 0, "warn": 0, "high": 0}
     for item in checks:
         counts[item["level"]] += 1
@@ -222,6 +243,11 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
         "rules_version": RULES_VERSION,
         "checked_at": datetime.now(UTC),
     }
+
+
+def score_checks(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Recompute score from already-judged checks without another LLM call."""
+    return _finish(generation, checks)
 
 
 def _single_prompt(generation: Generation, spec: dict[str, str]) -> str:

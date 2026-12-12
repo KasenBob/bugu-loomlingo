@@ -45,6 +45,23 @@ def test_medical_claim_cannot_pass(monkeypatch) -> None:
     assert result["export_allowed"] is False
 
 
+def test_default_cm_size_chart_does_not_warn(monkeypatch) -> None:
+    raw = _pass_all()
+    for item in raw["checks"]:
+        if item["rule_id"] == "SIZE_CHART":
+            item.update(level="warn", message="缺 cm 单位")
+    monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: raw)
+    generation = _generation("Measure your underbust and bust before ordering.")
+    generation.content["size_chart"] = [
+        {"size": "S", "underbust": "68-72", "bust": "78-82"},
+        {"size": "M", "underbust": "73-77", "bust": "83-87"},
+    ]
+    result = compliance_llm.assess_compliance(generation)
+    size = next(item for item in result["checks"] if item["rule_id"] == "SIZE_CHART")
+    assert size["level"] == "pass"
+    assert result["score"] == 100
+
+
 def test_llm_failure_falls_back(monkeypatch) -> None:
     def boom(generation):
         raise RuntimeError("no key")
