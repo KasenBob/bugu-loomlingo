@@ -1,0 +1,522 @@
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJiZTU1OWIzMC05ZmQ2LTQ1N2QtYWU5MC03MTNmYjM0MWY4YjIiLCJ1c2VybmFtZSI6Im9wc19lMmUiLCJyb2xlIjoiYWRtaW4iLCJpYXQiOjE3OTcwNTk0MzgsImV4cCI6MTc5NzA4ODIzOH0.MSyIVAtihKNsf3--uiF0GuH5eDPVjabwDQ12FTi0zIo",
+  "product_id": "ed640307-c10b-4a8f-94cf-a7a649f9d019",
+  "sku": "PN-20261212-217E",
+  "main_url": "/media/cce29d293879481082aaf3b4b5cd0883.jpeg",
+  "en_id": "32a688b2-2544-4c8f-873c-96743063248b",
+  "zh_id": "9b6510dc-6926-4190-a176-bd64e7177ece",
+  "en_score": 100,
+  "zh_score": 96,
+  "recognition_confidence": 0.8688,
+  "low_confidence_confirmed": [
+    "fabric"
+  ],
+  "api_evidence": [
+    {
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 200,
+      "at": "2026-12-12T07:10:38.310Z"
+    },
+    {
+      "method": "POST",
+      "path": "/uploads",
+      "status": 200,
+      "at": "2026-12-12T07:10:38.324Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products",
+      "status": 201,
+      "at": "2026-12-12T07:10:38.340Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/images",
+      "status": 201,
+      "at": "2026-12-12T07:10:38.358Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/recognize",
+      "status": 200,
+      "at": "2026-12-12T07:10:44.938Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/attributes",
+      "status": 200,
+      "at": "2026-12-12T07:10:44.956Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/confirm",
+      "status": 200,
+      "at": "2026-12-12T07:10:44.967Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/generate",
+      "status": 201,
+      "at": "2026-12-12T07:10:57.870Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/generate",
+      "status": 201,
+      "at": "2026-12-12T07:11:08.416Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/active-generation",
+      "status": 200,
+      "at": "2026-12-12T07:11:08.438Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/generations/32a688b2-2544-4c8f-873c-96743063248b/content",
+      "status": 200,
+      "at": "2026-12-12T07:11:13.020Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/32a688b2-2544-4c8f-873c-96743063248b/compliance/commit",
+      "status": 200,
+      "at": "2026-12-12T07:11:17.826Z"
+    }
+  ],
+  "created_at": "2026-12-12T07:11:17.826Z",
+  "results_b": [
+    {
+      "name": "active=en 且 step5 待确认",
+      "pass": true,
+      "detail": "active=32a688b2 step=5 score=100"
+    },
+    {
+      "name": "未确认文案导出 409",
+      "pass": true,
+      "detail": "请先确认对外文案后再导出"
+    },
+    {
+      "name": "未确认产品素材包 409",
+      "pass": true,
+      "detail": "请先确认对外文案后再导出"
+    },
+    {
+      "name": "非 active 版本确认 409",
+      "pass": true,
+      "detail": "只能确认当前文案版本，请先切换版本"
+    },
+    {
+      "name": "active 切换 zh 后 workflow step4",
+      "pass": true,
+      "detail": "step=4 score=96"
+    },
+    {
+      "name": "zh 未确认导出 409（zh 已确认，由 en 用例覆盖）",
+      "pass": true,
+      "detail": "already confirmed"
+    },
+    {
+      "name": "低分文案确认成功（confirm 不卡分数）",
+      "pass": true,
+      "detail": "score=96"
+    },
+    {
+      "name": "低分版本生成套图 409",
+      "pass": true,
+      "detail": "当前文案未通过合规检查，请先完成第 4 步"
+    },
+    {
+      "name": "100 分 active 文案确认 200",
+      "pass": true,
+      "detail": "score=100"
+    },
+    {
+      "name": "100 分 active 生成套图 5 张",
+      "pass": true,
+      "detail": "5 images, kinds=main,selling,material,size,scene"
+    },
+    {
+      "name": "长图生成 200 且为 PNG",
+      "pass": true,
+      "detail": "200 image/png 1408838B"
+    },
+    {
+      "name": "套图 ZIP 导出 200",
+      "pass": true,
+      "detail": "200 application/zip 2424151B"
+    },
+    {
+      "name": "已确认 zh 导出 200",
+      "pass": true,
+      "detail": "200 2704461B"
+    },
+    {
+      "name": "批量生成返回 12 条（3 zh + 9 外语）",
+      "pass": true,
+      "detail": "12 total / zh 3 / foreign 9 in 61453ms"
+    },
+    {
+      "name": "批量中文原版按平台各 1 条",
+      "pass": true,
+      "detail": "tiktok,shopee,lazada"
+    },
+    {
+      "name": "伪造全 pass checks 无法提分",
+      "pass": true,
+      "detail": "server score=10 warns={\"pass\":2,\"warn\":0,\"high\":6}"
+    },
+    {
+      "name": "commit 分数落库一致",
+      "pass": true,
+      "detail": "db=10 response=10"
+    },
+    {
+      "name": "未登录创建产品 401",
+      "pass": true,
+      "detail": "请先登录"
+    },
+    {
+      "name": "未登录生成文案 401",
+      "pass": true,
+      "detail": "请先登录"
+    }
+  ],
+  "api_evidence_b": [
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/workflow",
+      "status": 200,
+      "at": "2026-12-12T07:11:36.935Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/32a688b2-2544-4c8f-873c-96743063248b/export",
+      "status": 409,
+      "at": "2026-12-12T07:11:36.946Z"
+    },
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/images/export",
+      "status": 409,
+      "at": "2026-12-12T07:11:36.953Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/9b6510dc-6926-4190-a176-bd64e7177ece/confirm",
+      "status": 409,
+      "at": "2026-12-12T07:11:36.960Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/active-generation",
+      "status": 200,
+      "at": "2026-12-12T07:11:36.976Z"
+    },
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/workflow",
+      "status": 200,
+      "at": "2026-12-12T07:11:36.982Z"
+    },
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/generations",
+      "status": 200,
+      "at": "2026-12-12T07:11:36.986Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/9b6510dc-6926-4190-a176-bd64e7177ece/confirm",
+      "status": 200,
+      "at": "2026-12-12T07:11:36.996Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/image-set/generate",
+      "status": 409,
+      "at": "2026-12-12T07:11:37.001Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/active-generation",
+      "status": 200,
+      "at": "2026-12-12T07:11:37.010Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/32a688b2-2544-4c8f-873c-96743063248b/confirm",
+      "status": 200,
+      "at": "2026-12-12T07:11:37.021Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/image-set/generate",
+      "status": 200,
+      "at": "2026-12-12T07:11:37.507Z"
+    },
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/long-image.png",
+      "status": 200,
+      "at": "2026-12-12T07:11:38.387Z"
+    },
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/images/export",
+      "status": 200,
+      "at": "2026-12-12T07:11:39.307Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/9b6510dc-6926-4190-a176-bd64e7177ece/export",
+      "status": 200,
+      "at": "2026-12-12T07:11:40.418Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/generations/batch",
+      "status": 200,
+      "at": "2026-12-12T07:12:41.871Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/generations/3afbdb0d-b3ae-4901-9f49-006d0b7a128d/content",
+      "status": 200,
+      "at": "2026-12-12T07:12:53.681Z"
+    },
+    {
+      "method": "POST",
+      "path": "/generations/3afbdb0d-b3ae-4901-9f49-006d0b7a128d/compliance/commit",
+      "status": 200,
+      "at": "2026-12-12T07:13:08.488Z"
+    },
+    {
+      "method": "GET",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/generations",
+      "status": 200,
+      "at": "2026-12-12T07:13:08.508Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products",
+      "status": 401,
+      "at": "2026-12-12T07:13:08.511Z"
+    },
+    {
+      "method": "POST",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/generate",
+      "status": 401,
+      "at": "2026-12-12T07:13:08.513Z"
+    },
+    {
+      "method": "PATCH",
+      "path": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019/active-generation",
+      "status": 200,
+      "at": "2026-12-12T07:13:08.527Z"
+    }
+  ],
+  "batch": {
+    "total": 12,
+    "zh": [
+      "tiktok",
+      "shopee",
+      "lazada"
+    ],
+    "foreign": 9
+  },
+  "assets": {
+    "images": 5,
+    "long_bytes": 1408838,
+    "zip_bytes": 2424151
+  },
+  "results_c": [
+    {
+      "name": "admin 账号 UI 登录成功",
+      "pass": true,
+      "detail": "/label"
+    },
+    {
+      "name": "step1 展示识别结果",
+      "pass": true,
+      "detail": "布\n布谷织译\nLOOMLINGO\n工作台\n样衣任务\n标注\n评测\n用户\n接口文档\n运\n运维E2E\n管理员\n退出\n\n样衣流程\n\n第 1 步 / 共 6 步\n\n1\n上传并识别\n进行中\n✓\n确认属性\n已完成\n✓\n生成内容\n已完成\n✓\n合规检查\n已完"
+    },
+    {
+      "name": "step2 属性已确认",
+      "pass": true,
+      "detail": "布\n布谷织译\nLOOMLINGO\n工作台\n样衣任务\n标注\n评测\n用户\n接口文档\n运\n运维E2E\n管理员\n退出\n\n样衣流程\n\n第 2 步 / 共 6 步\n\n✓\n上传并识别\n已完成\n2\n确认属性\n进行中\n✓\n生成内容\n已完成\n✓\n合规检查\n已完"
+    },
+    {
+      "name": "step3 默认选中 active en（英文稳健版）",
+      "pass": true,
+      "detail": "title=Wireless Sports Bra with Fixed Straps and Smooth Finish"
+    },
+    {
+      "name": "step3 刷新 2 次后 active 选择不回退",
+      "pass": true,
+      "detail": "url=/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=3"
+    },
+    {
+      "name": "step3 二次刷新仍保持 en",
+      "pass": true,
+      "detail": "url=/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=3"
+    },
+    {
+      "name": "step4 合规页显示 100 分",
+      "pass": true,
+      "detail": "score=100"
+    },
+    {
+      "name": "step5 显示文案确认",
+      "pass": true,
+      "detail": "布\n布谷织译\nLOOMLINGO\n工作台\n样衣任务\n标注\n评测\n用户\n接口文档\n运\n运维E2E\n管理员\n退出\n\n样衣流程\n\n第 5 步 / 共 6 步\n\n✓\n上"
+    },
+    {
+      "name": "step5 下一步按钮可用",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "step5 确认后进入 step6",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=6"
+    },
+    {
+      "name": "step6 显示 5 张标准套图",
+      "pass": true,
+      "detail": "布\n布谷织译\nLOOMLINGO\n工作台\n样衣任务\n标注\n评测\n用户\n接口文档\n运\n运维E2E\n管理员\n退出\n\n样衣流程\n\n第 6 步 / 共 6 步\n\n✓\n上传并识别\n已完成\n✓\n确认属性\n已完成\n✓\n生成内容\n已完成\n✓\n合规检查\n已完"
+    },
+    {
+      "name": "step6 导出/长图/素材包按钮可用",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "step6 UI 生成长图成功",
+      "pass": true,
+      "detail": "notice shown"
+    },
+    {
+      "name": "step6 UI 导出套图 ZIP 下载",
+      "pass": true,
+      "detail": "2424150B"
+    },
+    {
+      "name": "step6 UI 下载素材包",
+      "pass": true,
+      "detail": "2704550B"
+    },
+    {
+      "name": "step6 刷新 3 次保持步骤/套图",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=6"
+    },
+    {
+      "name": "浏览器后退回到 step5",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=5"
+    },
+    {
+      "name": "浏览器前进回到 step6",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=6"
+    },
+    {
+      "name": "API 切换 active 到 96 分 zh",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "96 分 active 越级 step6 被拦回 step4&blocked",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=4&blocked=1"
+    },
+    {
+      "name": "越级拦截给出合规提示",
+      "pass": true,
+      "detail": "布\n布谷织译\nLOOMLINGO\n工作台\n样衣任务\n标注\n评测\n用户\n接口文档\n运\n运维E2E\n管理员\n退出\n\n样衣流程\n\n第 4 步 / 共 6 步\n\n✓\n上传并识别\n已完成\n✓\n确认属性\n已完成\n✓\n生成内容\n已完成\n4\n合规检查\n进行中\n5\n文案确认\n待解锁\n6\n套图与导出\n待解锁\n请先完成合规检查并确保通过\n样"
+    },
+    {
+      "name": "API 切回 active en",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "切回 100 分 en 后 step6 恢复",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=6"
+    },
+    {
+      "name": "非法 step=9 渲染当前可到步骤（第 6 步）",
+      "pass": true,
+      "detail": "/products/ed640307-c10b-4a8f-94cf-a7a649f9d019?step=9"
+    },
+    {
+      "name": "无 5xx 响应",
+      "pass": true,
+      "detail": "[]"
+    },
+    {
+      "name": "浏览器主链路无 4xx",
+      "pass": true,
+      "detail": "[]"
+    }
+  ],
+  "ui": {
+    "http_errors": [],
+    "console_errors": [
+      {
+        "kind": "console",
+        "text": "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      }
+    ],
+    "downloads": {
+      "zip": 2424150,
+      "material": 2704550
+    },
+    "screenshots": "交付文档/evidence/t21/screenshots/"
+  },
+  "results_d": [
+    {
+      "name": "step3 初始 active=en",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "studio 存在中文原版切换入口",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "切到中文原版后 active 变为该 zh 版本",
+      "pass": true,
+      "detail": "active=3afbdb0d step=4"
+    },
+    {
+      "name": "step3 中文原版内容可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "刷新后 active 仍为该 zh 版本",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "刷新后中文原版仍选中",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "切回 English 后 active=en",
+      "pass": true,
+      "detail": "active=32a688b2 step=6"
+    },
+    {
+      "name": "刷新后恢复 en 且 step5/6 解锁",
+      "pass": true,
+      "detail": "step=6"
+    }
+  ]
+}
