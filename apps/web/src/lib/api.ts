@@ -460,15 +460,35 @@ export function checkComplianceItem(generationId: string, ruleId: string) {
 }
 
 
+export function suggestComplianceFix(
+  generationId: string,
+  ruleId: string,
+  message = "",
+  suggestion = "",
+) {
+  return request<{
+    rule_id: string;
+    text: string;
+    fabric: string;
+    care: string;
+    model: string;
+    mock: boolean;
+  }>(`/api/v1/generations/${generationId}/compliance/${ruleId}/suggest`, {
+    method: "POST",
+    body: JSON.stringify({ message, suggestion }),
+  });
+}
+
 export function commitCompliance(
   generationId: string,
   checks: ComplianceCheck[],
+  ruleId?: string,
 ) {
   return request<ComplianceResult>(
     `/api/v1/generations/${generationId}/compliance/commit`,
     {
       method: "POST",
-      body: JSON.stringify({ checks }),
+      body: JSON.stringify({ checks, rule_id: ruleId }),
     },
   );
 }

@@ -125,11 +125,28 @@ class ComplianceCheck(BaseModel):
     location: str
 
 
+class ComplianceFixSuggestionRequest(BaseModel):
+    message: str = ""
+    suggestion: str = ""
+
+
+class ComplianceFixSuggestion(BaseModel):
+    rule_id: str
+    text: str = ""
+    fabric: str = ""
+    care: str = ""
+    model: str = "fallback"
+    mock: bool = True
+
+
 class ComplianceCommit(BaseModel):
     # Kept for the existing frontend contract, but never used as the verdict.
     checks: list[ComplianceCheck] = Field(default_factory=list)
     # Optional copy edit; the server recomputes compliance after applying it.
     content: dict[str, Any] | None = None
+    # When set, only this rule is re-judged; the rest reuse the last full
+    # server result stored on the generation.
+    rule_id: str | None = None
 
 
 class ExportRequest(BaseModel):

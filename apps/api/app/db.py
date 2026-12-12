@@ -56,6 +56,12 @@ def init_db() -> None:
                 "add column if not exists owner_id varchar(36)"
             )
         )
+        conn.execute(
+            text(
+                "alter table if exists generations "
+                "add column if not exists compliance_checks jsonb"
+            )
+        )
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         conn.execute(

@@ -33,6 +33,8 @@ from app.schemas import (
     BatchGenerationOut,
     ComplianceCheck,
     ComplianceCommit,
+    ComplianceFixSuggestion,
+    ComplianceFixSuggestionRequest,
     ComplianceOut,
     ContentUpdate,
     ExportRequest,
@@ -65,12 +67,13 @@ from app.services.compliance_llm import (
     RULES_VERSION,
     assess_compliance,
     assess_single,
+    score_checks,
 )
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
 from app.services.image_set import build_image_set
-from app.services.llm import CopyGenerationError, translate_text
+from app.services.llm import CopyGenerationError, suggest_compliance_fix, translate_text
 from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
@@ -1034,6 +1037,7 @@ def check_generation(
 
     result = assess_compliance(generation)
     generation.compliance_score = result["score"]
+    generation.compliance_checks = result["checks"]
     db.commit()
     db.refresh(generation)
     return result
@@ -1054,11 +1058,21 @@ def commit_generation_compliance(
         generation.content = payload.content
         generation.content_confirmed_at = None
         generation.compliance_score = None
-    # Never score the client-supplied checks. They are retained only for the
-    # existing frontend payload shape; the verdict is always recomputed from
-    # the persisted copy using the same service as the standalone check API.
-    result = assess_compliance(generation)
+    # The client never supplies the verdict. When a rule_id is present we
+    # re-judge only that rule and reuse the last full server verdict for the
+    # other rules; otherwise the whole listing is re-checked.
+    base = generation.compliance_checks or []
+    if payload.rule_id and base:
+        updated = assess_single(generation, payload.rule_id)
+        merged = [
+            updated if item.get("rule_id") == payload.rule_id else item
+            for item in base
+        ]
+        result = score_checks(generation, merged)
+    else:
+        result = assess_compliance(generation)
     generation.compliance_score = result["score"]
+    generation.compliance_checks = result["checks"]
     db.commit()
     db.refresh(generation)
     return result
@@ -1069,13 +1083,47 @@ def check_generation_item(
     generation_id: str,
     rule_id: str,
     db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
+    _assert_generation_access(generation, user)
     if rule_id not in {item["rule_id"] for item in RULE_SPECS}:
         raise HTTPException(status_code=404, detail="合规规则不存在")
     return assess_single(generation, rule_id)
+
+
+@router.post(
+    "/generations/{generation_id}/compliance/{rule_id}/suggest",
+    response_model=ComplianceFixSuggestion,
+)
+def suggest_generation_compliance_fix(
+    generation_id: str,
+    rule_id: str,
+    payload: ComplianceFixSuggestionRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
+) -> dict:
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=409, detail="请先生成文案，再请求修改建议")
+    _assert_generation_access(generation, user)
+    spec = next((item for item in RULE_SPECS if item["rule_id"] == rule_id), None)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="合规规则不存在")
+    product = db.get(Product, generation.product_id)
+    if not product:
+        raise HTTPException(status_code=409, detail="样衣不存在")
+    suggestion = suggest_compliance_fix(
+        product,
+        generation,
+        rule_id,
+        str(spec["category"]),
+        payload.message if payload else str(spec["what"]),
+        payload.suggestion if payload else "",
+    )
+    return {"rule_id": rule_id, **suggestion}
 
 
 @router.post("/generations/{generation_id}/export")

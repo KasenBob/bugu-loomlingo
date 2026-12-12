@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 from app.config import get_settings
-from app.models import Product
+from app.models import Generation, Product
 
 logger = logging.getLogger(__name__)
 
@@ -341,3 +341,94 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
     if target_language in {"en", "id"} and _CJK.search(translated):
         raise CopyGenerationError("翻译结果仍含中文，请调整原文后重试")
     return translated, settings.deepseek_model
+
+
+def suggest_compliance_fix(
+    product: Product,
+    generation: Generation,
+    rule_id: str,
+    category: str,
+    message: str,
+    suggestion: str,
+) -> dict[str, str]:
+    """Ask the copy model for a Chinese fix draft based on known product facts.
+
+    The draft is intentionally Chinese: the operator reviews it, then the
+    existing save path translates it into the listing language.
+    """
+    settings = get_settings()
+    facts = _facts(product)
+    content = generation.content or {}
+    fallback_text = {
+        "SIZE_CHART": "亚洲尺码，购买前请测量下胸围和上胸围，并按尺码表选择。",
+        "ORIGIN": "中国广东普宁制造。",
+        "CLAIM_EFFICACY": "舒适承托，日常穿着不勒不闷。",
+        "ABSOLUTE": "普宁工厂直供，品质稳定。",
+        "PROMO": "常规款，长期在售。",
+    }.get(rule_id, suggestion or "请按合规建议补充说明。")
+    fallback = {
+        "text": fallback_text,
+        "fabric": str(content.get("fabric") or facts.get("fabric") or ""),
+        "care": str(content.get("care") or "冷水手洗，不可漂白，阴凉处晾干。"),
+        "model": "fallback",
+        "mock": True,
+    }
+    if not settings.deepseek_api_key.strip():
+        return fallback
+
+    is_composition = rule_id == "COMPOSITION"
+    output_spec = (
+        '{"fabric":"中文成分与百分比","care":"中文洗护说明"}'
+        if is_composition
+        else '{"text":"中文修正文案"}'
+    )
+    prompt = f"""你是普宁内衣出海平台的合规文案助手。请只输出 JSON，不要解释。
+
+【商品已知信息】
+{json.dumps(facts, ensure_ascii=False)}
+
+【当前 listing 文案】
+{json.dumps(content, ensure_ascii=False)}
+
+【需要修正的规则】
+{rule_id}（{category}）：{message}
+审核建议：{suggestion}
+
+【要求】
+- 用简体中文写，能直接被运营确认后翻译成目标语言。
+- 只修这条规则，不扩写卖点，不编造商品没有的信息。
+- 成分必须给纤维名称和百分比；没有可靠数据时写“请按洗标补充纤维名称与百分比”，不要猜。
+- 尺码默认单位是 cm，不要重复写“cm 单位”这种废话。
+- 输出格式：{output_spec}
+"""
+    body = {
+        "model": settings.deepseek_model,
+        "messages": [
+            {"role": "system", "content": "你是严谨的电商合规文案编辑，只输出 JSON。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.2,
+        "response_format": {"type": "json_object"},
+    }
+    try:
+        payload = _post(body, settings)
+        raw = _parse_json(_message_content(payload))
+        result = {
+            "text": str(raw.get("text") or "").strip(),
+            "fabric": str(raw.get("fabric") or "").strip(),
+            "care": str(raw.get("care") or "").strip(),
+            "model": settings.deepseek_model,
+            "mock": False,
+        }
+        if is_composition:
+            if result["fabric"]:
+                fallback["fabric"] = result["fabric"]
+            if result["care"]:
+                fallback["care"] = result["care"]
+            fallback.update(model=result["model"], mock=False)
+            return fallback
+        if result["text"]:
+            return result
+    except Exception as exc:  # noqa: BLE001 - fallback keeps the UI usable
+        logger.warning("Compliance fix suggestion failed: %s", exc)
+    return fallback

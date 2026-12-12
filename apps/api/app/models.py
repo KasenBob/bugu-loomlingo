@@ -65,6 +65,7 @@ class Generation(Base):
     original_content: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     content_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     compliance_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    compliance_checks: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
     cost_cny: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

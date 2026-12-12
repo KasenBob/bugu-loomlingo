@@ -9,6 +9,7 @@ import {
   ApiError,
   checkCompliance,
   checkComplianceItem,
+  suggestComplianceFix,
   commitCompliance,
   exportGeneration,
   getProduct,
@@ -159,6 +160,8 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     text: string;
   } | null>(null);
   const [fixDialogError, setFixDialogError] = useState<string | null>(null);
+  const [fixSuggesting, setFixSuggesting] = useState(false);
+  const [compositionSuggesting, setCompositionSuggesting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -303,21 +306,42 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
 
   const CHINESE = /[\u4e00-\u9fff]/;
 
-  function openFixDialog(check: ComplianceCheck) {
-    const text =
-      check.rule_id === "SIZE_CHART"
-        ? "亚洲尺码，购买前请测量下胸围和上胸围。"
-        : check.rule_id === "ORIGIN"
-          ? "中国广东普宁制造。"
-          : check.rule_id === "CLAIM_EFFICACY"
-            ? "舒适承托，日常穿着不勒不闷。"
-            : check.rule_id === "ABSOLUTE"
-              ? "普宁工厂直供，品质稳定。"
-              : check.rule_id === "PROMO"
-                ? "常规款，长期在售。"
-                : "";
+  function defaultFixText(check: ComplianceCheck) {
+    return check.rule_id === "SIZE_CHART"
+      ? "亚洲尺码，购买前请测量下胸围和上胸围。"
+      : check.rule_id === "ORIGIN"
+        ? "中国广东普宁制造。"
+        : check.rule_id === "CLAIM_EFFICACY"
+          ? "舒适承托，日常穿着不勒不闷。"
+          : check.rule_id === "ABSOLUTE"
+            ? "普宁工厂直供，品质稳定。"
+            : check.rule_id === "PROMO"
+              ? "常规款，长期在售。"
+              : "";
+  }
+
+  async function openFixDialog(check: ComplianceCheck) {
+    if (!generation) return;
     setFixDialogError(null);
-    setFixDialog({ check, text });
+    setFixDialog({ check, text: defaultFixText(check) });
+    setFixSuggesting(true);
+    try {
+      const suggestion = await suggestComplianceFix(
+        generation.id,
+        check.rule_id,
+        check.message,
+        check.suggestion,
+      );
+      setFixDialog((current) =>
+        current && current.check.rule_id === check.rule_id
+          ? { ...current, text: suggestion.text || current.text }
+          : current,
+      );
+    } catch {
+      // Keep the deterministic default; the operator can still edit it.
+    } finally {
+      setFixSuggesting(false);
+    }
   }
 
   async function toTargetLanguage(text: string) {
@@ -407,7 +431,11 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
       const updated = await checkComplianceItem(generation.id, check.rule_id);
       if (!compliance) throw new Error("合规结果尚未加载，请先重新检查");
       const merged = mergeCheck(compliance, updated);
-      const committed = await commitCompliance(generation.id, merged.checks);
+      const committed = await commitCompliance(
+        generation.id,
+        merged.checks,
+        check.rule_id,
+      );
       setCompliance(committed);
       if (product) setSelectedGenerationId(product.id, generation.id);
       setGeneration((prev) =>
@@ -427,8 +455,8 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
-  function openCompositionFix() {
-    if (!content) return;
+  async function openCompositionFix() {
+    if (!content || !generation) return;
     setCompositionError(null);
     setCompositionEditor({
       fabric: fabricForFix(product, content),
@@ -436,6 +464,27 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
         content.care.trim() ||
         "Hand wash cold · Do not bleach · Line dry",
     });
+    setCompositionSuggesting(true);
+    try {
+      const suggestion = await suggestComplianceFix(
+        generation.id,
+        "COMPOSITION",
+        "缺少成分比例或洗护说明。",
+        "补充纤维名称与百分比，并写清洗护方式。",
+      );
+      setCompositionEditor((current) =>
+        current
+          ? {
+              fabric: suggestion.fabric || current.fabric,
+              care: suggestion.care || current.care,
+            }
+          : current,
+      );
+    } catch {
+      // Keep the existing values.
+    } finally {
+      setCompositionSuggesting(false);
+    }
   }
 
   async function saveCompositionFix() {
@@ -448,7 +497,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
         toTargetLanguage(compositionEditor.fabric),
         toTargetLanguage(compositionEditor.care),
       ]);
-      if (!fabric.includes("%")) {
+      if (!/\d+\s*%/.test(fabric)) {
         setCompositionError("成分需要包含纤维百分比，例如 Nylon 82% / Spandex 18%。");
         return;
       }
@@ -467,7 +516,11 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
       const updated = await checkComplianceItem(generation.id, "COMPOSITION");
       if (!compliance) throw new Error("合规结果尚未加载，请先重新检查");
       const merged = mergeCheck(compliance, updated);
-      const committed = await commitCompliance(generation.id, merged.checks);
+      const committed = await commitCompliance(
+        generation.id,
+        merged.checks,
+        "COMPOSITION",
+      );
       setCompliance(committed);
       if (product) setSelectedGenerationId(product.id, generation.id);
       setGeneration((prev) =>
@@ -867,6 +920,11 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               </div>
             ) : null}
 
+            {compositionSuggesting ? (
+              <p className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2 text-[10px] text-[#5b6b6b]">
+                AI 正在根据商品属性生成中文成分与洗护建议…
+              </p>
+            ) : null}
             <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
               成分（含百分比）
               <input
@@ -876,6 +934,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                     current ? { ...current, fabric: event.target.value } : current,
                   )
                 }
+                disabled={compositionSuggesting}
                 placeholder="Nylon 82% / Spandex 18%"
                 value={compositionEditor.fabric}
               />
@@ -890,6 +949,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                     current ? { ...current, care: event.target.value } : current,
                   )
                 }
+                disabled={compositionSuggesting}
                 placeholder="Hand wash cold · Do not bleach · Line dry"
                 rows={3}
                 value={compositionEditor.care}
@@ -906,7 +966,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
-                disabled={savingFix}
+                disabled={savingFix || compositionSuggesting}
                 onClick={saveCompositionFix}
                 type="button"
               >
@@ -966,9 +1026,15 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               </div>
             ) : null}
 
+            {fixSuggesting ? (
+              <p className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2 text-[10px] text-[#5b6b6b]">
+                AI 正在根据商品属性生成中文建议，确认后可直接保存…
+              </p>
+            ) : null}
             <label className="mt-4 block text-xs font-medium text-[#1f2a2a]">
               修正内容（可输入中文）
               <textarea
+                disabled={fixSuggesting || savingFix}
                 className="mt-1.5 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm leading-6 outline-none focus:border-[#0f6b5c]"
                 onChange={(event) =>
                   setFixDialog((current) =>
@@ -993,7 +1059,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
-                disabled={savingFix}
+                disabled={savingFix || fixSuggesting}
                 onClick={saveFixDialog}
                 type="button"
               >

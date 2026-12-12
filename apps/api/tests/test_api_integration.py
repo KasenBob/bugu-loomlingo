@@ -1034,6 +1034,82 @@ def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, mo
     assert body["rules_version"] == expected["rules_version"]
 
 
+def test_compliance_fix_suggestion_uses_product_context(client, auth, monkeypatch):
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_generation()
+    monkeypatch.setattr(
+        "app.routes.suggest_compliance_fix",
+        lambda *args, **kwargs: {
+            "text": "中国广东普宁制造。",
+            "fabric": "",
+            "care": "",
+            "model": "test-model",
+            "mock": False,
+        },
+    )
+    response = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/ORIGIN/suggest",
+        json={"message": "未写原产地", "suggestion": "补充原产地"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["rule_id"] == "ORIGIN"
+    assert body["text"] == "中国广东普宁制造。"
+    assert body["model"] == "test-model"
+
+
+def test_commit_single_rule_reuses_stored_checks(client, auth, monkeypatch):
+    client.headers.update(auth["admin"])
+    from app.services.compliance_llm import RULE_SPECS
+
+    _, generation_id = _seed_generation()
+    raw = {
+        "checks": [
+            {
+                "rule_id": item["rule_id"],
+                "level": "warn" if item["rule_id"] == "ORIGIN" else "pass",
+                "message": "test message",
+                "suggestion": "test suggestion",
+            }
+            for item in RULE_SPECS
+        ]
+    }
+    monkeypatch.setattr(
+        "app.services.compliance_llm._request_llm", lambda _prompt: raw
+    )
+    first = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/commit", json={"checks": []}
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["score"] == 94
+
+    monkeypatch.setattr(
+        "app.routes.assess_single",
+        lambda _generation, _rule_id: {
+            "rule_id": "ORIGIN",
+            "category": "原产地/认证",
+            "level": "pass",
+            "message": "已标注原产地",
+            "suggestion": "保持",
+            "location": "description",
+        },
+    )
+    monkeypatch.setattr(
+        "app.routes.assess_compliance",
+        lambda _generation: (_ for _ in ()).throw(AssertionError("full check called")),
+    )
+    single = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/commit",
+        json={"checks": [], "rule_id": "ORIGIN"},
+    )
+    assert single.status_code == 200, single.text
+    body = single.json()
+    assert body["score"] == 100
+    assert next(
+        item for item in body["checks"] if item["rule_id"] == "ORIGIN"
+    )["level"] == "pass"
+
+
 def test_commit_applies_content_edit_and_clears_confirmation(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     _, generation_id = _seed_generation(compliance_score=100)
