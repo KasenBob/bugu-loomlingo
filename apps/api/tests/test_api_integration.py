@@ -8,6 +8,7 @@ not just the service functions.
 from __future__ import annotations
 
 import json
+import zipfile
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -973,6 +974,13 @@ def test_batch_generation_and_export_require_previous_steps(client, auth) -> Non
     )
     exported = client.post(f"/api/v1/generations/{generation_id}/export")
     assert exported.status_code == 200, exported.text
+    with zipfile.ZipFile(BytesIO(exported.content)) as archive:
+        names = set(archive.namelist())
+        assert "upload-guide.md" in names
+        guide = archive.read("upload-guide.md").decode("utf-8")
+        assert "TikTok Shop" in guide
+        assert "size_chart.csv" in guide
+        assert "images/detail-page.png" in guide
 
 
 def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, monkeypatch):
