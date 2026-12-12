@@ -378,36 +378,49 @@ def suggest_compliance_fix(
 
     is_composition = rule_id == "COMPOSITION"
     output_spec = (
-        '{"fabric":"中文成分与百分比","care":"中文洗护说明"}'
+        '{"fabric":"中文成分与百分比，一句话","care":"中文洗护说明，一句话"}'
         if is_composition
-        else '{"text":"中文修正文案"}'
+        else '{"text":"只针对这一条规则的中文修正文案，20-80字"}'
     )
-    prompt = f"""你是普宁内衣出海平台的合规文案助手。请只输出 JSON，不要解释。
+    rule_scope = {
+        "ORIGIN": "只写原产地/制造商，例如“中国广东普宁制造。”；禁止提成分、尺码、功效、图片或其他规则。",
+        "SIZE_CHART": "只写尺码测量方法或亚洲码换算；禁止提原产地、成分、功效或其他规则。",
+        "COMPOSITION": "只写纤维名称、百分比和洗护；禁止提原产地、尺码、功效或其他规则。",
+        "CLAIM_EFFICACY": "只改写功效表述为舒适/支撑等非医疗说法；禁止提原产地、成分、尺码或其他规则。",
+        "ABSOLUTE": "只改写绝对化用语；禁止提原产地、成分、尺码或其他规则。",
+        "PROMO": "只改写促销/限时表述；禁止提原产地、成分、尺码或其他规则。",
+        "IMAGE": "只写图片合规说明；禁止提原产地、成分、尺码或其他规则。",
+        "IP": "只写知识产权合规说明；禁止提原产地、成分、尺码或其他规则。",
+    }.get(rule_id, "只修改当前规则对应的内容，禁止提及其他规则。")
+    prompt = f"""你是普宁内衣出海平台的合规文案助手。只输出 JSON，不要解释、不要分析、不要列清单。
 
 【商品已知信息】
 {json.dumps(facts, ensure_ascii=False)}
 
-【当前 listing 文案】
+【当前 listing 文案（仅供核对事实，禁止复述）】
 {json.dumps(content, ensure_ascii=False)}
 
 【需要修正的规则】
 {rule_id}（{category}）：{message}
 审核建议：{suggestion}
 
-【要求】
-- 用简体中文写，能直接被运营确认后翻译成目标语言。
-- 只修这条规则，不扩写卖点，不编造商品没有的信息。
-- 成分必须给纤维名称和百分比；没有可靠数据时写“请按洗标补充纤维名称与百分比”，不要猜。
-- 尺码默认单位是 cm，不要重复写“cm 单位”这种废话。
+【硬性要求】
+- 只输出这一条规则的修正内容，最多 2 句、80 个汉字。
+- {rule_scope}
+- 不要输出“当前 listing 写了什么”“建议同时修改其他项”这类分析。
+- 不编造商品没有的信息；没有可靠数据时只写“请按洗标/备案资料补充”。
+- 成分必须给数字百分比；没有可靠数据不要猜。
+- 尺码默认单位是 cm。
 - 输出格式：{output_spec}
 """
     body = {
         "model": settings.deepseek_model,
         "messages": [
-            {"role": "system", "content": "你是严谨的电商合规文案编辑，只输出 JSON。"},
+            {"role": "system", "content": "你是严谨的电商合规文案编辑，只输出当前规则的一条中文修正，只输出 JSON。"},
             {"role": "user", "content": prompt},
         ],
-        "temperature": 0.2,
+        "temperature": 0.1,
+        "max_tokens": 240,
         "response_format": {"type": "json_object"},
     }
     try:
@@ -428,7 +441,11 @@ def suggest_compliance_fix(
             fallback.update(model=result["model"], mock=False)
             return fallback
         if result["text"]:
-            return result
+            text = result["text"].strip()
+            if len(text) <= 120:
+                return {**result, "text": text}
+            logger.warning("Compliance fix suggestion too long (%s chars); using fallback", len(text))
+            return fallback
     except Exception as exc:  # noqa: BLE001 - fallback keeps the UI usable
         logger.warning("Compliance fix suggestion failed: %s", exc)
     return fallback
