@@ -674,7 +674,7 @@ export async function exportAnnotations(): Promise<Blob> {
   return response.blob();
 }
 
-export type Role = "admin" | "labeler" | "reviewer";
+export type Role = "admin" | "labeler" | "reviewer" | "user";
 
 export type User = {
   id: string;
@@ -684,6 +684,17 @@ export type User = {
   is_active: boolean;
   created_at: string;
 };
+
+export function register(input: {
+  username: string;
+  display_name: string;
+  password: string;
+}) {
+  return request<{ access_token: string; token_type: string; user: User }>(
+    "/api/v1/auth/register",
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
 
 export function login(username: string, password: string) {
   return request<{ access_token: string; token_type: string; user: User }>(

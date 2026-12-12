@@ -76,6 +76,31 @@ def get_current_user(
     return user
 
 
+def get_optional_user(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> User | None:
+    """Return the logged-in user when a valid token exists, else None.
+
+    Public read endpoints keep working without a login; owner filtering only
+    applies when a normal user token is present.
+    """
+    token = _token_from_request(request)
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.auth_secret_key, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    user_id = payload.get("sub")
+    if not isinstance(user_id, str):
+        return None
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        return None
+    return user
+
+
 def require_roles(*roles: str):
     def dependency(user: Annotated[User, Depends(get_current_user)]) -> User:
         if user.role not in roles:

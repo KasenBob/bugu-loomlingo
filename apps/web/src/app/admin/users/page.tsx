@@ -17,6 +17,7 @@ const ROLE_LABEL: Record<Role, string> = {
   admin: "管理员",
   labeler: "标注员",
   reviewer: "复核员",
+  user: "普通用户",
 };
 
 export default function AdminUsersPage() {
@@ -57,6 +58,20 @@ export default function AdminUsersPage() {
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeRole(target: User, role: Role) {
+    if (target.id === user?.id) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateUser(target.id, { role });
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "角色修改失败");
     } finally {
       setBusy(false);
     }
@@ -171,6 +186,7 @@ export default function AdminUsersPage() {
               onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
               value={form.role}
             >
+              <option value="user">普通用户</option>
               <option value="labeler">标注员</option>
               <option value="reviewer">复核员</option>
               <option value="admin">管理员</option>
@@ -208,7 +224,19 @@ export default function AdminUsersPage() {
                 <tr className="border-t border-[#edf2f0]" key={item.id}>
                   <td className="px-4 py-3 font-medium text-[#1f2a2a]">{item.display_name}</td>
                   <td className="px-4 py-3 text-[#5b6b6b]">{item.username}</td>
-                  <td className="px-4 py-3 text-[#5b6b6b]">{ROLE_LABEL[item.role]}</td>
+                  <td className="px-4 py-3">
+                    <select
+                      className="rounded border border-[#d9e2e0] bg-white px-2 py-1 text-[11px] text-[#5b6b6b] outline-none focus:border-[#0f6b5c] disabled:opacity-50"
+                      disabled={busy || item.id === user?.id}
+                      onChange={(event) => void changeRole(item, event.target.value as Role)}
+                      value={item.role}
+                    >
+                      <option value="user">普通用户</option>
+                      <option value="labeler">标注员</option>
+                      <option value="reviewer">复核员</option>
+                      <option value="admin">管理员</option>
+                    </select>
+                  </td>
                   <td className="px-4 py-3">
                     <span
                       className={

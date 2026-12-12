@@ -7,12 +7,12 @@ import { useAuth } from "@/components/auth-provider";
 
 function safeNextPath() {
   const raw = new URLSearchParams(window.location.search).get("next");
-  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/label";
+  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
 }
 
 export default function LoginPage() {
   const { user, loading, login } = useAuth();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -28,8 +28,10 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(username.trim(), password);
-      window.location.replace(safeNextPath());
+      const signedIn = await login(username.trim(), password);
+      window.location.replace(
+        signedIn.role === "user" ? "/my" : safeNextPath(),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "登录失败");
     } finally {
@@ -47,10 +49,7 @@ export default function LoginPage() {
           <div className="mt-1 text-[10px] font-semibold tracking-[0.22em] text-[#5b6b6b]">
             LOOMLINGO · PUNING
           </div>
-          <h1 className="mt-6 text-xl font-bold text-[#1f2a2a]">登录标注与复核</h1>
-          <p className="mt-2 text-sm text-[#5b6b6b]">
-            标注员做标注，复核员做复核，管理员建账号。
-          </p>
+          <h1 className="mt-6 text-xl font-bold text-[#1f2a2a]">登录</h1>
         </div>
 
         <form
@@ -100,8 +99,10 @@ export default function LoginPage() {
           </button>
 
           <p className="mt-4 text-center text-[11px] text-[#8a9a9a]">
-            首次使用管理员账号 <code className="text-[#0f6b5c]">admin</code>，密码见{" "}
-            <code className="text-[#0f6b5c]">.env</code>；登录后请在用户管理里改密码。
+            还没有账号？{" "}
+            <Link className="font-medium text-[#0f6b5c] hover:underline" href="/register">
+              注册普通用户
+            </Link>
           </p>
         </form>
 

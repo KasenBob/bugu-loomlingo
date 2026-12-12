@@ -60,7 +60,7 @@ pnpm dev
 | POST | `/api/v1/products` | 创建样衣任务 |
 | GET | `/api/v1/products` | 最近 50 条任务 |
 | GET | `/api/v1/products/{id}` | 任务详情 |
-| GET | `/api/v1/products/{id}/workflow` | 五步流程状态：当前步、锁定步、阻塞原因、最新 generation/合规分/图片数 |
+| GET | `/api/v1/products/{id}/workflow` | 六步流程状态：当前步、锁定步、阻塞原因、最新 generation/合规分/图片数 |
 | DELETE | `/api/v1/products/{id}` | 删除样衣、标注、生成记录与图片（仅 admin） |
 | POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版；非中文时同步刷新中文原版（DeepSeek 优先，失败回退模板） |
@@ -81,6 +81,7 @@ pnpm dev
 | POST | `/api/v1/annotations/{product_id}/submit` | 提交标注（8 项必填） |
 | POST | `/api/v1/annotations/{product_id}/review` | 复核通过/驳回（仅 reviewer/admin，禁止自审） |
 | GET | `/api/v1/annotations/export` | 导出 JSONL（仅已复核） |
+| POST | `/api/v1/auth/register` | 普通用户自助注册，返回 token 并写 cookie |
 | POST | `/api/v1/auth/login` | 登录，返回 token 并写 HttpOnly cookie |
 | POST | `/api/v1/auth/logout` | 退出 |
 | GET | `/api/v1/auth/me` | 当前用户 |
@@ -96,7 +97,8 @@ pnpm dev
 
 | 操作 | 允许角色 |
 |---|---|
-| 上传、商品创建、图片增删/排序、识别/确认、属性/尺码、生成/批量生成、内容编辑/确认/合规/导出、active-generation | `admin`、`labeler` |
+| 上传、商品创建、图片增删/排序、识别/确认、属性/尺码 | `admin`、`labeler`、`user`（普通用户仅限自己样衣） |
+| 生成/批量生成、内容编辑/确认/合规/导出、active-generation | `admin`、`labeler` |
 | 删除商品 | 仅 `admin` |
 | 标注保存/提交/复核 | 沿用标注接口原有角色规则（复核仅 `reviewer`/`admin`） |
 
@@ -154,21 +156,23 @@ pnpm dev
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
 - [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
 - [x] 合规后生成 5 张套图（`/products/[id]/gallery`，可插入/删除/导出，含长图）
-- [x] 五步顺序向导：workflow 状态派生 + 后端 409 门禁（识别→确认→生成→合规→套图/导出）
+- [x] 六步顺序向导：workflow 状态派生 + 后端 409 门禁（上传→确认属性→生成→合规→文案确认→套图/导出）
 - [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
-- [x] 账号/角色：管理员、标注员、复核员；登录、建账号、停用、改密码
+- [x] 账号/角色：管理员、标注员、复核员、普通用户；登录、注册、建账号、停用、改角色/密码、普通用户样衣记录
 - [x] 标注权限：标注员只能改自己的；复核员不能自审；提交/复核状态机
 - [x] 管理员删除：标注队列/详情页可删除样衣，连带标注、生成记录与图片文件（二次确认，不可恢复）
 
 ## 账号与角色
 
-- 角色：`admin`（管理员）、`labeler`（标注员）、`reviewer`（复核员）。
-- 不开放注册；管理员在 `/admin/users` 建账号。
+- 角色：`admin`（管理员）、`labeler`（标注员）、`reviewer`（复核员）、`user`（普通用户）。
+- 普通用户开放自助注册（`/register`），注册后只能上传样衣、查看自己的样衣记录；内容生成/合规/套图/导出由管理员或标注员完成。
+- 管理员在 `/admin/users` 建账号、改角色、停用、重置密码。
 - 首次启动自动创建管理员，默认 `admin` / `admin12345`（在 `.env` 用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 覆盖）。
 - 登录页 `/login`；登录后 token 存 localStorage，同时后端写 HttpOnly cookie。
 - 权限规则：
   - 标注员：看未标注 + 自己的任务；只能保存/提交自己的标注。
   - 复核员：只看 `submitted` / `reviewed`；通过或驳回，驳回必须写原因；不能复核自己标的样本。
+  - 普通用户：只看/上传自己的样衣；不能生成文案、不能做合规、不能导出素材。
   - 管理员：全部可见，可建/停用账号、改角色/密码、删除样衣及其标注/生成记录；仍不能自审。
 - 现有数据库升级（老库没有 `users` 表和标注新列）：
 
@@ -183,7 +187,7 @@ create index if not exists ix_annotations_labeler_id on annotations(labeler_id);
 create index if not exists ix_annotations_reviewer_id on annotations(reviewer_id);"
 ```
 
-`users` 表由后端启动时的 `create_all` 创建；首次启动会建 admin。
+`users` 表由后端启动时的 `create_all` 创建；首次启动会建 admin。后端启动时会自动给 `products` 补 `owner_id` 列和索引。
 
 ## 接入 Qwen-VL
 

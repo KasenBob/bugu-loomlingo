@@ -19,6 +19,7 @@ from app.models import User
 from app.schemas import (
     LoginRequest,
     LoginResponse,
+    RegisterRequest,
     UserCreate,
     UserOut,
     UserUpdate,
@@ -40,6 +41,27 @@ def _set_session_cookie(response: Response, token: str) -> None:
         max_age=settings.auth_token_expire_minutes * 60,
         path="/",
     )
+
+
+@auth_router.post("/register", response_model=LoginResponse, status_code=201)
+def register(payload: RegisterRequest, response: Response, db: DbSession) -> LoginResponse:
+    exists = db.query(User).filter(User.username == payload.username).one_or_none()
+    if exists is not None:
+        raise HTTPException(status_code=409, detail="用户名已存在")
+    user = User(
+        id=str(uuid4()),
+        username=payload.username,
+        display_name=payload.display_name,
+        password_hash=hash_password(payload.password),
+        role="user",
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = create_access_token(user)
+    _set_session_cookie(response, token)
+    return LoginResponse(access_token=token, user=UserOut.model_validate(user))
 
 
 @auth_router.post("/login", response_model=LoginResponse)

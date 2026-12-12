@@ -50,12 +50,44 @@ def init_db() -> None:
                 "add column if not exists active_generation_id varchar(36)"
             )
         )
+        conn.execute(
+            text(
+                "alter table if exists products "
+                "add column if not exists owner_id varchar(36)"
+            )
+        )
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         conn.execute(
             text(
                 "create index if not exists ix_products_active_generation_id "
                 "on products (active_generation_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "create index if not exists ix_products_owner_id "
+                "on products (owner_id)"
+            )
+        )
+        conn.execute(
+            text(
+                """
+                do $$
+                begin
+                  if not exists (
+                    select 1 from pg_constraint
+                    where conname = 'fk_products_owner_id'
+                      and conrelid = 'products'::regclass
+                  ) then
+                    alter table products
+                      add constraint fk_products_owner_id
+                      foreign key (owner_id)
+                      references users (id)
+                      on delete set null;
+                  end if;
+                end $$;
+                """
             )
         )
         conn.execute(

@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, require_roles
+from app.auth import get_current_user, get_optional_user, require_roles
 from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
@@ -93,6 +93,15 @@ MAX_IMAGE_PIXELS = 40_000_000
 # review annotation submissions; read endpoints stay public for the demo.
 CONTENT_WRITE_ROLES = ("admin", "labeler")
 require_content_editor = require_roles(*CONTENT_WRITE_ROLES)
+require_uploader = require_roles("admin", "labeler", "user")
+
+
+def _assert_product_access(product: Product | None, user: User | None) -> None:
+    """Normal users may only see and touch their own samples."""
+    if product is None:
+        return
+    if user is not None and user.role == "user" and product.owner_id != user.id:
+        raise HTTPException(status_code=404, detail="样衣不存在")
 
 
 def _validate_image(content: bytes) -> None:
@@ -144,7 +153,7 @@ def translate(payload: TranslateRequest) -> TranslateOut:
 @router.post("/uploads", response_model=UploadOut)
 async def upload_image(
     file: UploadFile = File(...),
-    _user: User = Depends(require_content_editor),
+    _user: User = Depends(require_uploader),
 ) -> UploadOut:
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
@@ -164,9 +173,12 @@ async def upload_image(
 
 @router.get("/products/{product_id}/images", response_model=list[ProductImageOut])
 def list_product_images(
-    product_id: str, db: Session = Depends(get_db)
+    product_id: str,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
 ) -> list[ProductImage]:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     return (
@@ -184,9 +196,10 @@ async def add_product_image(
     product_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> ProductImage:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     suffix = Path(file.filename or "").suffix.lower()
@@ -232,8 +245,10 @@ def delete_product_image(
     product_id: str,
     image_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> Response:
+    product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     image = db.get(ProductImage, image_id)
     if not image or image.product_id != product_id:
         raise HTTPException(status_code=404, detail="图片不存在")
@@ -449,7 +464,7 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
 def create_product(
     payload: ProductCreate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> Product:
     sku = payload.sku or f"PN-{datetime.now():%Y%m%d}-{uuid4().hex[:4].upper()}"
     product = Product(
@@ -459,6 +474,7 @@ def create_product(
         image_url=payload.image_url,
         attributes={},
         status="draft",
+        owner_id=user.id if user.role == "user" else None,
     )
     db.add(product)
     try:
@@ -471,13 +487,24 @@ def create_product(
 
 
 @router.get("/products", response_model=list[ProductOut])
-def list_products(db: Session = Depends(get_db)) -> list[Product]:
-    return db.query(Product).order_by(Product.created_at.desc()).limit(50).all()
+def list_products(
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
+) -> list[Product]:
+    query = db.query(Product)
+    if user is not None and user.role == "user":
+        query = query.filter(Product.owner_id == user.id)
+    return query.order_by(Product.created_at.desc()).limit(50).all()
 
 
 @router.get("/products/{product_id}", response_model=ProductOut)
-def get_product(product_id: str, db: Session = Depends(get_db)) -> Product:
+def get_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
+) -> Product:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     return product
@@ -487,8 +514,10 @@ def get_product(product_id: str, db: Session = Depends(get_db)) -> Product:
 def get_product_workflow(
     product_id: str,
     db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
 ) -> ProductWorkflowOut:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     return build_product_workflow(db, product)
@@ -521,9 +550,10 @@ def update_product_attribute(
     product_id: str,
     payload: AttributeUpdate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> Product:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
@@ -578,9 +608,10 @@ def update_size_chart(
     product_id: str,
     payload: SizeChartUpdate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> Product:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
@@ -596,9 +627,10 @@ def update_size_chart(
 def confirm_product_attributes(
     product_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> Product:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
@@ -670,9 +702,10 @@ def delete_product(
 def recognize_product(
     product_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_uploader),
 ) -> Product:
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 

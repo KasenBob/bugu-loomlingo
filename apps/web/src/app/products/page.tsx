@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
 import { API_BASE, listProducts, type Product } from "@/lib/api";
 
@@ -35,6 +37,15 @@ function formatDate(value: string) {
 }
 
 export default function ProductsPage() {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+
+  useEffect(() => {
+    if (!authLoading && user?.role === "user") {
+      router.replace("/my");
+    }
+  }, [authLoading, user, router]);
+
   const [products, setProducts] = useState<Product[] | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");

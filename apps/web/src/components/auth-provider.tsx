@@ -14,6 +14,7 @@ import {
   getToken,
   login as loginRequest,
   logout as logoutRequest,
+  register as registerRequest,
   setToken,
   type User,
 } from "@/lib/api";
@@ -22,6 +23,11 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<User>;
+  register: (input: {
+    username: string;
+    display_name: string;
+    password: string;
+  }) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   canReview: boolean;
@@ -63,6 +69,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return result.user;
   }, []);
 
+  const register = useCallback(
+    async (input: { username: string; display_name: string; password: string }) => {
+      const result = await registerRequest(input);
+      setToken(result.access_token);
+      setUser(result.user);
+      return result.user;
+    },
+    [],
+  );
+
   const logout = useCallback(async () => {
     try {
       await logoutRequest();
@@ -77,12 +93,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       loading,
       login,
+      register,
       logout,
       refresh,
       canReview: user?.role === "reviewer" || user?.role === "admin",
       isAdmin: user?.role === "admin",
     }),
-    [user, loading, login, logout, refresh],
+    [user, loading, login, register, logout, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

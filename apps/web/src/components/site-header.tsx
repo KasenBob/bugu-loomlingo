@@ -11,6 +11,7 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "管理员",
   labeler: "标注员",
   reviewer: "复核员",
+  user: "普通用户",
 };
 
 type NavItem = {
@@ -18,6 +19,19 @@ type NavItem = {
   label: string;
   match: (path: string) => boolean;
 };
+
+const USER_NAV: NavItem[] = [
+  {
+    href: "/my",
+    label: "我的记录",
+    match: (path: string) => path.startsWith("/my"),
+  },
+  {
+    href: "/upload",
+    label: "上传样衣",
+    match: (path: string) => path.startsWith("/upload"),
+  },
+];
 
 const NAV: NavItem[] = [
   { href: "/", label: "工作台", match: (path: string) => path === "/" },
@@ -65,22 +79,28 @@ function HeaderNav({ items }: { items: NavItem[] }) {
 export function SiteHeader() {
   const { user, loading, logout, isAdmin } = useAuth();
 
-  const items: NavItem[] = isAdmin
-    ? [
-        ...NAV,
-        {
-          href: "/admin/users",
-          label: "用户",
-          match: (path: string) => path.startsWith("/admin"),
-        },
-      ]
-    : NAV;
+  const items: NavItem[] =
+    user?.role === "user"
+      ? USER_NAV
+      : isAdmin
+        ? [
+            ...NAV,
+            {
+              href: "/admin/users",
+              label: "用户",
+              match: (path: string) => path.startsWith("/admin"),
+            },
+          ]
+        : NAV;
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#d9e2e0] bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-5">
         <div className="flex min-w-0 items-center gap-6">
-          <Link className="flex shrink-0 items-center gap-2.5" href="/">
+          <Link
+            className="flex shrink-0 items-center gap-2.5"
+            href={user?.role === "user" ? "/my" : "/"}
+          >
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0f6b5c] text-sm font-bold text-white">
               布
             </span>

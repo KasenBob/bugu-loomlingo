@@ -32,6 +32,7 @@ class ProductOut(BaseModel):
     image_url: str | None
     status: str
     attributes: dict[str, Any]
+    owner_id: str | None = None
     active_generation_id: str | None = None
     created_at: datetime
 
@@ -245,13 +246,19 @@ class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=6, max_length=128)
-    role: Literal["admin", "labeler", "reviewer"] = "labeler"
+    role: Literal["admin", "labeler", "reviewer", "user"] = "labeler"
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    display_name: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=6, max_length=128)
 
 
 class UserUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=64)
     password: str | None = Field(default=None, min_length=6, max_length=128)
-    role: Literal["admin", "labeler", "reviewer"] | None = None
+    role: Literal["admin", "labeler", "reviewer", "user"] | None = None
     is_active: bool | None = None
 
 
