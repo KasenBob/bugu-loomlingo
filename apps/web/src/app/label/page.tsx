@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
@@ -45,6 +46,7 @@ function imageSrc(url: string | null) {
 export default function LabelPage() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { user, loading, canReview, isAdmin } = useAuth();
+  const router = useRouter();
   const [items, setItems] = useState<AnnotationQueueItem[]>([]);
   const [stats, setStats] = useState<AnnotationStats | null>(null);
   const [filter, setFilter] = useState("pending");
@@ -53,6 +55,12 @@ export default function LabelPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(true);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!loading && user?.role === "user") {
+      router.replace("/my");
+    }
+  }, [loading, user, router]);
 
   useEffect(() => {
     if (!user) return;

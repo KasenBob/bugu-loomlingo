@@ -52,7 +52,7 @@ export default function RegisterPage() {
           </div>
           <h1 className="mt-6 text-xl font-bold text-[#1f2a2a]">注册普通用户</h1>
           <p className="mt-2 text-sm text-[#5b6b6b]">
-            上传样衣并保存识别记录；内容生成由管理员或标注员完成。
+            上传样衣后可走完整内容流程，生成文案、检查合规并导出素材；标注与复核不在普通用户范围内。
           </p>
         </div>
 

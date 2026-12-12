@@ -67,9 +67,9 @@ function MyProductContent() {
         </div>
         <Link
           className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-          href="/upload"
+          href={`/products/${params.id}`}
         >
-          再传一张
+          进入样衣流程
         </Link>
       </div>
 
@@ -107,7 +107,7 @@ function MyProductContent() {
           <div className="rounded-2xl border border-[#d9e2e0] bg-white p-5">
             <div className="text-sm font-semibold text-[#1f2a2a]">识别结果</div>
             <p className="mt-1 text-xs text-[#8a9a9a]">
-              这张记录已保存；如需生成文案，请联系管理员或标注员。
+              这张记录已保存；可以进入六步流程生成文案、检查合规并导出素材；标注与复核不在普通用户范围内。
             </p>
             {attributes ? (
               <div className="mt-4 grid gap-3 sm:grid-cols-2">

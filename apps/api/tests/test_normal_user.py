@@ -44,7 +44,7 @@ def test_duplicate_username_is_rejected(client):
     assert response.status_code == 409
 
 
-def test_normal_user_only_sees_own_products_and_cannot_generate(client, auth):
+def test_normal_user_can_run_own_flow_but_cannot_annotate(client, auth):
     username = f"factory_{uuid4().hex[:8]}"
     body = _register(client, username)
     user_header = {"Authorization": f"Bearer {body['access_token']}"}
@@ -72,12 +72,45 @@ def test_normal_user_only_sees_own_products_and_cannot_generate(client, auth):
     hidden = client.get(f"/api/v1/products/{other.json()['id']}", headers=user_header)
     assert hidden.status_code == 404
 
-    forbidden = client.post(
+    recognized = client.post(
+        f"/api/v1/products/{own.json()['id']}/recognize",
+        headers=user_header,
+    )
+    assert recognized.status_code == 200, recognized.text
+
+    fixed = client.patch(
+        f"/api/v1/products/{own.json()['id']}/attributes",
+        json={"key": "strap", "confirm": True},
+        headers=user_header,
+    )
+    assert fixed.status_code == 200, fixed.text
+
+    confirmed = client.post(
+        f"/api/v1/products/{own.json()['id']}/confirm",
+        headers=user_header,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+
+    generated = client.post(
         f"/api/v1/products/{own.json()['id']}/generate",
         json={"platform": "tiktok", "language": "en", "variant": "stable"},
         headers=user_header,
     )
-    assert forbidden.status_code == 403
+    assert generated.status_code == 201, generated.text
+
+    hidden_generate = client.post(
+        f"/api/v1/products/{other.json()['id']}/generate",
+        json={"platform": "tiktok", "language": "en", "variant": "stable"},
+        headers=user_header,
+    )
+    assert hidden_generate.status_code == 404
+
+    annotation = client.put(
+        f"/api/v1/annotations/{own.json()['id']}",
+        json={"labels": {}},
+        headers=user_header,
+    )
+    assert annotation.status_code == 403
 
     # Admins and labelers still see both records.
     all_rows = client.get("/api/v1/products", headers=auth["admin"])

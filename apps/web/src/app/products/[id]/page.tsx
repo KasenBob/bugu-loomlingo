@@ -3,7 +3,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
-import { useAuth } from "@/components/auth-provider";
 import { ProductStepBar } from "@/components/product-step-bar";
 import { SiteHeader } from "@/components/site-header";
 import ComplianceStep from "@/components/product-steps/compliance-step";
@@ -42,7 +41,6 @@ function ProductWizard() {
   const id = params.id;
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, loading: authLoading } = useAuth();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [workflow, setWorkflow] = useState<ProductWorkflow | null>(null);
@@ -57,12 +55,6 @@ function ProductWizard() {
   const [confirming, setConfirming] = useState(false);
   const confirmRef = useRef<CopyConfirmHandle | null>(null);
   const recognizeRef = useRef<RecognizeAttributesHandle | null>(null);
-
-  useEffect(() => {
-    if (!authLoading && user?.role === "user") {
-      router.replace(`/my/${id}`);
-    }
-  }, [authLoading, user, router, id]);
 
   const refresh = useCallback(async () => {
     const [nextProduct, nextWorkflow, nextGenerations] = await Promise.all([

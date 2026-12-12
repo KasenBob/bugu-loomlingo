@@ -47,6 +47,12 @@ function LabelDetailView() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    if (!authLoading && user?.role === "user") {
+      router.replace("/my");
+    }
+  }, [authLoading, user, router]);
+
+  useEffect(() => {
     let cancelled = false;
     Promise.all([getAnnotation(productId), getAnnotationFields()])
       .then(([detail, fieldData]) => {

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 
-import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
 import {
   ATTRIBUTE_LABELS,
@@ -36,7 +35,6 @@ const ATTR_ORDER = [
 
 export default function UploadPage() {
   const router = useRouter();
-  const { user } = useAuth();
   const [images, setImages] = useState<PickedImage[]>([]);
   const imagesRef = useRef<PickedImage[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -149,9 +147,7 @@ export default function UploadPage() {
       setProgress(100);
 
       await new Promise((resolve) => window.setTimeout(resolve, 320));
-      router.push(
-        user?.role === "user" ? `/my/${product.id}` : `/products/${product.id}`,
-      );
+      router.push(`/products/${product.id}`);
     } catch (err) {
       if (createdProductId) {
         router.push(`/products/${createdProductId}`);

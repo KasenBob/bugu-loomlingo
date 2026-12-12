@@ -63,7 +63,7 @@ export default function MyRecordsPage() {
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#1f2a2a]">我的样衣记录</h1>
           <p className="mt-2 text-sm text-[#5b6b6b]">
-            每次上传都会保存一张识别记录；内容生成与合规检查由管理员或标注员处理。
+            每次上传都会保存一张识别记录；从记录进入六步流程，可生成文案、检查合规并导出素材。标注与复核不在普通用户范围内。
           </p>
         </div>
         <Link
@@ -98,7 +98,7 @@ export default function MyRecordsPage() {
           {products.map((product) => (
             <Link
               className="group overflow-hidden rounded-2xl border border-[#d9e2e0] bg-white transition hover:border-[#a9c8be] hover:shadow-sm"
-              href={`/my/${product.id}`}
+              href={`/products/${product.id}`}
               key={product.id}
             >
               <div className="aspect-[4/3] bg-[#eef3f1]">

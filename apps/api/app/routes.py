@@ -91,7 +91,7 @@ MAX_IMAGE_PIXELS = 40_000_000
 
 # Content operations are performed by admins and labelers. Reviewers only
 # review annotation submissions; read endpoints stay public for the demo.
-CONTENT_WRITE_ROLES = ("admin", "labeler")
+CONTENT_WRITE_ROLES = ("admin", "labeler", "user")
 require_content_editor = require_roles(*CONTENT_WRITE_ROLES)
 require_uploader = require_roles("admin", "labeler", "user")
 
@@ -102,6 +102,17 @@ def _assert_product_access(product: Product | None, user: User | None) -> None:
         return
     if user is not None and user.role == "user" and product.owner_id != user.id:
         raise HTTPException(status_code=404, detail="样衣不存在")
+
+
+def _assert_generation_access(
+    generation: Generation | None, user: User | None
+) -> None:
+    """A normal user may only edit generations of their own samples."""
+    if generation is None or user is None or user.role != "user":
+        return
+    product = generation.product
+    if product is None or product.owner_id != user.id:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
 
 
 def _validate_image(content: bytes) -> None:
@@ -269,11 +280,12 @@ def generate_image_set(
     product_id: str,
     payload: ImageSetRequest | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
     requested = None
     if payload and payload.generation_id:
         requested = db.get(Generation, payload.generation_id)
@@ -392,11 +404,12 @@ def reorder_product_images(
     product_id: str,
     payload: ImageOrderUpdate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
     rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     by_id = {image.id: image for image in rows}
     if len(payload.image_ids) != len(rows) or set(payload.image_ids) != set(by_id):
@@ -528,11 +541,12 @@ def set_active_generation(
     product_id: str,
     payload: ActiveGenerationUpdate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> Product:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
     if payload.generation_id is None:
         product.active_generation_id = None
     else:
@@ -796,11 +810,12 @@ def generate_listing(
     product_id: str,
     payload: GenerateRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> Generation:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
     reason = generation_ready_error(product)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
@@ -822,11 +837,12 @@ def generate_batch(
     product_id: str,
     payload: BatchGenerateRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> BatchGenerationOut:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
     reason = generation_ready_error(product)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
@@ -962,11 +978,12 @@ def update_generation_content(
     payload: ContentUpdate,
     recheck: bool = True,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> Generation:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
     if generation.content != payload.content:
         generation.content = payload.content
         generation.content_confirmed_at = None
@@ -981,11 +998,12 @@ def update_generation_content(
 def confirm_generation_content(
     generation_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> Generation:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
     product = db.get(Product, generation.product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -1007,11 +1025,12 @@ def confirm_generation_content(
 def check_generation(
     generation_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
+    _assert_generation_access(generation, user)
 
     result = assess_compliance(generation)
     generation.compliance_score = result["score"]
@@ -1025,11 +1044,12 @@ def commit_generation_compliance(
     generation_id: str,
     payload: ComplianceCommit,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
+    _assert_generation_access(generation, user)
     if payload.content is not None and payload.content != generation.content:
         generation.content = payload.content
         generation.content_confirmed_at = None
@@ -1063,11 +1083,12 @@ def export_generation(
     generation_id: str,
     payload: ExportRequest | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_content_editor),
+    user: User = Depends(require_content_editor),
 ) -> Response:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
     if generation.content_confirmed_at is None:
         raise HTTPException(status_code=409, detail="请先确认对外文案后再导出")
     product = generation.product
@@ -1252,7 +1273,7 @@ def get_annotation(
 def save_annotation(
     product_id: str,
     payload: AnnotationSave,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("labeler", "admin")),
     db: Session = Depends(get_db),
 ) -> Annotation:
     product = db.get(Product, product_id)
