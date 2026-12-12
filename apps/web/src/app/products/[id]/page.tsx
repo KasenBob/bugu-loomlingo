@@ -213,9 +213,11 @@ function ProductWizard() {
       ? workflow.steps.find((item) => item.step === maxStep + 1) ?? null
       : null;
   const stepTitle = (step: number) =>
-    workflow.steps.find((item) => item.step === step)?.title ??
-    STEP_TITLES[step - 1] ??
-    "";
+    step === 1
+      ? "上传图片"
+      : workflow.steps.find((item) => item.step === step)?.title ??
+        STEP_TITLES[step - 1] ??
+        "";
 
   return (
     <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">

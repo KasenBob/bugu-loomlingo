@@ -30,6 +30,8 @@ export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) 
 
       <ol className="mt-3 grid gap-2 sm:grid-cols-6">
         {steps.map((item) => {
+          // 第 1 步统一显示为“上传图片”（服务端历史标题仍可能是“上传并识别”）。
+          const title = item.step === 1 ? "上传图片" : item.title;
           const isActive = item.step === activeStep;
           const reachable = item.step <= maxStep;
           const beyondMax = item.step > maxStep;
@@ -74,7 +76,7 @@ export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) 
                       isActive || completed ? "text-[#1f2a2a]" : "text-[#8a9a9a]"
                     }`}
                   >
-                    {item.title}
+                    {title}
                   </span>
                   <span
                     className={`block text-[10px] ${

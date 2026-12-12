@@ -90,7 +90,7 @@ export default function ProductsPage() {
           </div>
           <Link
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-            href="/upload"
+            href="/start"
           >
             新建样衣
           </Link>
@@ -159,7 +159,7 @@ export default function ProductsPage() {
           ) : visible.length === 0 ? (
             <div className="px-4 py-16 text-center">
               <p className="text-sm text-[#5b6b6b]">没有符合条件的样衣</p>
-              <Link className="mt-3 inline-block text-xs font-medium text-[#0f6b5c]" href="/upload">
+              <Link className="mt-3 inline-block text-xs font-medium text-[#0f6b5c]" href="/start">
                 上传第一件样衣
               </Link>
             </div>

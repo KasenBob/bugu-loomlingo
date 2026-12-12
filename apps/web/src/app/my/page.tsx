@@ -68,7 +68,7 @@ export default function MyRecordsPage() {
         </div>
         <Link
           className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-          href="/upload"
+          href="/start"
         >
           上传样衣
         </Link>
@@ -88,7 +88,7 @@ export default function MyRecordsPage() {
           <p className="mt-2 text-sm text-[#5b6b6b]">上传第一张样衣图，系统会自动识别 8 个属性。</p>
           <Link
             className="mt-5 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-            href="/upload"
+            href="/start"
           >
             上传第一张
           </Link>

@@ -77,7 +77,7 @@ export default function Home() {
           </div>
           <Link
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-            href="/upload"
+            href="/start"
           >
             新建样衣
           </Link>
@@ -124,7 +124,7 @@ export default function Home() {
             ) : recent.length === 0 ? (
               <div className="px-4 py-14 text-center">
                 <p className="text-sm text-[#5b6b6b]">还没有样衣</p>
-                <Link className="mt-3 inline-block text-xs font-medium text-[#0f6b5c]" href="/upload">
+                <Link className="mt-3 inline-block text-xs font-medium text-[#0f6b5c]" href="/start">
                   上传第一件
                 </Link>
               </div>
@@ -183,7 +183,7 @@ export default function Home() {
             <section className="rounded-xl border border-[#e1e9e6] bg-white p-4">
               <h2 className="text-sm font-semibold">快捷入口</h2>
               <div className="mt-3 space-y-1">
-                <Link className="flex items-center justify-between rounded-lg px-2 py-2 text-xs text-[#5b6b6b] hover:bg-[#f4f7f6] hover:text-[#0f6b5c]" href="/upload">
+                <Link className="flex items-center justify-between rounded-lg px-2 py-2 text-xs text-[#5b6b6b] hover:bg-[#f4f7f6] hover:text-[#0f6b5c]" href="/start">
                   新建样衣 <span>→</span>
                 </Link>
                 <Link className="flex items-center justify-between rounded-lg px-2 py-2 text-xs text-[#5b6b6b] hover:bg-[#f4f7f6] hover:text-[#0f6b5c]" href="/label">

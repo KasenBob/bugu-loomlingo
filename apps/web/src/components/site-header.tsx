@@ -26,11 +26,6 @@ const USER_NAV: NavItem[] = [
     label: "我的记录",
     match: (path: string) => path.startsWith("/my"),
   },
-  {
-    href: "/upload",
-    label: "上传样衣",
-    match: (path: string) => path.startsWith("/upload"),
-  },
 ];
 
 const NAV: NavItem[] = [

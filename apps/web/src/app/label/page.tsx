@@ -2,18 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
 import { useAuth } from "@/components/auth-provider";
+import { LabelStepBar } from "@/components/label-step-bar";
 import {
   API_BASE,
-  createProduct,
   deleteProduct,
   exportAnnotations,
   getAnnotationQueue,
   getAnnotationStats,
-  uploadImage,
   type AnnotationQueueItem,
   type AnnotationStats,
 } from "@/lib/api";
@@ -44,13 +43,11 @@ function imageSrc(url: string | null) {
 }
 
 export default function LabelPage() {
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const { user, loading, canReview, isAdmin } = useAuth();
   const router = useRouter();
   const [items, setItems] = useState<AnnotationQueueItem[]>([]);
   const [stats, setStats] = useState<AnnotationStats | null>(null);
   const [filter, setFilter] = useState("pending");
-  const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(true);
@@ -95,28 +92,6 @@ export default function LabelPage() {
       setError("");
     } finally {
       setItemsLoading(false);
-    }
-  }
-
-  async function handleFiles(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    setUploading(true);
-    setError("");
-    try {
-      for (const file of Array.from(files)) {
-        const uploaded = await uploadImage(file);
-        await createProduct({
-          title: file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "未命名样衣",
-          image_url: uploaded.url,
-        });
-      }
-      setFilter("pending");
-      await refresh("pending");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "上传失败");
-    } finally {
-      setUploading(false);
-      if (inputRef.current) inputRef.current.value = "";
     }
   }
 
@@ -191,8 +166,13 @@ export default function LabelPage() {
       <div className="mx-auto max-w-6xl px-6 py-10">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">标注工作台</h1>
-            <p className="mt-1 text-xs text-[#8a9a9a]">上传样衣，完成 8 属性标注与复核。</p>
+            <div className="text-[11px] font-semibold tracking-[0.16em] text-[#c8912f]">
+              STEP 02 · 标注队列
+            </div>
+            <h1 className="mt-1 text-xl font-semibold tracking-tight">标注队列</h1>
+            <p className="mt-1 text-xs text-[#8a9a9a]">
+              从队列选择任务，完成 8 属性标注、提交与复核。
+            </p>
           </div>
           {canReview ? (
             <button
@@ -204,6 +184,10 @@ export default function LabelPage() {
               {exporting ? "导出中…" : "导出 JSONL"}
             </button>
           ) : null}
+        </div>
+
+        <div className="mt-5">
+          <LabelStepBar activeStep={2} />
         </div>
 
         <section className="mt-6 grid gap-3 sm:grid-cols-4">
@@ -219,31 +203,6 @@ export default function LabelPage() {
               <div className="mt-1 text-[10px] text-[#9aa8a5]">{note}</div>
             </div>
           ))}
-        </section>
-
-        <section className="mt-5 rounded-xl border border-dashed border-[#bcd4cc] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold">上传样衣</h2>
-              <p className="mt-0.5 text-[11px] text-[#8a9a9a]">JPG / PNG / WebP，单张 ≤10MB。</p>
-            </div>
-            <button
-              className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={uploading}
-              onClick={() => inputRef.current?.click()}
-              type="button"
-            >
-              {uploading ? "上传中..." : "选择图片"}
-            </button>
-            <input
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              multiple
-              onChange={(event) => void handleFiles(event.target.files)}
-              ref={inputRef}
-              type="file"
-            />
-          </div>
         </section>
 
         {error ? (
@@ -290,7 +249,15 @@ export default function LabelPage() {
         ) : items.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
             <div className="text-sm font-medium">当前没有任务</div>
-            <p className="mt-2 text-xs text-[#9aa8a5]">先上传样衣图，或切换到其他筛选。</p>
+            <p className="mt-2 text-xs text-[#9aa8a5]">
+              先到第 1 步上传样衣图，或切换到其他筛选。
+            </p>
+            <Link
+              className="mt-4 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+              href="/label/upload"
+            >
+              去第 1 步上传 →
+            </Link>
           </div>
         ) : (
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

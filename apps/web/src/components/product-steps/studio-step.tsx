@@ -293,7 +293,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
           <p className="text-sm text-[#9a6512]">
             {error?.key === "load" ? error.message : "没有找到这件样衣。"}
           </p>
-          <Link className="mt-4 inline-block text-sm font-semibold text-[#0f6b5c]" href="/upload">
+          <Link className="mt-4 inline-block text-sm font-semibold text-[#0f6b5c]" href="/start">
             ← 返回上传
           </Link>
         </div>
