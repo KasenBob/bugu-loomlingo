@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 
+function safeNextPath() {
+  const raw = new URLSearchParams(window.location.search).get("next");
+  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/label";
+}
+
 export default function LoginPage() {
   const { user, loading, login } = useAuth();
   const [username, setUsername] = useState("admin");
@@ -14,7 +19,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!loading && user) {
-      window.location.replace("/label");
+      window.location.replace(safeNextPath());
     }
   }, [loading, user]);
 
@@ -24,7 +29,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await login(username.trim(), password);
-      window.location.replace("/label");
+      window.location.replace(safeNextPath());
     } catch (err) {
       setError(err instanceof Error ? err.message : "登录失败");
     } finally {

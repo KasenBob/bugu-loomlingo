@@ -8,7 +8,7 @@ not just the service functions.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -42,10 +42,13 @@ def _labels(**overrides: str) -> dict[str, str]:
     return labels
 
 
-def _create_product(client, sku: str | None = None) -> dict:
+def _create_product(
+    client, sku: str | None = None, headers: dict[str, str] | None = None
+) -> dict:
     response = client.post(
         "/api/v1/products",
         json={"sku": sku or f"T-{uuid4().hex[:8]}", "title": "测试样衣"},
+        headers=headers,
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -181,7 +184,8 @@ def test_only_admin_can_manage_users(client, auth, users) -> None:
 # ------------------------------------------------------------------------ products
 
 
-def test_duplicate_sku_returns_409_instead_of_500(client) -> None:
+def test_duplicate_sku_returns_409_instead_of_500(client, auth) -> None:
+    client.headers.update(auth["admin"])
     sku = f"DUP-{uuid4().hex[:8]}"
     first = _create_product(client, sku=sku)
     assert first["sku"] == sku
@@ -195,12 +199,13 @@ def test_duplicate_sku_returns_409_instead_of_500(client) -> None:
 
 
 def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None:
-    product = _create_product(client)
+    product = _create_product(client, headers=auth["admin"])
     product_id = product["id"]
 
     uploaded = client.post(
         f"/api/v1/products/{product_id}/images",
         files={"file": ("main.png", _png(), "image/png")},
+        headers=auth["admin"],
     )
     assert uploaded.status_code == 201, uploaded.text
     image_url = uploaded.json()["image_url"]
@@ -228,7 +233,8 @@ def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None
 # ------------------------------------------------------------------------- uploads
 
 
-def test_upload_validates_extension_content_and_size(client) -> None:
+def test_upload_validates_extension_content_and_size(client, auth) -> None:
+    client.headers.update(auth["admin"])
     wrong_extension = client.post(
         "/api/v1/uploads", files={"file": ("a.gif", b"GIF89a", "image/gif")}
     )
@@ -265,7 +271,7 @@ def test_upload_validates_extension_content_and_size(client) -> None:
 
 
 def test_annotation_cross_user_access_is_rejected(client, auth, users) -> None:
-    product = _create_product(client)
+    product = _create_product(client, headers=auth["admin"])
     product_id = product["id"]
 
     saved = client.put(
@@ -303,6 +309,7 @@ def test_annotation_cross_user_access_is_rejected(client, auth, users) -> None:
 
 
 def test_submit_validation_does_not_persist_partial_annotation(client, auth) -> None:
+    client.headers.update(auth["admin"])
     product = _create_product(client)
     product_id = product["id"]
 
@@ -318,6 +325,7 @@ def test_submit_validation_does_not_persist_partial_annotation(client, auth) -> 
 
 
 def test_submit_review_reject_resubmit_and_export(client, auth, users) -> None:
+    client.headers.update(auth["admin"])
     product = _create_product(client)
     product_id = product["id"]
 
@@ -416,6 +424,7 @@ def test_submit_review_reject_resubmit_and_export(client, auth, users) -> None:
 
 
 def test_reviewer_cannot_review_own_annotation(client, auth, users) -> None:
+    client.headers.update(auth["admin"])
     product = _create_product(client)
     with SessionLocal() as db:
         db.add(
@@ -443,8 +452,9 @@ def test_reviewer_cannot_review_own_annotation(client, auth, users) -> None:
 
 
 def test_image_set_failure_keeps_previous_set(
-    client, monkeypatch: pytest.MonkeyPatch
+    client, auth, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    client.headers.update(auth["admin"])
     product_id, _ = _seed_generation(compliance_score=100)
     png = _png(color="red")
 
@@ -486,6 +496,7 @@ def test_image_set_failure_keeps_previous_set(
 
 
 def test_submit_claims_legacy_annotation_without_labeler(client, auth, users) -> None:
+    client.headers.update(auth["admin"])
     """Rows created before auth existed have labeler_id = NULL and must be claimable."""
     product = _create_product(client)
     with SessionLocal() as db:
@@ -513,6 +524,7 @@ def test_submit_claims_legacy_annotation_without_labeler(client, auth, users) ->
 
 
 def test_cannot_delete_an_image_through_another_product(client, auth) -> None:
+    client.headers.update(auth["admin"])
     owner = _create_product(client)
     other = _create_product(client)
     uploaded = client.post(
@@ -530,7 +542,8 @@ def test_cannot_delete_an_image_through_another_product(client, auth) -> None:
     )
 
 
-def test_single_compliance_rule_rechecks_only_that_rule(client, monkeypatch):
+def test_single_compliance_rule_rechecks_only_that_rule(client, auth, monkeypatch):
+    client.headers.update(auth["admin"])
     _, generation_id = _seed_generation()
     calls: list[str] = []
 
@@ -599,6 +612,9 @@ def _seed_workflow_product(
                 variant="stable",
                 content={"title": "Seamless Bra"},
                 compliance_score=generation_score,
+                content_confirmed_at=(
+                    datetime.now(UTC) if status == "confirmed" else None
+                ),
             )
             db.add(generation)
             generation_id = generation.id
@@ -618,7 +634,8 @@ def _seed_workflow_product(
         return product.id, generation_id
 
 
-def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
+def test_workflow_progression_and_step_gates(client, auth, monkeypatch) -> None:
+    client.headers.update(auth["admin"])
     product = _create_product(client)
     product_id = product["id"]
 
@@ -728,7 +745,8 @@ def test_workflow_progression_and_step_gates(client, monkeypatch) -> None:
     assert all(step["completed"] for step in body["steps"])
 
 
-def test_workflow_unknown_product_and_generation_gates(client) -> None:
+def test_workflow_unknown_product_and_generation_gates(client, auth) -> None:
+    client.headers.update(auth["admin"])
     missing = client.get(f"/api/v1/products/{uuid4()}/workflow")
     assert missing.status_code == 404
     assert missing.json()["detail"] == "样衣不存在"
@@ -770,7 +788,178 @@ def test_workflow_reads_legacy_rows_without_migration(client) -> None:
     assert body["latest_generation_id"] is not None
 
 
-def test_batch_generation_and_export_require_previous_steps(client) -> None:
+def _seed_versions(
+    client,
+    *,
+    old_score: int = 100,
+    latest_score: int = 94,
+    latest_confirmed: bool = True,
+) -> tuple[str, str, str]:
+    product = _create_product(client)
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        stored = db.get(Product, product["id"])
+        assert stored is not None
+        stored.status = "confirmed"
+        stored.attributes = _workflow_attributes()
+        db.commit()
+        old_id, latest_id = str(uuid4()), str(uuid4())
+        old = Generation(
+            id=old_id,
+            product_id=stored.id,
+            platform="tiktok",
+            language="en",
+            variant="stable",
+            content={"title": "旧版标题"},
+            compliance_score=old_score,
+            content_confirmed_at=now - timedelta(hours=1),
+            created_at=now - timedelta(hours=1),
+        )
+        latest = Generation(
+            id=latest_id,
+            product_id=stored.id,
+            platform="tiktok",
+            language="en",
+            variant="stable",
+            content={"title": "最新版标题"},
+            compliance_score=latest_score,
+            content_confirmed_at=now if latest_confirmed else None,
+            created_at=now,
+        )
+        db.add_all([old, latest])
+        db.commit()
+        stored.active_generation_id = old_id
+        db.commit()
+    return product["id"], old_id, latest_id
+
+
+def test_active_generation_drives_workflow_and_can_switch(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product_id, old_id, latest_id = _seed_versions(client)
+
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["active_generation_id"] == old_id
+    assert body["latest_generation_id"] == latest_id
+    assert body["compliance_score"] == 100
+    assert body["steps"][3]["completed"] is True
+    assert body["steps"][4]["completed"] is True
+    assert body["current_step"] == 6
+
+    switched = client.patch(
+        f"/api/v1/products/{product_id}/active-generation",
+        json={"generation_id": latest_id},
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["active_generation_id"] == latest_id
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["active_generation_id"] == latest_id
+    assert body["latest_generation_id"] == latest_id
+    assert body["compliance_score"] == 94
+    assert body["current_step"] == 4
+    assert body["steps"][3]["completed"] is False
+    assert body["steps"][4]["locked"] is True
+
+    switched_back = client.patch(
+        f"/api/v1/products/{product_id}/active-generation",
+        json={"generation_id": old_id},
+    )
+    assert switched_back.status_code == 200, switched_back.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["active_generation_id"] == old_id
+    assert body["compliance_score"] == 100
+    assert body["steps"][4]["completed"] is True
+
+    other_product, other_generation = _seed_generation(compliance_score=100)
+    rejected = client.patch(
+        f"/api/v1/products/{product_id}/active-generation",
+        json={"generation_id": other_generation},
+    )
+    assert rejected.status_code == 404
+    assert "文案不存在" in rejected.json()["detail"]
+
+    cleared = client.patch(
+        f"/api/v1/products/{product_id}/active-generation",
+        json={"generation_id": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["active_generation_id"] == latest_id  # 为空回退最新
+    assert body["compliance_score"] == 94
+    assert other_product
+
+
+def test_confirm_only_accepts_the_active_generation(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product_id, old_id, latest_id = _seed_versions(client, latest_confirmed=False)
+
+    rejected = client.post(f"/api/v1/generations/{latest_id}/confirm")
+    assert rejected.status_code == 409
+    assert "当前文案版本" in rejected.json()["detail"]
+
+    accepted = client.post(f"/api/v1/generations/{old_id}/confirm")
+    assert accepted.status_code == 200, accepted.text
+    body = client.get(f"/api/v1/products/{product_id}/workflow").json()
+    assert body["active_generation_id"] == old_id
+    assert body["steps"][4]["completed"] is True
+
+
+def test_image_set_requires_active_generation_compliance_score_100(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product_id, old_id, _ = _seed_versions(client, old_score=94, latest_score=100)
+
+    blocked = client.post(
+        f"/api/v1/products/{product_id}/image-set/generate",
+        json={"generation_id": old_id},
+    )
+    assert blocked.status_code == 409
+    assert "合规" in blocked.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter(ProductImage.product_id == product_id).count() == 0
+
+
+def test_unconfirmed_generation_and_product_export_return_409(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product = _create_product(client)
+    with SessionLocal() as db:
+        stored = db.get(Product, product["id"])
+        assert stored is not None
+        stored.status = "confirmed"
+        stored.attributes = _workflow_attributes()
+        generation = Generation(
+            id=str(uuid4()),
+            product_id=stored.id,
+            platform="tiktok",
+            language="en",
+            variant="stable",
+            content={"title": "未确认标题"},
+            compliance_score=100,
+        )
+        db.add(generation)
+        db.commit()
+        generation_id = generation.id
+
+    exported = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert exported.status_code == 409
+    assert "确认" in exported.json()["detail"]
+
+    product_export = client.get(f"/api/v1/products/{product['id']}/images/export")
+    assert product_export.status_code == 409
+    assert "确认" in product_export.json()["detail"]
+
+
+def test_init_db_is_idempotent_and_preserves_existing_products(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    from app.db import init_db
+
+    product = _create_product(client)
+    init_db()
+    fetched = client.get(f"/api/v1/products/{product['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == product["id"]
+
+
+def test_batch_generation_and_export_require_previous_steps(client, auth) -> None:
+    client.headers.update(auth["admin"])
     product = _create_product(client)
     batch = client.post(
         f"/api/v1/products/{product['id']}/generations/batch",
@@ -786,31 +975,218 @@ def test_batch_generation_and_export_require_previous_steps(client) -> None:
     assert exported.status_code == 200, exported.text
 
 
-def test_commit_compliance_persists_score_and_rejects_partial(client):
-    from app.services.compliance_llm import RULE_SPECS
+def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, monkeypatch):
+    client.headers.update(auth["admin"])
+    from app.services.compliance_llm import RULE_SPECS, assess_compliance
 
     _, generation_id = _seed_generation()
-    checks = [
+
+    # Deterministic stand-in for the LLM: one semantic warning, seven passes.
+    raw = {
+        "checks": [
+            {
+                "rule_id": item["rule_id"],
+                "level": "warn" if item["rule_id"] == "COMPOSITION" else "pass",
+                "message": "test message",
+                "suggestion": "test suggestion",
+            }
+            for item in RULE_SPECS
+        ]
+    }
+    monkeypatch.setattr(
+        "app.services.compliance_llm._request_llm", lambda _prompt: raw
+    )
+
+    forged = [
         {
             "rule_id": item["rule_id"],
             "category": item["category"],
             "level": "pass",
-            "message": "ok",
-            "suggestion": "keep",
+            "message": "forged pass",
+            "suggestion": "forged pass",
             "location": item["location"],
         }
         for item in RULE_SPECS
     ]
     response = client.post(
         f"/api/v1/generations/{generation_id}/compliance/commit",
-        json={"checks": checks},
+        json={"checks": forged},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["score"] == 94  # 100 - one warn * 6, not the forged 100
+    assert body["counts"] == {"pass": 7, "warn": 1, "high": 0}
+    composition = next(
+        item for item in body["checks"] if item["rule_id"] == "COMPOSITION"
+    )
+    assert composition["level"] == "warn"
+
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.compliance_score == 94
+        expected = assess_compliance(stored)
+
+    # The committed response is the server assessor's result, not the payload.
+    assert body["score"] == expected["score"]
+    assert body["counts"] == expected["counts"]
+    assert body["checks"] == expected["checks"]
+    assert body["rules_version"] == expected["rules_version"]
+
+
+def test_commit_applies_content_edit_and_clears_confirmation(client, auth, monkeypatch):
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_generation(compliance_score=100)
+    edited = {"title": "Edited seamless bra", "description": "Edited copy"}
+
+    monkeypatch.setattr("app.routes.assess_compliance", _passing_compliance)
+    response = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/commit",
+        json={"checks": [], "content": edited},
     )
     assert response.status_code == 200, response.text
     assert response.json()["score"] == 100
-    assert response.json()["export_allowed"] is True
 
-    partial = client.post(
-        f"/api/v1/generations/{generation_id}/compliance/commit",
-        json={"checks": checks[:1]},
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.content == edited
+        assert stored.content_confirmed_at is None
+        assert stored.compliance_score == 100
+
+
+def test_content_edit_with_recheck_false_clears_confirmation(client, auth, monkeypatch):
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_generation(compliance_score=100)
+
+    response = client.patch(
+        f"/api/v1/generations/{generation_id}/content?recheck=false",
+        json={"content": {"title": "Changed without recheck"}},
     )
-    assert partial.status_code == 422
+    assert response.status_code == 200, response.text
+    assert response.json()["content_confirmed_at"] is None
+
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.content_confirmed_at is None
+
+    # A later commit must not inherit the old score; it re-assesses the edit.
+    monkeypatch.setattr(
+        "app.routes.assess_compliance",
+        lambda _generation: {**_passing_compliance(_generation), "score": 73},
+    )
+    committed = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/commit",
+        json={"checks": []},
+    )
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["score"] == 73
+
+
+# --------------------------------------------------------------- write auth
+
+
+_CONTENT_WRITE_CASES = [
+    ("post", "/api/v1/uploads", {"files": {"file": ("main.png", _png(), "image/png")}}),
+    (
+        "post",
+        "/api/v1/products",
+        {"json": {"sku": "AUTH-MATRIX", "title": "鉴权矩阵样衣"}},
+    ),
+    (
+        "post",
+        "/api/v1/products/missing/images",
+        {"files": {"file": ("main.png", _png(), "image/png")}},
+    ),
+    ("delete", "/api/v1/products/missing/images/missing", {}),
+    (
+        "post",
+        "/api/v1/products/missing/image-set/generate",
+        {"json": {"generation_id": None}},
+    ),
+    ("patch", "/api/v1/products/missing/images/order", {"json": {"image_ids": []}}),
+    (
+        "patch",
+        "/api/v1/products/missing/active-generation",
+        {"json": {"generation_id": None}},
+    ),
+    (
+        "patch",
+        "/api/v1/products/missing/attributes",
+        {"json": {"key": "category", "value": "文胸"}},
+    ),
+    (
+        "patch",
+        "/api/v1/products/missing/size-chart",
+        {"json": {"rows": [{"size": "75B", "underbust": "70", "bust": "85"}]}},
+    ),
+    ("post", "/api/v1/products/missing/confirm", {}),
+    ("delete", "/api/v1/products/missing", {}),
+    ("post", "/api/v1/products/missing/recognize", {}),
+    (
+        "post",
+        "/api/v1/products/missing/generate",
+        {"json": {"platform": "tiktok", "language": "zh", "variant": "stable"}},
+    ),
+    (
+        "post",
+        "/api/v1/products/missing/generations/batch",
+        {"json": {"force": False}},
+    ),
+    (
+        "patch",
+        "/api/v1/generations/missing/content",
+        {"json": {"content": {"title": "修改"}}},
+    ),
+    ("post", "/api/v1/generations/missing/confirm", {}),
+    ("post", "/api/v1/generations/missing/compliance", {}),
+    (
+        "post",
+        "/api/v1/generations/missing/compliance/commit",
+        {"json": {"checks": []}},
+    ),
+    ("post", "/api/v1/generations/missing/export", {}),
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    _CONTENT_WRITE_CASES,
+    ids=[f"{method} {path}" for method, path, _ in _CONTENT_WRITE_CASES],
+)
+def test_content_write_endpoints_require_login(client, method, path, kwargs) -> None:
+    response = client.request(method, path, **kwargs)
+    assert response.status_code == 401, response.text
+    assert response.json()["detail"] == "请先登录"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    _CONTENT_WRITE_CASES,
+    ids=[f"{method} {path}" for method, path, _ in _CONTENT_WRITE_CASES],
+)
+def test_reviewer_cannot_write_content(client, auth, method, path, kwargs) -> None:
+    response = client.request(method, path, headers=auth["reviewer"], **kwargs)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "没有权限执行此操作"
+
+
+def test_admin_and_labeler_can_create_products(client, auth) -> None:
+    for role in ("admin", "labeler"):
+        response = client.post(
+            "/api/v1/products",
+            json={"sku": f"AUTH-{role}-{uuid4().hex[:8]}", "title": f"{role} 样衣"},
+            headers=auth[role],
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["status"] == "draft"
+
+
+def test_reviewer_can_still_read_content(client, auth) -> None:
+    product = _create_product(client, headers=auth["admin"])
+    response = client.get(
+        f"/api/v1/products/{product['id']}/workflow", headers=auth["reviewer"]
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["steps"]

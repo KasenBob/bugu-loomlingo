@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { AuthProvider } from "@/components/auth-provider";
+import { AuthRequiredNotice } from "@/components/auth-required-notice";
 
 import "./globals.css";
 
@@ -13,7 +14,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="zh-CN">
       <body className="antialiased">
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          {children}
+          <AuthRequiredNotice />
+        </AuthProvider>
       </body>
     </html>
   );

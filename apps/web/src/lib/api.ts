@@ -52,6 +52,7 @@ export type Product = {
   image_url: string | null;
   status: "draft" | "recognized" | "confirmed" | "annotated" | string;
   attributes: Recognition | Record<string, never>;
+  active_generation_id?: string | null;
   created_at: string;
 };
 
@@ -65,6 +66,24 @@ export const ATTRIBUTE_LABELS: Record<string, string> = {
   style: "风格",
   selling_points: "卖点",
 };
+
+function notifyAuthRequired(status: number) {
+  if (status !== 401 || typeof window === "undefined") return;
+  window.dispatchEvent(new Event("bugu:unauthorized"));
+}
+
+function detailMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const message = (detail as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) return message;
+  }
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as { msg?: unknown } | undefined;
+    if (first && typeof first.msg === "string") return first.msg;
+  }
+  return fallback;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -89,9 +108,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
+    notifyAuthRequired(res.status);
     const detail =
       typeof data === "object" && data && "detail" in data
-        ? String((data as { detail: unknown }).detail)
+        ? detailMessage((data as { detail: unknown }).detail, `请求失败（HTTP ${res.status}）`)
         : `请求失败（HTTP ${res.status}）`;
     throw new ApiError(detail, res.status);
   }
@@ -124,6 +144,7 @@ export type WorkflowStepKey =
   | "confirm_attributes"
   | "generate_content"
   | "compliance"
+  | "copy_confirm"
   | "assets";
 
 export type WorkflowStep = {
@@ -133,7 +154,7 @@ export type WorkflowStep = {
   status: "completed" | "current" | "locked";
   locked: boolean;
   completed: boolean;
-  blocking_reason: string;
+  blocking_reason: string | null;
 };
 
 export type ProductWorkflow = {
@@ -142,6 +163,7 @@ export type ProductWorkflow = {
   current_step: number;
   steps: WorkflowStep[];
   latest_generation_id: string | null;
+  active_generation_id: string | null;
   generation_count: number;
   compliance_score: number | null;
   images_count: number;
@@ -152,6 +174,16 @@ export function getProductWorkflow(productId: string) {
   return request<ProductWorkflow>(
     `/api/v1/products/${productId}/workflow`,
   );
+}
+
+export function setActiveGeneration(
+  productId: string,
+  generationId: string | null,
+) {
+  return request<Product>(`/api/v1/products/${productId}/active-generation`, {
+    method: "PATCH",
+    body: JSON.stringify({ generation_id: generationId }),
+  });
 }
 
 export function listProducts() {
@@ -368,13 +400,10 @@ export async function generateImageSet(
     },
   );
   if (!response.ok) {
+    notifyAuthRequired(response.status);
     const payload = await response.json().catch(() => null);
-    const detail = payload?.detail;
-    const message =
-      typeof detail === "string"
-        ? detail
-        : detail?.message ?? `HTTP ${response.status}`;
-    throw new Error(`生成套图失败：${message}`);
+    const message = detailMessage(payload?.detail, `HTTP ${response.status}`);
+    throw new ApiError(`生成套图失败：${message}`, response.status);
   }
   return (await response.json()) as ProductImage[];
 }
@@ -461,13 +490,10 @@ export async function exportGeneration(
     },
   );
   if (!response.ok) {
+    notifyAuthRequired(response.status);
     const payload = await response.json().catch(() => null);
-    const detail = payload?.detail;
-    const message =
-      typeof detail === "string"
-        ? detail
-        : detail?.message ?? `HTTP ${response.status}`;
-    throw new Error(`导出失败：${message}`);
+    const message = detailMessage(payload?.detail, `HTTP ${response.status}`);
+    throw new ApiError(`导出失败：${message}`, response.status);
   }
   return response.blob();
 }
@@ -640,12 +666,9 @@ export async function exportAnnotations(): Promise<Blob> {
     credentials: "include",
   });
   if (!response.ok) {
+    notifyAuthRequired(response.status);
     const payload = await response.json().catch(() => null);
-    const detail = payload?.detail;
-    const message =
-      typeof detail === "string"
-        ? detail
-        : detail?.message ?? `HTTP ${response.status}`;
+    const message = detailMessage(payload?.detail, `HTTP ${response.status}`);
     throw new Error(`导出失败：${message}`);
   }
   return response.blob();

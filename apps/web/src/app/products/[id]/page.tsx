@@ -64,8 +64,11 @@ function ProductWizard() {
     ]);
     setProduct(nextProduct);
     setWorkflow(nextWorkflow);
+    if (nextWorkflow.current_step < 6) setConfirmedJump(false);
     setGenerations(nextGenerations);
-    setSelectedGenerationId(getSelectedGenerationId(id));
+    setSelectedGenerationId(
+      nextWorkflow.active_generation_id ?? getSelectedGenerationId(id),
+    );
     return nextWorkflow;
   }, [id]);
 
@@ -77,7 +80,9 @@ function ProductWizard() {
         setProduct(nextProduct);
         setWorkflow(nextWorkflow);
         setGenerations(nextGenerations);
-        setSelectedGenerationId(getSelectedGenerationId(id));
+        setSelectedGenerationId(
+          nextWorkflow.active_generation_id ?? getSelectedGenerationId(id),
+        );
         setLoadError("");
       })
       .catch((err: unknown) => {
@@ -108,29 +113,20 @@ function ProductWizard() {
   );
 
   const latestGenerationId = workflow?.latest_generation_id ?? null;
-  const effectiveSelectedId = selectedGenerationId ?? latestGenerationId;
+  // 服务端 active generation 是唯一事实来源：刷新/换设备/换用户都按它恢复，
+  // sessionStorage 只作为尚未写入 active 时的兼容回退。
+  const activeGenerationId = workflow?.active_generation_id ?? null;
+  const effectiveSelectedId =
+    activeGenerationId ?? selectedGenerationId ?? latestGenerationId;
   const selectedGeneration =
     generations.find((item) => item.id === effectiveSelectedId) ??
     generations.find((item) => item.id === latestGenerationId) ??
     null;
-  const selectedScore = selectedGeneration?.compliance_score ?? null;
-  const selectedConfirmed = Boolean(selectedGeneration?.content_confirmed_at);
 
   const currentStep = workflow?.current_step ?? 1;
-  // 第 4 步必须通过合规检查才能进入第 5 步；第 5 步确认后直接进入套图，
-  // 第 6 步不再重复合规判定。
-  const selectedCompliant =
-    selectedScore !== null && selectedScore >= 100;
-  const selectedNotCompliant =
-    Boolean(selectedGeneration?.content) && !selectedCompliant;
-  const baseMaxStep = selectedNotCompliant
-    ? 4
-    : selectedConfirmed
-      ? 6
-      : selectedCompliant
-        ? 5
-        : currentStep;
-  const maxStep = confirmedJump ? 6 : baseMaxStep;
+  // 六步门禁完全由服务端 active generation 的 workflow 计算。
+  // confirmedJump 只用于“确认成功后、workflow 尚未返回”的瞬间跳转。
+  const maxStep = confirmedJump ? Math.max(currentStep, 6) : currentStep;
 
   const rawStep = searchParams.get("step");
   const requestedStep = /^[1-6]$/.test(rawStep ?? "") ? Number(rawStep) : 0;
@@ -140,10 +136,8 @@ function ProductWizard() {
   const blockedParam = searchParams.get("blocked") === "1";
   const blockedNotice =
     blockedParam && workflow
-      ? selectedNotCompliant && maxStep === 4
-        ? `当前选中的文案版本未通过合规检查（${selectedScore ?? 0} 分），请回到第 4 步重新检查。`
-        : workflow.steps.find((step) => step.step === maxStep + 1)
-            ?.blocking_reason || "请先完成上一步流程。"
+      ? workflow.steps.find((step) => step.step === maxStep + 1)
+          ?.blocking_reason || "请先完成上一步流程。"
       : "";
 
   useEffect(() => {
@@ -169,19 +163,14 @@ function ProductWizard() {
     async (target: number) => {
       try {
         const nextWorkflow = await refresh();
-        const nextMax =
-          nextWorkflow.current_step >= 5 &&
-          (selectedScore ?? 100) < 100
-            ? 4
-            : nextWorkflow.current_step;
-        const nextStep = Math.min(target, nextMax);
+        const nextStep = Math.min(target, nextWorkflow.current_step);
         setBanner("");
         router.push(`/products/${id}?step=${nextStep}`, { scroll: false });
       } catch (err: unknown) {
         setBanner(err instanceof Error ? err.message : "流程状态刷新失败");
       }
     },
-    [id, refresh, router, selectedScore],
+    [id, refresh, router],
   );
 
   if (loading) {
@@ -270,9 +259,13 @@ function ProductWizard() {
                   }
                   setConfirmedJump(true);
                   router.push(`/products/${id}?step=6`, { scroll: false });
-                  refresh().catch(() => {
-                    /* 确认已成功；流程状态刷新失败不阻断进入套图 */
-                  });
+                  refresh()
+                    .then((nextWorkflow) => {
+                      if (nextWorkflow.current_step < 6) setConfirmedJump(false);
+                    })
+                    .catch(() => {
+                      /* 确认已成功；流程状态刷新失败不阻断进入套图 */
+                    });
                 }}
               />
             ) : (
@@ -306,9 +299,7 @@ function ProductWizard() {
             ) : lockedNext ? (
               <div className="mt-1 max-w-[460px]">
                 下一步「{lockedNext.title}」：
-                {selectedNotCompliant && lockedNext.step === 5
-                  ? "当前选中的文案版本未合规"
-                  : lockedNext.blocking_reason || "完成当前步骤后解锁"}
+                {lockedNext.blocking_reason || "完成当前步骤后解锁"}
               </div>
             ) : (
               <div className="mt-1">流程已完成，可导出素材包</div>

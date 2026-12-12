@@ -165,7 +165,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     Promise.all([getProduct(id), listGenerations(id)])
       .then(([nextProduct, generations]) => {
         if (cancelled) return;
-        const preferredId = getSelectedGenerationId(nextProduct.id);
+        const preferredId =
+          nextProduct.active_generation_id ??
+          getSelectedGenerationId(nextProduct.id);
         const nextGeneration =
           generations.find((item) => item.id === preferredId) ??
           generations[0] ??

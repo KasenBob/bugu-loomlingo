@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
 import {
@@ -11,6 +11,7 @@ import {
   generateListing,
   getProduct,
   listGenerations,
+  setActiveGeneration,
   type ComplianceResult,
   type Generation,
   type Product,
@@ -117,6 +118,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
   const [copied, setCopied] = useState(false);
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
   const [generateProgress, setGenerateProgress] = useState(0);
+  const syncedGenerationId = useRef<string | null>(null);
 
   const comboKey = `${platform}:${language}`;
   const generation = generations[comboKey] ?? null;
@@ -127,10 +129,13 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
       .then(([data, items]) => {
         if (cancelled) return;
         setProduct(data);
-        const selectedId = getSelectedGenerationId(id);
+        // 服务端 active 优先；sessionStorage 只在 active 尚未写入时兼容。
+        const selectedId =
+          data.active_generation_id ?? getSelectedGenerationId(id);
         const selected = selectedId
           ? items.find((item) => item.id === selectedId)
           : undefined;
+        syncedGenerationId.current = selected?.id ?? null;
         setGenerations(buildGenerationMap(items, selectedId));
         if (selected) {
           if (PLATFORMS.some((item) => item.id === selected.platform)) {
@@ -197,9 +202,25 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
 
   useEffect(() => {
     if (!generation) return;
-    setSelectedGenerationId(generation.product_id, generation.id);
-    onRefresh?.();
+    const target = generation;
     let cancelled = false;
+    setSelectedGenerationId(target.product_id, target.id);
+    if (syncedGenerationId.current !== target.id) {
+      syncedGenerationId.current = target.id;
+      setActionError("");
+      setActiveGeneration(target.product_id, target.id)
+        .then((updated) => {
+          if (cancelled) return;
+          setProduct(updated);
+          onRefresh?.();
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setActionError(
+            `切换当前版本失败：${err instanceof Error ? err.message : "请重试"}`,
+          );
+        });
+    }
     checkCompliance(generation.id)
       .then((result) => {
         if (!cancelled) setCompliance(result);
@@ -532,7 +553,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
                           </tr>
                         </thead>
                         <tbody>
-                          {content.size_chart.map((row) => (
+                          {(content.size_chart ?? []).map((row) => (
                             <tr className="border-b border-[#eef2f0]" key={row.size}>
                               <td className="px-2 py-1.5">{row.size}</td>
                               <td className="px-2 py-1.5">{row.underbust}</td>

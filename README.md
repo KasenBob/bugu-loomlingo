@@ -90,6 +90,20 @@ pnpm dev
 
 图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
 
+### 写接口鉴权
+
+所有会改变业务数据的内容写接口都必须登录，未登录返回 `401 {"detail":"请先登录"}`；角色不允许返回 `403 {"detail":"没有权限执行此操作"}`。
+
+| 操作 | 允许角色 |
+|---|---|
+| 上传、商品创建、图片增删/排序、识别/确认、属性/尺码、生成/批量生成、内容编辑/确认/合规/导出、active-generation | `admin`、`labeler` |
+| 删除商品 | 仅 `admin` |
+| 标注保存/提交/复核 | 沿用标注接口原有角色规则（复核仅 `reviewer`/`admin`） |
+
+登录使用 `POST /api/v1/auth/login`，返回 token 并写 HttpOnly cookie；脚本/外部客户端可传 `Authorization: Bearer <token>`。读接口（商品、workflow、图片、长图、套图 ZIP、评测、知识库检索等）保持公开，demo 展示不受影响。
+
+例外：`POST /api/v1/translate`、`POST /api/v1/translate/batch` 和 `POST /api/v1/generations/{id}/compliance/{rule_id}` 不落库，保持公开。前端内容写请求需携带登录态；此前未登录即可调用写接口的行为不再兼容。
+
 ## 样衣流程门禁
 
 上传样衣是严格顺序向导：上一步完成并保存后，才能进入下一步。状态全部从现有 `products`、`generations`、`product_images` 派生，不新增表，旧库无需迁移。

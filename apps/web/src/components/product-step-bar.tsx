@@ -12,6 +12,7 @@ type Props = {
 const STATUS_LABEL: Record<string, string> = {
   completed: "已完成",
   current: "进行中",
+  next: "下一步",
   locked: "待解锁",
 };
 
@@ -33,17 +34,20 @@ export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) 
           const reachable = item.step <= maxStep;
           const beyondMax = item.step > maxStep;
           const completed = !beyondMax && (item.completed || item.step < maxStep);
+          const isCurrent = !isActive && !completed && item.step === maxStep;
           const state = isActive
             ? "current"
-            : completed
-              ? "completed"
-              : "locked";
+            : isCurrent
+              ? "next"
+              : completed
+                ? "completed"
+                : "locked";
           return (
             <li className="min-w-0" key={item.step}>
               <button
                 aria-current={isActive ? "step" : undefined}
                 className={`flex w-full min-w-0 items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition disabled:cursor-not-allowed ${
-                  isActive
+                  isActive || isCurrent
                     ? "border-[#0f6b5c] bg-[#eaf4f0]"
                     : completed
                       ? "border-[#d9e2e0] bg-white hover:border-[#0f6b5c]"

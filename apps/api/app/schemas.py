@@ -32,7 +32,12 @@ class ProductOut(BaseModel):
     image_url: str | None
     status: str
     attributes: dict[str, Any]
+    active_generation_id: str | None = None
     created_at: datetime
+
+
+class ActiveGenerationUpdate(BaseModel):
+    generation_id: str | None = None
 
 
 class WorkflowStepOut(BaseModel):
@@ -51,6 +56,7 @@ class ProductWorkflowOut(BaseModel):
     current_step: int
     steps: list[WorkflowStepOut]
     latest_generation_id: str | None
+    active_generation_id: str | None
     generation_count: int
     compliance_score: int | None
     images_count: int
@@ -119,7 +125,10 @@ class ComplianceCheck(BaseModel):
 
 
 class ComplianceCommit(BaseModel):
-    checks: list[ComplianceCheck]
+    # Kept for the existing frontend contract, but never used as the verdict.
+    checks: list[ComplianceCheck] = Field(default_factory=list)
+    # Optional copy edit; the server recomputes compliance after applying it.
+    content: dict[str, Any] | None = None
 
 
 class ExportRequest(BaseModel):

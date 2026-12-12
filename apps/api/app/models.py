@@ -30,8 +30,20 @@ class Product(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
     attributes: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    active_generation_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "generations.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_products_active_generation_id",
+        ),
+        nullable=True,
+        index=True,
+    )
 
-    generations: Mapped[list["Generation"]] = relationship(back_populates="product")
+    generations: Mapped[list["Generation"]] = relationship(
+        back_populates="product", foreign_keys="Generation.product_id"
+    )
     images: Mapped[list["ProductImage"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductImage.sort_order"
     )
@@ -54,7 +66,9 @@ class Generation(Base):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    product: Mapped[Product] = relationship(back_populates="generations")
+    product: Mapped[Product] = relationship(
+        back_populates="generations", foreign_keys="Generation.product_id"
+    )
 
 
 class ProductImage(Base):

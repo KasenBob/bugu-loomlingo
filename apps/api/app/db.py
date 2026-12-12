@@ -32,10 +32,49 @@ def check_db() -> bool:
 def init_db() -> None:
     """Create the vector extension and tables for local development.
 
-    Production should use Alembic migrations instead of create_all.
+    Existing databases get the ``products.active_generation_id`` column and
+    its foreign key through the idempotent DDL below, because
+    ``create_all`` never alters an existing table. Production should still use
+    Alembic migrations for schema changes.
     """
     from app import models  # noqa: F401  (register models on Base.metadata)
 
     with engine.begin() as conn:
         conn.execute(text("create extension if not exists vector"))
+        # Add the column before create_all: a fresh database has no products
+        # table yet, while an existing one must already have the column when
+        # the ORM metadata is reconciled below.
+        conn.execute(
+            text(
+                "alter table if exists products "
+                "add column if not exists active_generation_id varchar(36)"
+            )
+        )
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "create index if not exists ix_products_active_generation_id "
+                "on products (active_generation_id)"
+            )
+        )
+        conn.execute(
+            text(
+                """
+                do $$
+                begin
+                  if not exists (
+                    select 1 from pg_constraint
+                    where conname = 'fk_products_active_generation_id'
+                      and conrelid = 'products'::regclass
+                  ) then
+                    alter table products
+                      add constraint fk_products_active_generation_id
+                      foreign key (active_generation_id)
+                      references generations (id)
+                      on delete set null;
+                  end if;
+                end $$;
+                """
+            )
+        )

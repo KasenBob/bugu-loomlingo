@@ -10,6 +10,7 @@ import {
   exportGeneration,
   generateImageSet,
   getProduct,
+  getToken,
   imageSetExportUrl,
   listGenerations,
   listProductImages,
@@ -55,6 +56,42 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function authHeaders(json = false): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (json) headers["Content-Type"] = "application/json";
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function errorFromResponse(res: Response, fallback: string) {
+  let message = fallback;
+  try {
+    const payload = (await res.json()) as { detail?: unknown };
+    const detail = payload.detail;
+    if (typeof detail === "string" && detail) message = detail;
+    else if (detail && typeof detail === "object" && "message" in detail) {
+      const value = (detail as { message?: unknown }).message;
+      if (typeof value === "string" && value) message = value;
+    }
+  } catch {
+    // keep fallback
+  }
+  return new ApiError(message, res.status);
+}
+
+function generationGate(generation: Generation | null) {
+  const score = generation?.compliance_score ?? null;
+  const ready =
+    Boolean(generation?.content_confirmed_at) && score !== null && score >= 100;
+  const message = !generation
+    ? "还没有生成文案，请先完成第 3 步。"
+    : !generation.content_confirmed_at
+      ? "当前文案版本尚未确认，请回到第 5 步确认文案后再生成套图/导出。"
+      : `当前文案版本合规分为 ${score ?? 0}，未达到 100 分，请回到第 4 步重新检查。`;
+  return { ready, message };
+}
+
 type StepProps = {
   onRefresh?: () => void;
   onBlocked?: (message: string) => void;
@@ -90,7 +127,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     ]);
     setProduct(nextProduct);
     setImages(nextImages);
-    const preferred = getSelectedGenerationId(id);
+    const preferred =
+      nextProduct.active_generation_id ?? getSelectedGenerationId(id);
     const target =
       generations.find((item) => item.id === preferred) ?? generations[0] ?? null;
     setGeneration(target);
@@ -110,7 +148,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         setProduct(nextProduct);
         setImages(nextImages);
         const corrected = readCorrected(id);
-        const preferred = getSelectedGenerationId(id) ?? corrected?.generationId ?? "";
+        const preferred =
+          nextProduct.active_generation_id ??
+          getSelectedGenerationId(id) ??
+          corrected?.generationId ??
+          "";
         const nextSelected =
           generations.find((item) => item.id === preferred) ?? generations[0] ?? null;
         if (nextSelected?.id) setSelectedGenerationId(id, nextSelected.id);
@@ -139,6 +181,10 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       setError("还没有生成文案，请先完成第 3 步。");
       return;
     }
+    if (!generationGate(active).ready) {
+      setError(generationGate(active).message);
+      return;
+    }
     setGenerating(true);
     setGenerateProgress(8);
     setError("");
@@ -155,7 +201,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       onRefresh?.();
       setNotice("已根据当前合规文案生成 5 张套图；可以继续插入或删除图片。");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
         onBlocked?.(err.message);
       }
       setError(err instanceof Error ? err.message : "生成套图失败");
@@ -245,6 +291,10 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       setError("还没有生成文案，请先完成第 3 步。");
       return;
     }
+    if (!generationGate(active).ready) {
+      setError(generationGate(active).message);
+      return;
+    }
     if (!images.length) {
       setError("还没有套图，请先生成或上传图片");
       return;
@@ -252,21 +302,18 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     setLonging(true);
     setError("");
     try {
-      const res = await fetch(longImageUrl(id));
-      if (!res.ok) {
-        let message = "生成长图失败";
-        try {
-          const body = (await res.json()) as { detail?: string };
-          if (body.detail) message = body.detail;
-        } catch {
-          // keep default
-        }
-        throw new Error(message);
-      }
+      const res = await fetch(longImageUrl(id), {
+        headers: authHeaders(),
+        credentials: "include",
+      });
+      if (!res.ok) throw await errorFromResponse(res, "生成长图失败");
       const blob = await res.blob();
       setLongPreview(URL.createObjectURL(blob));
       setNotice("已按当前顺序生成长图，可在下方预览和下载。");
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
+        onBlocked?.(err.message);
+      }
       setError(err instanceof Error ? err.message : "生成长图失败");
     } finally {
       setLonging(false);
@@ -275,13 +322,23 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   async function downloadSet() {
     if (downloadingSet) return;
+    if (!generationGate(generation).ready) {
+      setError(generationGate(generation).message);
+      return;
+    }
     setDownloadingSet(true);
     setError("");
     try {
-      const res = await fetch(imageSetExportUrl(id));
-      if (!res.ok) throw new Error("套图导出失败");
+      const res = await fetch(imageSetExportUrl(id), {
+        headers: authHeaders(),
+        credentials: "include",
+      });
+      if (!res.ok) throw await errorFromResponse(res, "套图导出失败");
       saveBlob(await res.blob(), `images-${product?.sku ?? id}.zip`);
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
+        onBlocked?.(err.message);
+      }
       setError(err instanceof Error ? err.message : "下载失败");
     } finally {
       setDownloadingSet(false);
@@ -295,6 +352,10 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       setError("还没有生成宣传内容，无法导出完整素材包");
       return;
     }
+    if (!generationGate(active).ready) {
+      setError(generationGate(active).message);
+      return;
+    }
     setExporting(true);
     setError("");
     try {
@@ -304,6 +365,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       const blob = await exportGeneration(active.id, content);
       saveBlob(blob, `bundle-${product?.sku ?? id}.zip`);
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
+        onBlocked?.(err.message);
+      }
       setError(err instanceof Error ? err.message : "导出失败");
     } finally {
       setExporting(false);
@@ -332,6 +396,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   const total = images.length + (product.image_url ? 1 : 0);
   const activeGeneration = generation;
+  const activeGate = generationGate(activeGeneration);
+  const activeReady = activeGate.ready;
+  const gateMessage = activeGate.message;
 
   return (
     <div className="text-[#1f2a2a]">
@@ -349,7 +416,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={downloadingSet || images.length === 0}
+                disabled={downloadingSet || images.length === 0 || !activeReady}
                 onClick={downloadSet}
                 type="button"
               >
@@ -357,7 +424,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-sm font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:opacity-60"
-                disabled={!images.length || longing}
+                disabled={!images.length || longing || !activeReady}
                 onClick={generateLong}
                 type="button"
               >
@@ -365,7 +432,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
-                disabled={!activeGeneration || exporting}
+                disabled={!activeGeneration || exporting || !activeReady}
                 onClick={downloadBundle}
                 type="button"
               >
@@ -397,6 +464,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           </div>
         </div>
 
+        {!activeReady && !error ? (
+          <div className="mb-4 rounded-lg border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-3 text-sm text-[#8a5a16]">
+            {gateMessage}
+          </div>
+        ) : null}
         {error ? (
           <div className="mb-4 rounded-lg border border-[#f1c7c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#b42318]">
             {error}
@@ -419,7 +491,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           </div>
           <button
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
-            disabled={!activeGeneration || generating}
+            disabled={!activeGeneration || generating || !activeReady}
             onClick={generate}
             type="button"
           >

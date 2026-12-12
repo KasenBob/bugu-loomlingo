@@ -20,6 +20,7 @@ from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
 from app.models import Annotation, Generation, Product, ProductImage, User
 from app.schemas import (
+    ActiveGenerationUpdate,
     AnnotationOut,
     AnnotationQueueItem,
     AnnotationReview,
@@ -73,7 +74,11 @@ from app.services.llm import CopyGenerationError, translate_text
 from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
-from app.services.workflow import build_product_workflow, generation_ready_error
+from app.services.workflow import (
+    build_product_workflow,
+    generation_ready_error,
+    resolve_active_generation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +88,11 @@ settings = get_settings()
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
+
+# Content operations are performed by admins and labelers. Reviewers only
+# review annotation submissions; read endpoints stay public for the demo.
+CONTENT_WRITE_ROLES = ("admin", "labeler")
+require_content_editor = require_roles(*CONTENT_WRITE_ROLES)
 
 
 def _validate_image(content: bytes) -> None:
@@ -132,7 +142,10 @@ def translate(payload: TranslateRequest) -> TranslateOut:
 
 
 @router.post("/uploads", response_model=UploadOut)
-async def upload_image(file: UploadFile = File(...)) -> UploadOut:
+async def upload_image(
+    file: UploadFile = File(...),
+    _user: User = Depends(require_content_editor),
+) -> UploadOut:
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
@@ -171,6 +184,7 @@ async def add_product_image(
     product_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> ProductImage:
     product = db.get(Product, product_id)
     if not product:
@@ -218,6 +232,7 @@ def delete_product_image(
     product_id: str,
     image_id: str,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Response:
     image = db.get(ProductImage, image_id)
     if not image or image.product_id != product_id:
@@ -239,23 +254,26 @@ def generate_image_set(
     product_id: str,
     payload: ImageSetRequest | None = None,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    requested = None
     if payload and payload.generation_id:
-        generation = db.get(Generation, payload.generation_id)
-        if not generation or generation.product_id != product_id:
+        requested = db.get(Generation, payload.generation_id)
+        if not requested or requested.product_id != product_id:
             raise HTTPException(status_code=404, detail="指定的文案不存在")
-    else:
-        generation = (
-            db.query(Generation)
-            .filter(Generation.product_id == product_id)
-            .order_by(Generation.created_at.desc())
-            .first()
-        )
-    if not generation:
+
+    active = resolve_active_generation(db, product)
+    if active is None:
         raise HTTPException(status_code=409, detail="请先生成宣传内容")
+    if requested is not None and requested.id != active.id:
+        raise HTTPException(
+            status_code=409,
+            detail="只能为当前文案版本生成套图，请先切换版本",
+        )
+    generation = active
     content = generation.content
     snapshot = Generation(
         id=generation.id,
@@ -269,9 +287,13 @@ def generate_image_set(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    # 套图只使用确认后的文案；合规是第 4 步的参考信息，不再作为闸门。
     if generation.content_confirmed_at is None:
         raise HTTPException(status_code=409, detail="请先确认对外文案")
+    if generation.compliance_score is None or generation.compliance_score < 100:
+        raise HTTPException(
+            status_code=409,
+            detail="当前文案未通过合规检查，请先完成第 4 步",
+        )
 
     # Serialize concurrent regenerations of the same product: otherwise two
     # requests can both keep their own generated rows and leave a duplicate set.
@@ -355,6 +377,7 @@ def reorder_product_images(
     product_id: str,
     payload: ImageOrderUpdate,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
     product = db.get(Product, product_id)
     if not product:
@@ -401,17 +424,14 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    generation = resolve_active_generation(db, product)
+    if generation is None or generation.content_confirmed_at is None:
+        raise HTTPException(status_code=409, detail="请先确认对外文案后再导出")
     images = (
         db.query(ProductImage)
         .filter(ProductImage.product_id == product_id)
         .order_by(ProductImage.sort_order, ProductImage.created_at)
         .all()
-    )
-    generation = (
-        db.query(Generation)
-        .filter(Generation.product_id == product_id)
-        .order_by(Generation.created_at.desc())
-        .first()
     )
     try:
         detail_png = build_ordered_long_image(product, images)
@@ -426,7 +446,11 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
 
 
 @router.post("/products", response_model=ProductOut, status_code=201)
-def create_product(payload: ProductCreate, db: Session = Depends(get_db)) -> Product:
+def create_product(
+    payload: ProductCreate,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
+) -> Product:
     sku = payload.sku or f"PN-{datetime.now():%Y%m%d}-{uuid4().hex[:4].upper()}"
     product = Product(
         id=str(uuid4()),
@@ -470,11 +494,34 @@ def get_product_workflow(
     return build_product_workflow(db, product)
 
 
+@router.patch("/products/{product_id}/active-generation", response_model=ProductOut)
+def set_active_generation(
+    product_id: str,
+    payload: ActiveGenerationUpdate,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
+) -> Product:
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    if payload.generation_id is None:
+        product.active_generation_id = None
+    else:
+        generation = db.get(Generation, payload.generation_id)
+        if not generation or generation.product_id != product_id:
+            raise HTTPException(status_code=404, detail="指定的文案不存在")
+        product.active_generation_id = generation.id
+    db.commit()
+    db.refresh(product)
+    return product
+
+
 @router.patch("/products/{product_id}/attributes", response_model=ProductOut)
 def update_product_attribute(
     product_id: str,
     payload: AttributeUpdate,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Product:
     product = db.get(Product, product_id)
     if not product:
@@ -531,6 +578,7 @@ def update_size_chart(
     product_id: str,
     payload: SizeChartUpdate,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Product:
     product = db.get(Product, product_id)
     if not product:
@@ -548,6 +596,7 @@ def update_size_chart(
 def confirm_product_attributes(
     product_id: str,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Product:
     product = db.get(Product, product_id)
     if not product:
@@ -618,7 +667,11 @@ def delete_product(
 
 
 @router.post("/products/{product_id}/recognize", response_model=ProductOut)
-def recognize_product(product_id: str, db: Session = Depends(get_db)) -> Product:
+def recognize_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
+) -> Product:
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -677,21 +730,26 @@ def _create_chinese_original(
     platform: str,
     variant: str,
 ) -> Generation:
-    """Keep one fresh Chinese original for every generated platform/variant."""
-    old = (
+    """Refresh the Chinese original without destroying confirmed history.
+
+    Unconfirmed old rows are superseded by the fresh snapshot (there should be
+    at most one current row). A confirmed row is an explicit human decision and
+    must survive later foreign-language regenerations.
+    """
+    fresh = _create_generation(db, product, platform, "zh", variant)
+    superseded = (
         db.query(Generation)
         .filter(
             Generation.product_id == product.id,
             Generation.platform == platform,
             Generation.language == "zh",
             Generation.variant == variant,
+            Generation.id != fresh.id,
+            Generation.content_confirmed_at.is_(None),
         )
-        .order_by(Generation.created_at.desc())
-        .first()
+        .delete(synchronize_session=False)
     )
-    fresh = _create_generation(db, product, platform, "zh", variant)
-    if old and old.id != fresh.id:
-        db.delete(old)
+    if superseded:
         db.commit()
     return fresh
 
@@ -705,6 +763,7 @@ def generate_listing(
     product_id: str,
     payload: GenerateRequest,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Generation:
     product = db.get(Product, product_id)
     if not product:
@@ -730,6 +789,7 @@ def generate_batch(
     product_id: str,
     payload: BatchGenerateRequest,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> BatchGenerationOut:
     product = db.get(Product, product_id)
     if not product:
@@ -738,11 +798,33 @@ def generate_batch(
     if reason:
         raise HTTPException(status_code=409, detail=reason)
 
+    platforms = ("tiktok", "shopee", "lazada")
     combos = [
         (platform, language)
-        for platform in ("tiktok", "shopee", "lazada")
-        for language in ("en", "id", "th", "zh")
+        for platform in platforms
+        for language in ("en", "id", "th")
     ]
+
+    # Batch generation is the non-Chinese path, so create the shared Chinese
+    # reference once per platform instead of once per foreign language. Doing
+    # this before the worker pool also avoids concurrent workers replacing and
+    # re-inserting the same zh row.
+    ids: list[str] = []
+    errors: list[BatchGenerationError] = []
+    for platform in platforms:
+        try:
+            zh = _create_chinese_original(db, product, platform, "stable")
+            ids.append(zh.id)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Batch Chinese original generation failed")
+            db.rollback()
+            errors.append(
+                BatchGenerationError(
+                    platform=platform,
+                    language="zh",
+                    message=str(exc) or "生成失败",
+                )
+            )
 
     def work(platform: str, language: str) -> str:
         worker_db = SessionLocal()
@@ -771,8 +853,6 @@ def generate_batch(
         finally:
             worker_db.close()
 
-    ids: list[str] = []
-    errors: list[BatchGenerationError] = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {
             pool.submit(work, platform, language): (platform, language)
@@ -849,6 +929,7 @@ def update_generation_content(
     payload: ContentUpdate,
     recheck: bool = True,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Generation:
     generation = db.get(Generation, generation_id)
     if not generation:
@@ -867,10 +948,20 @@ def update_generation_content(
 def confirm_generation_content(
     generation_id: str,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Generation:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
+    product = db.get(Product, generation.product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    active = resolve_active_generation(db, product)
+    if active is None or active.id != generation.id:
+        raise HTTPException(
+            status_code=409,
+            detail="只能确认当前文案版本，请先切换版本",
+        )
     if generation.original_content is None:
         generation.original_content = generation.content
     generation.content_confirmed_at = func.now()
@@ -883,6 +974,7 @@ def confirm_generation_content(
 def check_generation(
     generation_id: str,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
@@ -900,30 +992,23 @@ def commit_generation_compliance(
     generation_id: str,
     payload: ComplianceCommit,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> dict:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
-    expected = {item["rule_id"] for item in RULE_SPECS}
-    received = {item.rule_id for item in payload.checks}
-    if received != expected:
-        raise HTTPException(status_code=422, detail="合规检查项不完整，请重新检查")
-    counts = {"pass": 0, "warn": 0, "high": 0}
-    for item in payload.checks:
-        counts[item.level] += 1
-    score = max(0, 100 - counts["warn"] * 6 - counts["high"] * 15)
-    generation.compliance_score = score
+    if payload.content is not None and payload.content != generation.content:
+        generation.content = payload.content
+        generation.content_confirmed_at = None
+        generation.compliance_score = None
+    # Never score the client-supplied checks. They are retained only for the
+    # existing frontend payload shape; the verdict is always recomputed from
+    # the persisted copy using the same service as the standalone check API.
+    result = assess_compliance(generation)
+    generation.compliance_score = result["score"]
     db.commit()
     db.refresh(generation)
-    return {
-        "generation_id": generation.id,
-        "score": score,
-        "export_allowed": counts["warn"] == 0 and counts["high"] == 0,
-        "counts": counts,
-        "checks": payload.checks,
-        "rules_version": RULES_VERSION,
-        "checked_at": datetime.now(UTC),
-    }
+    return result
 
 
 @router.post("/generations/{generation_id}/compliance/{rule_id}", response_model=ComplianceCheck)
@@ -945,10 +1030,13 @@ def export_generation(
     generation_id: str,
     payload: ExportRequest | None = None,
     db: Session = Depends(get_db),
+    _user: User = Depends(require_content_editor),
 ) -> Response:
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
+    if generation.content_confirmed_at is None:
+        raise HTTPException(status_code=409, detail="请先确认对外文案后再导出")
     product = generation.product
     content = payload.content if payload and payload.content else generation.content
     snapshot = Generation(
