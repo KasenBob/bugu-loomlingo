@@ -562,6 +562,45 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           </div>
         ) : null}
 
+        <div className="mb-5 rounded-xl border border-[#d9e2e0] bg-white px-5 py-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-medium text-[#1f2a2a]">
+                <span className="rounded-full bg-[#fbf3e4] px-2 py-0.5 text-[10px] font-semibold text-[#8a5a16]">
+                  AI 场景背景
+                </span>
+                真实样衣 + 生成背景
+              </div>
+              <p className="mt-1 text-xs leading-5 text-[#8a9a9a]">
+                保持样衣主体不变，只替换背景；生成后需人工复核，确认商品结构、蕾丝和肩带未被改动。
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-2 text-xs text-[#1f2a2a] outline-none focus:border-[#0f6b5c]"
+                onChange={(event) => setBgScene(event.target.value as typeof bgScene)}
+                value={bgScene}
+              >
+                <option value="home">居家</option>
+                <option value="commute">通勤</option>
+                <option value="resort">度假</option>
+                <option value="studio">棚拍</option>
+              </select>
+              <button
+                className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-xs font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!activeGeneration || bgBusy || !activeReady}
+                onClick={makeBackground}
+                type="button"
+              >
+                {bgBusy ? "生成中…" : "生成背景图"}
+              </button>
+            </div>
+          </div>
+          <p className="mt-2 text-[10px] text-[#8a9a9a]">
+            单次生成 1 张，计入单款 20 张上限；模型只改背景，商品结构仍需人工复核。
+          </p>
+        </div>
+
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9e2e0] bg-white px-5 py-4">
           <div>
             <div className="text-sm font-medium text-[#1f2a2a]">
