@@ -1,5 +1,27 @@
 "use client";
 
+/**
+ * 样衣六步向导（/products/[id]）—— 前端最核心的编排页
+ *
+ * 位置：所有产品步骤组件的容器；工作台/列表/我的记录最终都指向这里。
+ * 输入：路由参数 id；?step= 指定想看的步骤；?blocked=1 表示曾被门禁拦截。
+ * 输出：按 activeStep 渲染识别/内容工厂/合规/文案确认/套图组件；
+ *       顶部步骤条 + 底部上一步/下一步。
+ * 依赖：useParams、useSearchParams、Suspense、getProduct/getProductWorkflow/
+ *       listGenerations、五个步骤组件、selected-generation。
+ * 阅读顺序：
+ *   1) refresh 与首次加载 effect（三份数据一起拉）；
+ *   2) maxStep / requestedStep / activeStep 的门禁计算；
+ *   3) goTo 与 handleAdvance 的跳转差异；
+ *   4) 底部按钮如何把“下一步”委托给子组件（ref）。
+ *
+ * 坑 1：useSearchParams 在 Next 16 预渲染时必须处于 Suspense 内，
+ *       所以默认导出用 Suspense 包住 ProductWizard。
+ * 坑 2：服务端 active_generation_id 是唯一事实来源；sessionStorage 只是兼容回退。
+ * 坑 3：确认文案成功后 workflow 还没刷新，用 confirmedJump 临时放开第 6 步，
+ *       否则会出现“确认成功却被门禁弹回第 5 步”的闪烁。
+ */
+
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
@@ -27,6 +49,7 @@ import {
   setSelectedGenerationId as saveSelectedGenerationId,
 } from "@/lib/selected-generation";
 
+// 仅用于服务端 steps 缺少标题时的兜底文案；正常应以 workflow.steps 为准。
 const STEP_TITLES = [
   "识别属性",
   "确认属性",
@@ -56,6 +79,10 @@ function ProductWizard() {
   const confirmRef = useRef<CopyConfirmHandle | null>(null);
   const recognizeRef = useRef<RecognizeAttributesHandle | null>(null);
 
+  // 三份数据必须一起刷新：product（标题/图片）、workflow（门禁）、generations（文案版本）。
+  // 用 Promise.all 保证它们来自同一时刻，避免门禁与列表短暂不一致。
+  // 注意：刷新 workflow 时如果还没到第 6 步，要撤销 confirmedJump，
+  // 否则用户后退后第 6 步仍然显示为解锁。
   const refresh = useCallback(async () => {
     const [nextProduct, nextWorkflow, nextGenerations] = await Promise.all([
       getProduct(id),
@@ -72,6 +99,10 @@ function ProductWizard() {
     return nextWorkflow;
   }, [id]);
 
+  // 首次加载：与 refresh 逻辑相同，但多了一个 active 标记。
+  // 之所以不直接调用 refresh，是因为这里要自己控制 loading/错误态，
+  // 而 refresh 被底部“重新加载”和步骤回调复用，失败时走 banner 而不是整页错误。
+  // 依赖只有 id：切换样衣时重新拉全部数据。
   useEffect(() => {
     let active = true;
     Promise.all([getProduct(id), getProductWorkflow(id), listGenerations(id)])
@@ -113,8 +144,8 @@ function ProductWizard() {
   );
 
   const latestGenerationId = workflow?.latest_generation_id ?? null;
-  // 服务端 active generation 是唯一事实来源：刷新/换设备/换用户都按它恢复，
-  // sessionStorage 只作为尚未写入 active 时的兼容回退。
+  // 选择优先级：服务端 active_generation_id > sessionStorage > 最新一条。
+  // 服务端字段能跨设备/刷新恢复；sessionStorage 只覆盖“刚生成但还没设为 active”的瞬间。
   const activeGenerationId = workflow?.active_generation_id ?? null;
   const effectiveSelectedId =
     activeGenerationId ?? selectedGenerationId ?? latestGenerationId;
@@ -124,15 +155,23 @@ function ProductWizard() {
     null;
 
   const currentStep = workflow?.current_step ?? 1;
-  // 六步门禁完全由服务端 active generation 的 workflow 计算。
-  // confirmedJump 只用于“确认成功后、workflow 尚未返回”的瞬间跳转。
+  // 门禁的唯一来源是 workflow.current_step（服务端算好的）。
+  // confirmedJump 是“确认接口已成功、workflow 还没返回”的乐观补丁：
+  // 只在确认回调里置 true，刷新到 current_step>=6 后自动失效。
   const maxStep = confirmedJump ? Math.max(currentStep, 6) : currentStep;
 
+  // 只接受 1–6 的整数；非法/缺省用 0 表示“没指定”。
+  // 不能直接把字符串转 Number 后使用：""、null、越界值都要过滤。
   const rawStep = searchParams.get("step");
   const requestedStep = /^[1-6]$/.test(rawStep ?? "") ? Number(rawStep) : 0;
+  // 用户想看的步骤必须落在 [1, maxStep] 内：
+  // 想跳第 6 步但只解锁到第 3 步时，实际停留第 3 步。
+  // 这样即使用户手改 URL，也无法绕过门禁渲染后面步骤。
   const activeStep =
     requestedStep >= 1 && requestedStep <= maxStep ? requestedStep : maxStep;
 
+  // ?blocked=1 时显示“下一步为什么锁着”：从 workflow.steps 里找 maxStep+1 的
+  // blocking_reason（例如“合规通过后解锁”），比一句笼统的“请先完成上一步”更有指导性。
   const blockedParam = searchParams.get("blocked") === "1";
   const blockedNotice =
     blockedParam && workflow
@@ -140,6 +179,8 @@ function ProductWizard() {
           ?.blocking_reason || "请先完成上一步流程。"
       : "";
 
+  // URL 纠正：如果 ?step= 超过当前 maxStep，用 replace 改写成合法值并带上 blocked=1。
+  // 用 replace 而不是 push，避免用户点“返回”又被重定向回来，形成历史死循环。
   useEffect(() => {
     if (!workflow) return;
     if (requestedStep >= 1 && requestedStep > maxStep) {
@@ -149,6 +190,9 @@ function ProductWizard() {
     }
   }, [id, maxStep, requestedStep, router, workflow]);
 
+  // 步骤条/上一步的跳转：先 clamp 到 [1, maxStep]。
+  // 往后退时清 confirmedJump，保证第 6 步重新受服务端门禁约束。
+  // push 会留下历史记录，用户可以用浏览器返回在步骤间来回。
   const goTo = useCallback(
     (step: number) => {
       const target = Math.min(Math.max(1, step), maxStep);
@@ -159,6 +203,9 @@ function ProductWizard() {
     [id, maxStep, router],
   );
 
+  // 子组件完成后调用：先刷新 workflow，再按“目标步骤”和“服务端实际步骤”取较小值跳转。
+  // 为什么要重新读服务端？因为组件本地的成功状态可能早于后端事务提交；
+  // 以服务端 current_step 为准，避免跳到一个其实还没解锁的步骤。
   const handleAdvance = useCallback(
     async (target: number) => {
       try {
@@ -202,10 +249,15 @@ function ProductWizard() {
     );
   }
 
+  // nextStep 只在“当前步骤之后还有已解锁步骤”时存在；
+  // 没有 nextStep 但仍有 lockedNext，说明下一步被门禁挡住（按钮显示“待解锁”）。
   const nextStep =
     activeStep < maxStep
       ? workflow.steps.find((item) => item.step === activeStep + 1) ?? null
       : null;
+  // 第 2 步（确认属性）与第 5 步（文案确认）的“下一步”不是简单 goTo，
+  // 而是要调用子组件暴露的 ref.confirm()，让子组件先校验/保存，再回调 onAdvance。
+  // 其余步骤的下一步只是切换视图。
   const isCopyConfirmStep = activeStep === 5;
   const isRecognizeStep = activeStep === 2;
   const lockedNext =
@@ -237,7 +289,12 @@ function ProductWizard() {
         ) : null}
 
         <div className="mt-6">
+        {/* 步骤 → 组件的映射：
+                    1–2 共用 RecognizeAttributesStep（phase 区分“上传/识别”与“确认属性”）；
+                    3 内容工厂、4 合规、5 文案确认、6 套图导出。
+                    注意第 5 步如果还没有 generation，会显示提示而不是渲染组件。 */}
         {activeStep <= 2 ? (
+            /* 第 1–2 步：识别（phase=1）/ 确认属性（phase=2），同一个组件复用 */
             <RecognizeAttributesStep
               ref={recognizeRef}
               onAdvance={handleAdvance}
@@ -245,10 +302,13 @@ function ProductWizard() {
               phase={activeStep === 1 ? 1 : 2}
             />
           ) : activeStep === 3 ? (
+            /* 第 3 步：内容工厂（生成/切换文案版本） */
             <StudioStep onBlocked={handleBlocked} onRefresh={handleRefresh} />
           ) : activeStep === 4 ? (
+            /* 第 4 步：合规检查与修正 */
             <ComplianceStep onBlocked={handleBlocked} onRefresh={handleRefresh} />
           ) : activeStep === 5 ? (
+            /* 第 5 步：文案确认；还没有 generation 时只显示提示，不渲染组件 */
             selectedGeneration ? (
               <CopyConfirmStep
                 ref={confirmRef}
@@ -276,6 +336,7 @@ function ProductWizard() {
               </div>
             )
           ) : (
+            /* 第 6 步：套图与导出 */
             <GalleryStep onBlocked={handleBlocked} onRefresh={handleRefresh} />
           )}
         </div>
@@ -352,6 +413,12 @@ function WizardFallback() {
   );
 }
 
+/**
+ * 向导页入口（默认导出）：只做 Suspense 包裹，真正的逻辑在 WizardPage。
+ * useSearchParams 会让页面在预渲染时变成动态的，Next 16 要求它处于 Suspense 边界内，
+ * 否则 build 报 “useSearchParams() should be wrapped in a suspense boundary”；
+ * 开发模式往往不报错，学生很容易到 pnpm build 才发现。
+ */
 export default function Page() {
   return (
     <Suspense fallback={<WizardFallback />}>

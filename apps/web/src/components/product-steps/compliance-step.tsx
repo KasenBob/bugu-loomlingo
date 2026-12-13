@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 向导第 4 步：合规检查与修正
+ *
+ * 位置：products/[id]/page.tsx 的 step===4 渲染；同时是第 5 步“确认文案”的数据来源。
+ * 输入：onRefresh（合规通过后刷新父页面流程）、onBlocked（401/409 等阻断提示）。
+ * 输出：把修正后的文案写回 generation，并调用 commitCompliance 推进后端合规状态。
+ * 依赖：lib/api 的 checkCompliance / checkComplianceItem / commitCompliance / suggestComplianceFix /
+ *       saveGenerationContent / translateText / exportGeneration；lib/selected-generation 记录当前版本。
+ * 阅读顺序：状态与 ref → 加载 effect → 自动合规检查 effect → 规则修正函数 → 导出 → 渲染。
+ *
+ * 关键设计：
+ * - 合规分与 export_allowed 由后端计算，前端只展示；但每条规则的修正会走“只复检本项”来省 token。
+ * - 切换文案版本会触发整篇重新检查；修正后则用 skipNextCheck 跳过整篇检查，避免覆盖刚合并的结果。
+ * - 修正内容允许中文输入，保存前翻译为目标语言，避免运营被迫写英文。
+ */
+
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -27,6 +43,7 @@ import {
   setSelectedGenerationId,
 } from "@/lib/selected-generation";
 
+// 三种规则等级的配色与中文标签；key 必须与后端 ComplianceCheck.level 对齐。
 const LEVEL_STYLE: Record<
   ComplianceCheck["level"],
   { dot: string; badge: string; label: string }
@@ -48,6 +65,8 @@ const LEVEL_STYLE: Record<
   },
 };
 
+// 深拷贝：后续修正会直接改对象字段，不能污染 React state 里的原对象。
+// structuredClone 在旧浏览器/部分环境不可用，JSON 往返对纯文本结构足够。
 function cloneContent(content: GenerationContent): GenerationContent {
   return JSON.parse(JSON.stringify(content)) as GenerationContent;
 }
@@ -71,6 +90,10 @@ function productFabric(product: Product | null): string | null {
   return null;
 }
 
+// 成分修正的默认值策略：
+// 1) 优先用商品属性里的面料（中文纤维名转英文，且必须含百分比）；
+// 2) 否则用当前文案里的 fabric（同样要求百分比）；
+// 3) 都没有时给一个明确的示例值，保证用户能直接改。
 function fabricForFix(
   product: Product | null,
   current: GenerationContent,
@@ -86,15 +109,24 @@ function fabricForFix(
   return "Nylon 82% / Spandex 18%";
 }
 
+/**
+ * 向导第 4 步的 props。
+ * - onRefresh：合规检查/修正提交后同步父页面 workflow 与门禁。
+ * - onBlocked：401/409（如上游属性未确认）时由父页面统一提示。
+ */
 type StepProps = {
   onRefresh?: () => void;
   onBlocked?: (message: string) => void;
 };
 
+// 视图主体。注意：本组件不直接决定“能否进入下一步”，
+// 门禁由后端 workflow 计算，父页面每次 onRefresh 后重新拉取。
 function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   const params = useParams<{ id: string }>();
   const id = params.id;
 
+  // 这一组 state 覆盖：产品、当前文案版本、可编辑副本、合规结果、
+  // 两个模态框（成分修正 / 任意规则修正）以及各自的错误与建议加载状态。
   const [product, setProduct] = useState<Product | null>(null);
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [content, setContent] = useState<GenerationContent | null>(null);
@@ -119,6 +151,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 假进度：合规检查是同步接口，前端按阶段文案推进到 88%，
+  // 真正完成时由 finishProgress 补到 100% 并延迟 500ms 收起。
+  // checkTimers/checkHideTimer 都存 ref，组件卸载或重新开始时要全部清掉，防止旧定时器串台。
   function startProgress(stage: string) {
     clearCheckTimers();
     setChecking(true);
@@ -140,6 +175,8 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     ];
   }
 
+  // 收尾：清掉阶段定时器 → 100% → 500ms 后隐藏进度条。
+  // 若期间又开始了新的检查，clearCheckTimers 会先清掉这个隐藏定时器。
   function finishProgress() {
     clearCheckTimers();
     setCheckProgress(100);
@@ -165,6 +202,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
 
   useEffect(() => {
     let cancelled = false;
+    // 首次加载：产品与文案列表并发。
+    // 选择当前版本的优先级：服务端 active_generation_id > sessionStorage 记录 > 列表第一条。
+    // 选定后写回 sessionStorage，保证第 5 步/套图页看到同一版本。
     Promise.all([getProduct(id), listGenerations(id)])
       .then(([nextProduct, generations]) => {
         if (cancelled) return;
@@ -196,6 +236,11 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   }, [id]);
 
   useEffect(() => {
+    // 自动整篇检查：generation 变化（切换版本/首次加载）时触发。
+    // 两个细节：
+    // - skipNextCheck：修正单条规则后我们已经手动合并了结果，不应再整篇覆盖；
+    // - cancelled + timers 清理：切换版本时旧请求的结果不能写进新版本的状态。
+    // 409 通常表示上游门禁未满足（如未确认属性），通过 onBlocked 让父页面提示。
     if (!generation) return;
     if (skipNextCheck.current) {
       skipNextCheck.current = false;
@@ -259,6 +304,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     };
   }, [generation, onRefresh, onBlocked]);
 
+  // 展示用派生值；未检查完成时用 0/— 占位，避免闪出错误数字。
   const activeChecks = compliance?.checks ?? [];
   const warnings = compliance?.counts.warn ?? 0;
   const highs = compliance?.counts.high ?? 0;
@@ -267,6 +313,10 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   const displayCount = compliance ? activeChecks.length : "—";
   const exportAllowed = compliance?.export_allowed ?? false;
 
+  // 自动保存修正后的文案：
+  // - 仅在 export_allowed（全部通过）时写 sessionStorage 与服务端，避免保存半成品；
+  // - savedContentRef 记录已保存的 generationId，防止每次渲染重复 PATCH；
+  // - sessionStorage 供第 6 步套图页读取“合规修正后的正文”，服务端保存失败时清除标记以便重试。
   const savedContentRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -283,6 +333,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   }, [content, exportAllowed, generation, product]);
   const pending = warnings + highs;
 
+  // 单条规则复检后，把它合并回整篇结果：
+  // counts 重新统计，score 用固定公式（warn 扣 6、high 扣 15），
+  // export_allowed 只有在 warn/high 都为 0 时才为 true —— 与后端规则保持一致。
   function mergeCheck(prev: ComplianceResult, updated: ComplianceCheck): ComplianceResult {
     const checks = prev.checks.map((item) =>
       item.rule_id === updated.rule_id ? updated : item,
@@ -304,8 +357,12 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     };
   }
 
+  // 判断文本是否含中文：只有“目标语言不是中文 + 输入是中文”时才需要翻译，
+  // 否则直接把原文写回，省一次模型调用。
   const CHINESE = /[\u4e00-\u9fff]/;
 
+  // 每条规则的确定性兜底文案：AI 建议失败时仍有一个可编辑的起点。
+  // rule_id 与后端规则一一对应；没匹配到就返回空串，让用户自己写。
   function defaultFixText(check: ComplianceCheck) {
     return check.rule_id === "SIZE_CHART"
       ? "亚洲尺码，购买前请测量下胸围和上胸围。"
@@ -320,6 +377,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               : "";
   }
 
+  // 打开修正框时先展示兜底文案，再异步请求 AI 建议覆盖。
+  // 用 rule_id 校验回填对象仍是当前规则，防止用户快速切换规则时建议串台。
+  // 建议失败静默保留兜底文案 —— 运营仍可手改，不阻塞流程。
   async function openFixDialog(check: ComplianceCheck) {
     if (!generation) return;
     setFixDialogError(null);
@@ -344,6 +404,8 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 中文→目标语言翻译；非中文或目标就是中文时短路。
+  // 返回 trim 后的文本，调用方负责把它写进 content。
   async function toTargetLanguage(text: string) {
     if (!generation || !text.trim()) return text.trim();
     if (generation.language === "zh" || !CHINESE.test(text)) return text.trim();
@@ -396,6 +458,11 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     next.bullets = next.bullets.map(clean);
   }
 
+  // 把“用户填写的修正”应用到整篇文案：
+  // - 功效类：把 lift/push-up/聚拢 等绝对化措辞换成保守表达；
+  // - 绝对化用语：best seller/no.1/100% 替换；
+  // - 促销类：去掉 last chance/30% off；
+  // 最后把翻译后的修正文本追加到 description，确保修正内容真的进入正文。
   function applyRuleFix(
     current: GenerationContent,
     check: ComplianceCheck,
@@ -409,6 +476,14 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     return next;
   }
 
+  // 单条规则修正的完整链路（顺序不能乱）：
+  // 1) 翻译用户输入；
+  // 2) saveGenerationContent(..., false) 保存但不重新触发合规；
+  // 3) skipNextCheck=true 阻止上面的自动检查覆盖；
+  // 4) checkComplianceItem 只复检本项；
+  // 5) mergeCheck 合并 + commitCompliance 落库；
+  // 6) onRefresh 让父页面更新 workflow。
+  // 若复检仍未通过，保留弹窗并提示具体原因，用户可继续改。
   async function saveFixDialog() {
     if (!fixDialog || !generation || !content) return;
     const raw = fixDialog.text.trim();
@@ -455,6 +530,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 成分/洗护专用弹窗：默认值来自商品属性或当前文案，AI 建议失败时保留默认值。
   async function openCompositionFix() {
     if (!content || !generation) return;
     setCompositionError(null);
@@ -487,6 +563,10 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 成分修正与单条规则类似，但多两步校验：
+  // - 成分必须含百分比（\d+%）；
+  // - 洗护不能为空；
+  // 通过后才保存 → 只复检 COMPOSITION → 合并提交。
   async function saveCompositionFix() {
     if (!compositionEditor || !generation || !content) return;
     setSavingFix(true);
@@ -540,6 +620,8 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 手动“重新检查”：整篇重跑，成功后替换 compliance；
+  // 409 交给 onBlocked，失败时保留旧结果并显示错误（checkFailed 控制“重试检查”按钮）。
   async function recheck() {
     if (!generation || checking) return;
     setError("");
@@ -559,6 +641,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 导出 ZIP：exportGeneration 返回 Blob，
+  // 用临时 <a download> 触发浏览器下载；URL.revokeObjectURL 必须在下发后调用，否则内存泄漏。
+  // 注意不能直接 window.open，因为需要带 Authorization 头。
   async function downloadExport() {
     if (!generation || !content) return;
     setDownloading(true);
@@ -1073,6 +1158,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   );
 }
 
+// Suspense 占位：ComplianceView 内用 useParams，Next.js 要求这类客户端组件被 Suspense 包裹。
 function ComplianceFallback() {
   return (
     <div className="text-[#1f2a2a]">
@@ -1083,6 +1169,10 @@ function ComplianceFallback() {
   );
 }
 
+/**
+ * 向导第 4 步：合规检查与修正（默认导出）。
+ * 外层 Suspense 包住使用 useParams 的 ComplianceView，满足 Next 16 的构建约束。
+ */
 export default function ComplianceStep(props: StepProps) {
   return (
     <Suspense fallback={<ComplianceFallback />}>

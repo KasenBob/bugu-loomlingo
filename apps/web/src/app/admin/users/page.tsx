@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 用户管理页（/admin/users）
+ *
+ * 位置：仅管理员可见（SiteHeader 会额外显示“用户”入口）。
+ * 输入：无路由参数；用户列表来自 /api/v1/users。
+ * 输出：新建账号、改角色、启停用、重置密码、删除。
+ * 依赖：useAuth（isAdmin）、createUser/listUsers/updateUser/deleteUser。
+ * 阅读顺序：先看 reload 与 effect，再看五个操作函数，
+ *           最后看 loading / 非管理员 / 正常三种渲染。
+ *
+ * 坑：前端的 isAdmin 只决定“显不显示”，接口鉴权必须由后端再次校验；
+ *     管理员不能改自己的角色/停用/删除自己，否则容易把自己锁在系统外。
+ */
+
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -21,6 +35,10 @@ const ROLE_LABEL: Record<Role, string> = {
   user: "普通用户",
 };
 
+/**
+ * 管理员用户管理页：列表、创建、改角色/显示名、启停与删除。
+ * 仅 isAdmin 可见；所有写操作仍需后端再次校验角色（前端可被绕过）。
+ */
 export default function AdminUsersPage() {
   const { user, isAdmin, loading } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
@@ -33,6 +51,8 @@ export default function AdminUsersPage() {
     role: "labeler" as Role,
   });
 
+  // 所有写操作成功后都重新拉列表，而不是在本地数组里手改：
+  // 后端可能同时调整了 is_active、更新时间等字段，重拉最不容易出现“界面与库不一致”。
   const reload = useCallback(async () => {
     try {
       setUsers(await listUsers());
@@ -42,6 +62,8 @@ export default function AdminUsersPage() {
     }
   }, []);
 
+  // 用 setTimeout(0) 把首次加载推迟到宏任务，避免 effect 同步 setState
+  // 引起的额外渲染；卸载时清定时器。isAdmin 变化（登录/退出）会重新触发。
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (isAdmin) void reload();
@@ -49,6 +71,8 @@ export default function AdminUsersPage() {
     return () => window.clearTimeout(timer);
   }, [isAdmin, reload]);
 
+  // 表单提交：先 busy 防重复点击 -> 创建 -> 清空表单 -> 重拉列表。
+  // 失败时保留用户已填内容，只显示错误，避免白填一遍。
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -64,6 +88,7 @@ export default function AdminUsersPage() {
     }
   }
 
+  // 不允许修改自己的角色：否则管理员可能把自己降级，瞬间失去管理入口。
   async function changeRole(target: User, role: Role) {
     if (target.id === user?.id) return;
     setBusy(true);
@@ -90,6 +115,9 @@ export default function AdminUsersPage() {
     }
   }
 
+  // 二次确认里明确写出“有业务记录的用户不能删除”，
+  // 这是后端约束的前置提示，减少用户点完才看到报错。
+  // 自己不能删自己，理由同 changeRole。
   async function removeUser(target: User) {
     if (target.id === user?.id) return;
     if (!window.confirm(`删除用户「${target.display_name}」？有业务记录的用户不能删除。`)) {
@@ -130,6 +158,8 @@ export default function AdminUsersPage() {
     );
   }
 
+  // 前端权限兜底：直接输入 /admin/users 也要被挡住。
+  // 再次强调：这只是 UX 层，真正的 403 必须由后端返回。
   if (!user || !isAdmin) {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">

@@ -1,3 +1,15 @@
+"""导出 ZIP：把文案、尺码表、合规报告、图片和上传指南打成可直接上传的包。
+
+【输入】generation + product，可选的 images 列表与已生成的详情页 PNG。
+【输出】(zip 字节流, 文件名)，文件名含 SKU/平台/语言/版本，便于卖家区分版本。
+【外部 API】无；全程本地组装，不依赖网络。
+【失败回退】主图缺失 → 跳过合成场景图；详情页生成失败（OSError/ValueError）
+        → 跳过该附件；任何单个附件失败都不让整包 500，
+        卖家至少要能拿到文案和已有图片。
+【六步位置】第 6 步「套图与导出」的终点：导出成功即视为流程完成，
+        包内 manifest.json 记录本次导出的全部元数据。
+"""
+
 from __future__ import annotations
 
 import csv
@@ -16,18 +28,50 @@ from app.models import Generation, Product
 from app.services.compliance import check_listing
 from app.services.detail_page import build_detail_page
 
+# 模块级配置：导出时要用 storage_dir 定位图片，导入时读一次即可。
 settings = get_settings()
 
 
+# JSON 序列化：ensure_ascii=False 保留中文（卖家要能直接读），
+# default=str 兜住 datetime 等非标准类型，避免 manifest 生成失败。
 def _json_bytes(value: Any) -> bytes:
+    """
+    把 Python 对象序列化成 UTF-8 JSON 字节（中文不转义，便于人读）。
+
+    参数：value —— 可 JSON 化的对象。
+    返回：bytes，缩进 2 空格。
+    回退：不可序列化对象会抛 TypeError（属程序错误，导出前就被发现）。
+    流程：第6步 导出 ZIP（manifest/attributes/合规报告）。
+    """
     return json.dumps(value, ensure_ascii=False, indent=2, default=str).encode("utf-8")
 
 
+# 任意值转字符串：attributes 里可能是列表/数字，写进 Markdown 前统一形态。
 def _text(value: Any) -> str:
+    """
+    把可空值转成写文件用的字符串。
+
+    参数：value —— 任意标量。
+    返回：str，None/空白返回 ""。
+    回退：不抛异常。
+    流程：第6步 导出 ZIP。
+    """
     return "" if value is None else str(value)
 
 
+# 人可读的 listing 文档：头部是商品与版本元信息（SKU/平台/语言/版本/
+# 模型/生成时间），正文是可复制的标题/卖点/描述/关键词，
+# 再附尺码表、成分洗护、知识来源、合规汇总和"发布前人工复核"声明。
+# 写法刻意贴近平台后台的字段顺序，卖家可以照着一条条粘贴。
 def _listing_markdown(product: Product, generation: Generation, report: dict[str, Any]) -> str:
+    """
+    把文案与合规结论排版成上架用的 Markdown 清单。
+
+    参数：product —— 商品；generation —— 文案版本；report —— 合规报告。
+    返回：str。
+    回退：不抛异常，缺字段留空行。
+    流程：第6步 导出 ZIP（listing.md）。
+    """
     content = generation.content or {}
     size_chart = content.get("size_chart") or []
     sources = content.get("sources") or []
@@ -96,7 +140,16 @@ def _listing_markdown(product: Product, generation: Generation, report: dict[str
     return "\n".join(lines)
 
 
+# 纯文本版：部分平台粘贴框不接受 Markdown 语法，去掉 #/* 后更好复制。
 def _listing_text(product: Product, generation: Generation) -> str:
+    """
+    把文案排成纯文本，方便直接粘贴到平台后台。
+
+    参数：product —— 商品；generation —— 文案版本。
+    返回：str。
+    回退：不抛异常，缺字段留空行。
+    流程：第6步 导出 ZIP（listing.txt）。
+    """
     content = generation.content or {}
     bullets = content.get("bullets") or []
     keywords = content.get("keywords") or []
@@ -127,7 +180,17 @@ def _listing_text(product: Product, generation: Generation) -> str:
     return "\n".join(lines)
 
 
+# 尺码表 CSV 用 utf-8-sig：带 BOM 才能让 Excel（尤其 Windows 中文版）
+# 正确识别中文表头，否则会是乱码。
 def _size_chart_csv(content: dict[str, Any]) -> bytes:
+    """
+    把尺码表转成 CSV 字节（带 UTF-8 BOM，Excel 打开不乱码）。
+
+    参数：content —— 生成内容里的 size_chart。
+    返回：bytes。
+    回退：无尺码表时输出仅表头的 CSV。
+    流程：第6步 导出 ZIP（size_chart.csv）。
+    """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(["size", "underbust_cm", "bust_cm"])
@@ -137,7 +200,18 @@ def _size_chart_csv(content: dict[str, Any]) -> bytes:
     return buffer.getvalue().encode("utf-8-sig")
 
 
+# 图片路径解析：只接受 /media/ 前缀映射到 storage_dir，
+# 其余按绝对路径并校验 is_file()，避免把系统文件打进 ZIP。
 def _media_path(image_url: str | None) -> Path | None:
+    """
+    把图片地址解析成本地存在的文件路径（导出时只打包本地图）。
+
+    参数：image_url —— /media/ 路径、绝对路径或 http(s) URL。
+    返回：Path 或 None。
+    回退：/media/ 前缀映射 storage_dir；http(s) 不下载直接 None；
+          不存在的绝对路径也返回 None。
+    流程：第6步 导出 ZIP。
+    """
     if not image_url:
         return None
     if image_url.startswith("/media/"):
@@ -149,7 +223,17 @@ def _media_path(image_url: str | None) -> Path | None:
     return path if path.is_file() else None
 
 
+# 读主图并返回 (字节, 扩展名)：只允许 png/jpg/jpeg/webp 四种
+# （PIL 可解码且平台支持）；不存在或格式不对返回 None，由调用方跳过。
 def _load_main_image(product: Product) -> tuple[bytes, str] | None:
+    """
+    读取商品主图字节与后缀，并只放行常见图片格式。
+
+    参数：product —— 商品（读 image_url）。
+    返回：(bytes, 后缀) 或 None。
+    回退：路径不存在、后缀不在 jpg/jpeg/png/webp 白名单都返回 None。
+    流程：第6步 导出 ZIP（主图与场景合成）。
+    """
     path = _media_path(product.image_url)
     if not path:
         return None
@@ -159,7 +243,18 @@ def _load_main_image(product: Product) -> tuple[bytes, str] | None:
     return path.read_bytes(), suffix
 
 
+# 合成 1200×1600 场景图：椭圆浅色背景 + 深色底栏 + 金色分割线 +
+# 白色圆角卡托住商品主图 + 一句标语。目的是让没有拍摄条件的工厂
+# 也能拿到一张"像样"的场景图；字体加载失败时回退默认字体不中断。
 def _compose_scene(main_bytes: bytes) -> bytes | None:
+    """
+    用主图合成一张 1200×1600 的影棚场景图（无模特、纯程序绘制）。
+
+    参数：main_bytes —— 商品主图字节。
+    返回：PNG bytes；解码失败返回 None。
+    回退：不抛异常，合成失败只是少一张图；底部注明"程序合成示意"。
+    流程：第6步 导出 ZIP（images/scene.png）。
+    """
     try:
         product = Image.open(io.BytesIO(main_bytes)).convert("RGBA")
     except (OSError, ValueError):
@@ -203,7 +298,19 @@ def _compose_scene(main_bytes: bytes) -> bytes | None:
 
 
 
+# 上传指南是给学生看的"下一步怎么用"：包内每个文件干什么、
+# 9 步上传顺序（主图→套图→详情页→文案→尺码→合规声明）、
+# 三个平台的后台入口以及常见 FAQ。长文本写死在这里，
+# 因为 ZIP 里放链接最容易被忽略。
 def _upload_guide(product: Product, generation: Generation, report: dict[str, Any]) -> str:
+    """
+    生成 9 步上传指南：每个文件传哪个后台字段、按什么顺序传。
+
+    参数：product —— 商品；generation —— 文案版本；report —— 合规结论。
+    返回：str（Markdown）。
+    回退：不抛异常，缺数据时对应步骤给通用说明。
+    流程：第6步 导出 ZIP（upload-guide.md）。
+    """
     platform = generation.platform
     language = generation.language
     platform_label = {
@@ -278,7 +385,16 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
 """
 
 
+# 套图专用简版说明：只有五张图时也要告诉卖家哪张放第几位。
 def _image_set_guide(product: Product) -> str:
+    """
+    生成套图包的上传顺序与平台注意事项。
+
+    参数：product —— 商品（取 sku 用于命名说明）。
+    返回：str（Markdown）。
+    回退：不抛异常。
+    流程：第6步 导出 ZIP（套图包的 upload-guide.md）。
+    """
     return f"""# 布谷织译 · 套图上传教程
 
 本套图对应：**{product.title}**（SKU: {product.sku}）
@@ -302,9 +418,19 @@ def _image_set_guide(product: Product) -> str:
 """
 
 
+# 轻量包：只放套图、详情页、上传指南、README 和 manifest。
+# 适合只想拿图去发的场景；文件名用 safe_sku，避免中文/空格进 ZIP 名。
 def build_image_set_export(
     product: Product, images: list[Any], detail_png: bytes | None = None
 ) -> tuple[bytes, str]:
+    """
+    把主图、套图与详情长图打成"套图素材包"ZIP。
+
+    参数：product —— 商品；images —— 图片行列表；detail_png —— 可选详情长图字节。
+    返回：(zip_bytes, 文件名)；文件名带清洗后的 SKU。
+    回退：单张图读不到就跳过；全部缺失仍出包（含 guide 与 manifest），不抛异常。
+    流程：第6步 导出（套图素材下载）。
+    """
     files: dict[str, bytes] = {}
     main = _load_main_image(product)
     if main:
@@ -355,12 +481,27 @@ def build_image_set_export(
     return buffer.getvalue(), f"bugu-images-{safe_sku}.zip"
 
 
+# 完整包：listing.md/txt、size_chart.csv、attributes.json、
+# compliance_report.json（用规则引擎重算一次，保证报告与当前文案一致）、
+# images/main、images/scene（合成图，失败则跳过）、detail-page.png
+# （优先用传入的，避免重复生成）、images/set/*、upload-guide.md、README.txt、
+# manifest.json（记录商品/版本/合规/文件清单，便于排查"包里到底有什么"）。
 def build_export(
     generation: Generation,
     product: Product,
     images: list[Any] | None = None,
     detail_png: bytes | None = None,
 ) -> tuple[bytes, str]:
+    """
+    把文案、合规报告、属性、尺码表与图片打成完整"出海素材包"ZIP。
+
+    参数：generation —— 文案版本；product —— 商品；images —— 可选套图行；
+          detail_png —— 可选已生成详情长图（缺省时现场合成）。
+    返回：(zip_bytes, 文件名)，文件名含 SKU/平台/语言/版本。
+    回退：场景图/详情页合成失败只是少文件；图片缺失跳过；始终附带
+          upload-guide 与 manifest，不抛业务异常。
+    流程：第6步 导出（主下载入口）。
+    """
     content = generation.content or {}
     report = check_listing(generation)
     files: dict[str, bytes] = {}

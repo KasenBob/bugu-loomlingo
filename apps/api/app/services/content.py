@@ -1,3 +1,22 @@
+"""文案编排层：模板优先 + DeepSeek 增强的 listing 生成。
+
+【输入】product（attributes.items 里的 8 个属性与 size_chart）、
+        platform（tiktok/shopee/lazada）、language（en/id/th）、
+        variant（stable/social/promo）、可选 db（用于 RAG 检索）。
+【输出】listing dict：title / bullets[] / description / keywords[] /
+        size_chart[] / fabric / care / scores / variant_previews /
+        sources / rag / model / mock / usage / latency_ms / cost /
+        fallback_reason。
+【外部 API】不直接发请求，模型调用统一走 llm.generate_copy；
+        检索走 retrieval.retrieve_for_product。
+【失败回退】先无条件生成一份完整模板（_template_listing），
+        再尝试用模型覆盖文案字段：没 Key、mode=template、模型异常
+        都保留模板并把 model 标成 "... (fallback)"、mock=True、
+        fallback_reason 记录原因——模板永远可用，第 3 步不会卡死。
+【六步位置】第 3 步「生成内容」；产物供第 4 步合规、第 5 步文案确认、
+        第 6 步套图/详情页/导出 ZIP 复用。
+"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -6,6 +25,8 @@ from app.config import get_settings
 from app.models import Product
 from app.services.llm import generate_copy
 
+# 中文展示名：前端下拉框、导出报告、详情页页脚都用它，
+# 避免各页面各自写一份平台名。
 PLATFORM_LABELS = {"tiktok": "TikTok Shop", "shopee": "Shopee", "lazada": "Lazada"}
 LANGUAGE_LABELS = {
     "en": "English",
@@ -13,8 +34,12 @@ LANGUAGE_LABELS = {
     "th": "ภาษาไทย",
     "zh": "中文原版",
 }
+# 版本中文名（稳健/种草/促销）：传给提示词做语气约束，也用于前端标签。
 VARIANT_LABELS = {"stable": "稳健版", "social": "种草版", "promo": "促销版"}
 
+# 三个版本的人设与四个维度评分（完整度/可读性/关键词/文化适配）。
+# 评分是产品定义的展示指标，不是模型算出来的，所以写死在常量里；
+# 前端据此画版本对比卡，学生也能看懂"为什么种草版关键词更高"。
 VARIANT_META: dict[str, dict[str, Any]] = {
     "stable": {
         "name": "稳健版",
@@ -36,6 +61,8 @@ VARIANT_META: dict[str, dict[str, Any]] = {
     },
 }
 
+# 离线翻译词典：没有模型 Key 时（模板模式）也能输出像样的英/印尼/泰文案。
+# 命中不了的值统一回落到各语言的"其他"，保证模板永不出现中文漏翻。
 CATEGORY = {
     "文胸": {"en": "Seamless Support Bra", "id": "Bra Seamless Support", "th": "บราไร้โครง"},
     "内裤": {"en": "Seamless Brief", "id": "Celana Seamless", "th": "กางเกงในไร้ตะเข็บ"},
@@ -73,6 +100,9 @@ SELLING = {
     "舒适": {"en": "all-day comfort", "id": "nyaman sepanjang hari", "th": "สบายทั้งวัน"},
 }
 
+# 模板模式使用的演示知识块，与 knowledge/seed_data.py 的编号一致。
+# 即使不查库也要给出 sources，否则第 3 步的"参考来源"卡片会是空的，
+# 学生会误以为检索坏了。
 SOURCES = [
     {
         "code": "KN-CRAFT-021",
@@ -97,7 +127,17 @@ SOURCES = [
 ]
 
 
+# 统一读取 attributes.items[key].value：列表用 " / " 连接，
+# 让"卖点"这类多值字段也能直接进标题和描述。
 def _value(product: Product, key: str, default: str = "") -> str:
+    """
+    读取商品某项属性的值，缺失时给默认值。
+
+    参数：product —— 商品；key —— 属性键；default —— 缺省文案。
+    返回：str；value 是列表时用 " / " 连接。
+    回退：attributes 为空/格式异常时返回 default。
+    流程：第3步 生成内容（模板取数）。
+    """
     attributes = product.attributes or {}
     items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
     item = items.get(key)
@@ -109,13 +149,34 @@ def _value(product: Product, key: str, default: str = "") -> str:
     return default
 
 
+# 中文卖点 → 目标语言短句；未知值走"其他"对应译名，
+# 保证 bullets 条数稳定（模板版固定 5 条中的前几条）。
 def _selling_points(product: Product, language: str) -> list[str]:
+    """
+    把卖点属性拆成列表并翻译成目标语言。
+
+    参数：product —— 商品；language —— 目标语言。
+    返回：list[str]，最多 4 条。
+    回退：未知卖点保留原文；属性为空时用默认卖点。
+    流程：第3步 生成内容（模板与提示词共用）。
+    """
     raw = _value(product, "selling_points", "聚拢 / 不勒 / 透气 / 无痕")
     parts = [part.strip() for part in raw.replace("、", "/").split("/") if part.strip()]
     return [SELLING.get(part, {}).get(language, part) for part in parts]
 
 
+# 按 语言×平台 生成三版标题：TikTok 短、Shopee 中、Lazada 长，
+# 模板标题就带平台后缀（"Shopee 热卖"等），这样模板和模型版风格接近，
+# 用户切换模型时不会觉得是两个产品。
 def _titles(language: str, platform: str) -> dict[str, str]:
+    """
+    按语言与平台给出三版本标题（稳转化/社交/促销）。
+
+    参数：language —— 目标语言；platform —— 平台 key（决定字数上限）。
+    返回：dict：stable/social/promo 三条标题。
+    回退：不抛异常，未知语言回落英文。
+    流程：第3步 生成内容（模板标题来源）。
+    """
     if language == "zh":
         titles = {
             "stable": "无痕支撑文胸 — 无钢圈、不勒、紧身衣也不显痕",
@@ -151,7 +212,19 @@ def _titles(language: str, platform: str) -> dict[str, str]:
     return titles
 
 
+# 卖点按肩带类型分支（可拆卸/交叉/无肩带…）决定第 2 条讲什么；
+# social/promo 覆盖前两条，让三个版本的差异肉眼可见，
+# 而不是同一套卖点换个标题。
 def _bullets(language: str, variant: str, product: Product) -> list[str]:
+    """
+    按语言、版本生成卖点列表（结合面料/杯型/工艺等事实）。
+
+    参数：language —— 目标语言；variant —— stable/social/promo；
+          product —— 属性来源。
+    返回：list[str]，3~4 条。
+    回退：事实缺失时用通用文案，不抛异常。
+    流程：第3步 生成内容。
+    """
     strap = _value(product, "strap", "可拆卸")
     craft = _value(product, "craft", "")
     has_jelly = "果冻条" in craft
@@ -274,7 +347,17 @@ def _bullets(language: str, variant: str, product: Product) -> list[str]:
     return base
 
 
+# 模板描述固定结构：品类/杯型/花边/面料/卖点/SKU。
+# 先给结构再让模型改写，模型失败时这段仍是一篇可用的描述。
 def _description(language: str, variant: str, product: Product) -> str:
+    """
+    按语言与版本生成商品描述段落。
+
+    参数：language —— 目标语言；variant —— 版本；product —— 属性来源。
+    返回：str，含杯型/面料/工艺/场景的多句描述。
+    回退：缺属性时省略对应句子，不抛异常。
+    流程：第3步 生成内容。
+    """
     category = CATEGORY.get(_value(product, "category", "文胸"), {}).get(language, "bra")
     cup = CUP.get(_value(product, "cup", "3/4 杯"), {}).get(language, "3/4 cup")
     lace = LACE.get(_value(product, "lace", "无痕冰丝"), {}).get(language, "ice-silk finish")
@@ -338,7 +421,17 @@ def _description(language: str, variant: str, product: Product) -> str:
     return body
 
 
+# 每个语言 6 个关键词：品类 + 花边 + 面料 + 风格 + 平台常用词，
+# 去重后不足时用兜底词补齐，保证平台要求的"关键词覆盖"不为空。
 def _keywords(language: str) -> list[str]:
+    """
+    按语言给出搜索关键词列表。
+
+    参数：language —— 目标语言。
+    返回：list[str]。
+    回退：未知语言回落英文；不抛异常。
+    流程：第3步 生成内容。
+    """
     if language == "zh":
         return [
             "无痕文胸",
@@ -376,6 +469,8 @@ def _keywords(language: str) -> list[str]:
     ]
 
 
+# 缺省尺码表（S–XL 下胸围/上胸围厘米数）：识别不到洗标、用户也没填时，
+# 详情页和导出 CSV 仍要有表可展示；真实数据由 attributes.size_chart 覆盖。
 DEFAULT_SIZE_CHART = [
     {"size": "S", "underbust": "68–72", "bust": "78–82"},
     {"size": "M", "underbust": "73–77", "bust": "83–87"},
@@ -384,7 +479,18 @@ DEFAULT_SIZE_CHART = [
 ]
 
 
+# 优先用属性里的尺码表，但要求三项字段齐全，否则回落默认表：
+# 半张表（只有 S/M 没胸围）上传平台会被判"信息不完整"，
+# 不如给一张完整但标注为参考的默认表。
 def _size_chart(product: Product | None = None) -> list[dict[str, str]]:
+    """
+    取商品尺码表；没有则用内置默认尺码表（S/M/L/XL）。
+
+    参数：product —— 商品，读 attributes.size_chart。
+    返回：list[dict[str, str]]，每行含尺码与胸围等列。
+    回退：行数据不合法时过滤；整体为空时返回 DEFAULT_SIZE_CHART，保证详情图有表可画。
+    流程：第3步 生成内容 → 第6步 详情长图/导出 CSV。
+    """
     if product is not None and isinstance(product.attributes, dict):
         rows = product.attributes.get("size_chart")
         if isinstance(rows, list):
@@ -400,6 +506,9 @@ def _size_chart(product: Product | None = None) -> list[dict[str, str]]:
     return DEFAULT_SIZE_CHART
 
 
+# 模板版 listing：非法语言/平台/版本一律回落到 en/tiktok/stable，
+# 而不是抛 422——用户从旧链接进来时仍能看到结果；
+# variant_previews 同时给出三个版本的标题，前端可以立即对比切换。
 def _template_listing(
     product: Product,
     platform: str,
@@ -408,6 +517,16 @@ def _template_listing(
     sources: list[dict[str, Any]] | None = None,
     rag: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """
+    不用模型也能产出一份完整文案（模板兜底）。
+
+    参数：product —— 商品；platform/language/variant —— 目标；sources —— 知识片段；
+          rag —— 检索元信息。
+    返回：dict：title/bullets/description/keywords/size_chart/fabric/care/sources/
+          model="template"/mock=True 等。
+    回退：纯本地拼装，不联网、不抛异常——保证"生成内容"这一步永远有结果。
+    流程：第3步 生成内容（无 Key / 模型失败时的兜底）。
+    """
     language = language if language in LANGUAGE_LABELS else "en"
     platform = platform if platform in PLATFORM_LABELS else "tiktok"
     variant = variant if variant in VARIANT_LABELS else "stable"
@@ -455,6 +574,10 @@ def _template_listing(
     }
 
 
+# 两段式生成：① 先做一份完整模板（永远成功）；② 满足条件时再调 DeepSeek
+# 覆盖 title/bullets/description/keywords，并同步 variant_previews 里的当前版本。
+# 任何异常都只降级不抛出：model 加 "(fallback)"、mock=True、
+# fallback_reason 截 300 字，第 3 步始终有可确认的文案。
 def build_listing(
     product: Product,
     platform: str,
@@ -463,7 +586,16 @@ def build_listing(
     sources: list[dict[str, Any]] | None = None,
     rag: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate copy with DeepSeek when configured; always keep a template fallback."""
+    """
+    生成内容总入口：有 DeepSeek 就先走模型，失败或未配置时回落模板。
+
+    参数：product —— 商品；platform/language/variant —— 目标；
+          sources —— RAG 检索片段；rag —— 检索元信息。
+    返回：dict，完整文案 + model/cost/latency/mock 标记与 fallback_reason。
+    回退：未配置 key、模型报错、JSON 不合格都会回落 _template_listing，并把原因
+          写进 fallback_reason 供前端提示；绝不把异常抛给路由层。
+    流程：第3步 生成内容。
+    """
     base = _template_listing(product, platform, language, variant, sources=sources, rag=rag)
     settings = get_settings()
     mode = settings.content_mode.strip().lower()

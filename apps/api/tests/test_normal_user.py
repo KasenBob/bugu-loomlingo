@@ -1,4 +1,10 @@
-"""Normal-user self-registration and owner-scoped sample records."""
+"""Normal-user self-registration and owner-scoped sample records.
+中文导读
+--------
+普通用户（role=user）自助注册与“只看自己的样衣”的权限边界：
+注册即登录、重名 409、他人样衣 404、能走识别/确认/生成、标注 403。
+fixture 用 ``_register`` 现注册两个普通用户 + conftest 的 ``auth``（管理员）做对照。
+"""
 
 from __future__ import annotations
 
@@ -18,6 +24,7 @@ def _register(client, username: str) -> dict:
     return response.json()
 
 
+# 保护自助注册：默认角色 user、注册即登录（cookie + token 都能取到 /auth/me）。
 def test_register_creates_normal_user_and_logs_in(client):
     username = f"factory_{uuid4().hex[:8]}"
     body = _register(client, username)
@@ -30,6 +37,7 @@ def test_register_creates_normal_user_and_logs_in(client):
     assert me.json()["username"] == username
 
 
+# 保护用户名唯一：重名注册返回 409，而不是 500 或静默覆盖。
 def test_duplicate_username_is_rejected(client):
     username = f"factory_{uuid4().hex[:8]}"
     _register(client, username)
@@ -44,6 +52,8 @@ def test_duplicate_username_is_rejected(client):
     assert response.status_code == 409
 
 
+# 保护普通用户的权限边界：只能看到/操作自己的样衣（他人 404），
+# 能走识别→确认→生成，但不能进标注（403）。这是六步向导对 C 端开放的信任边界。
 def test_normal_user_can_run_own_flow_but_cannot_annotate(client, auth):
     username = f"factory_{uuid4().hex[:8]}"
     body = _register(client, username)

@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 单件样衣标注页（/label/[id]）
+ *
+ * 位置：标注队列点进来的核心工作页；左侧图片/规范，右侧 8 属性标注与复核。
+ * 输入：路由参数 id；/annotations/{id} 返回 product + annotation + progress。
+ * 输出：保存草稿、提交标注、复核通过/驳回、管理员删除。
+ * 依赖：useParams、useAuth、getAnnotation/getAnnotationFields、save/submit/review。
+ * 阅读顺序：先看两个 effect（角色门禁、加载任务），再看 editable/canReviewThis
+ *           两个权限推导，最后看保存/提交/复核三个动作。
+ *
+ * 坑：editable 与 canReviewThis 是本页最复杂的布尔逻辑，改权限规则时只改这两处；
+ *     尤其“不能复核自己标注的任务”是业务硬约束，不能只靠按钮禁用。
+ */
+
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -19,16 +33,20 @@ import {
   type Product,
 } from "@/lib/api";
 
+// 后端图片可能是相对路径（/uploads/...）或绝对 URL，统一补全。
 function imageSrc(url: string | null) {
   if (!url) return null;
   return url.startsWith("http") ? url : `${API_BASE}${url}`;
 }
 
+// 卖点用 " / " 拼接存储（与后端约定一致）。
+// 用 split 而不是 JSON：后端 labels 是 Record<string,string>，天然只能存字符串。
 function splitPoints(value: string | undefined) {
   return value ? value.split(" / ").filter(Boolean) : [];
 }
 
 function LabelDetailView() {
+  // 动态路由参数；下面所有请求都依赖 productId，参数变化会重新拉数据。
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const productId = params.id;
@@ -46,12 +64,16 @@ function LabelDetailView() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  // 普通用户没有标注权限；等 authLoading 结束再判断，避免刷新时误跳。
   useEffect(() => {
     if (!authLoading && user?.role === "user") {
       router.replace("/my");
     }
   }, [authLoading, user, router]);
 
+  // 同时拉“任务详情”和“字段定义”：前者给数据，后者决定渲染哪些下拉框。
+  // 后端返回的 labels 作为本地表单初值；之后以本地草稿为准，保存时再整体提交。
+  // cancelled 防止快速切换任务时旧响应覆盖新任务。
   useEffect(() => {
     let cancelled = false;
     Promise.all([getAnnotation(productId), getAnnotationFields()])
@@ -74,14 +96,19 @@ function LabelDetailView() {
     };
   }, [productId]);
 
+  // 进度按“已填且非空”的字段数计算，最多 8。
+  // 注意 selling_points 是多选，但已有值时仍只算 1 项，与后端口径一致。
   const progress = fields.filter((field) => labels[field.key]?.trim()).length;
   const status = annotation?.status ?? "draft";
 
+  // 修改任意字段时清空顶部提示，避免“已保存”文案在用户继续编辑后仍然显示。
   function setField(key: string, value: string) {
     setLabels((current) => ({ ...current, [key]: value }));
     setMessage("");
   }
 
+  // 多选卖点：在 " / " 分隔的字符串上做增删，再序列化回去。
+  // 不要直接 push 到数组 state，否则提交时还要再转换一次。
   function togglePoint(point: string) {
     const current = splitPoints(labels.selling_points);
     const next = current.includes(point)
@@ -91,6 +118,8 @@ function LabelDetailView() {
   }
 
 
+  // 保存草稿：不校验 8 项是否填完，允许半成品；
+  // 成功后用后端返回值回填 annotation（status 可能从 rejected 变 draft）。
   async function handleSave() {
     setSaving(true);
     setError("");
@@ -106,6 +135,8 @@ function LabelDetailView() {
     }
   }
 
+  // 提交才要求 8 项齐全（按钮 disabled + 后端校验双保险）。
+  // submitting 与 saving 同时置位：防止提交过程中又点保存造成两个并发写。
   async function handleSubmit() {
     if (submitting) return;
     setSubmitting(true);
@@ -124,6 +155,8 @@ function LabelDetailView() {
     }
   }
 
+  // 复核动作：reviewed 进入评测集，rejected 退回标注员。
+  // 驳回必须带原因（按钮层面已禁用空备注，后端还会再校验一次）。
   async function handleReview(decision: "reviewed" | "rejected") {
     setSaving(true);
     setError("");
@@ -178,11 +211,18 @@ function LabelDetailView() {
   }
 
   const src = imageSrc(product.image_url);
+  // 可编辑条件（全部满足）：
+  // 1) 状态不是 submitted/reviewed（已提交/已复核都锁定）；
+  // 2) 复核员默认不能编辑（管理员例外）；
+  // 3) 没有标注人，或标注人就是自己，或自己是管理员。
+  // 这样既保护他人草稿，也给管理员留了纠错入口。
   const editable =
     status !== "submitted" &&
     status !== "reviewed" &&
     (user.role !== "reviewer" || isAdmin) &&
     (annotation?.labeler_id == null || annotation.labeler_id === user.id || isAdmin);
+  // 可复核条件：有复核权限 + 状态是 submitted + 不是自己标注的。
+  // “不能自审”是标注质量的关键约束；只靠前端不够，后端 review 接口也必须拒绝。
   const canReviewThis =
     canReview &&
     status === "submitted" &&
@@ -485,6 +525,11 @@ function LabelFallback() {
   );
 }
 
+/**
+ * 标注详情页入口：只做 Suspense 包裹，真正逻辑在内部视图。
+ * Next 16 预渲染 /label/[id] 时，useParams 读取路由段属于动态 API，
+ * 没有 Suspense 边界会在 build 阶段报错；fallback 同时作为首屏加载提示。
+ */
 export default function Page() {
   return (
     <Suspense fallback={<LabelFallback />}>

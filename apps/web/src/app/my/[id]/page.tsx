@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 单条样衣识别记录详情（/my/[id]）
+ *
+ * 位置：普通用户从 /my 卡片点进来的只读详情页，展示图片与 8 属性识别结果。
+ * 输入：路由参数 id（useParams）。
+ * 输出：识别结果卡片；按钮可进入完整六步流程。
+ * 依赖：useParams、useRouter、useAuth、getProduct、ATTRIBUTE_LABELS。
+ * 阅读顺序：先看 auth 门禁，再看数据加载 effect，最后看 attributes 的类型收窄与渲染。
+ *
+ * 坑：product.attributes 在“未识别”时是 {}，在“已识别”时是 Recognition；
+ *     直接读 attributes.items 会 TS 报错，必须先判断 "items" in attributes。
+ */
+
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -14,17 +27,22 @@ import {
   type Recognition,
 } from "@/lib/api";
 
+// 属性值有两种形态：单值 string 或多值 string[]（如卖点），统一成可读文本。
 function formatValue(value: string | string[]) {
   return Array.isArray(value) ? value.join(" · ") : value;
 }
 
 function MyProductContent() {
+  // useParams 返回的是字符串字典；Next 16 支持泛型标注（这里 { id: string }）。
+  // 不要假设它一定有值：首帧/预渲染阶段可能为空，所以下面所有读取都做了空值兜底。
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { user, loading } = useAuth();
   const [product, setProduct] = useState<Product | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // 先等会话确定，再决定“跳登录”还是“拉数据”。
+  // 未登录时 next 参数要带上当前详情地址，登录后能回到原页面。
   useEffect(() => {
     if (loading) return;
     if (!user) {
@@ -44,6 +62,8 @@ function MyProductContent() {
     };
   }, [loading, user, params.id, router]);
 
+  // 类型收窄：空对象 {} 没有 items 字段，说明还没识别；
+  // 只有含 items 的 Recognition 才能安全遍历。这是 TS 联合类型的常见考点。
   const attributes =
     product && "items" in product.attributes
       ? (product.attributes as Recognition)
@@ -142,6 +162,13 @@ function MyProductContent() {
 }
 
 
+// 用 Suspense 包住内容组件：Next 16 预渲染动态参数页面时，
+/**
+ * 我的样衣详情页入口：只做 Suspense 包裹，真正逻辑在内部视图。
+ * useParams 这类动态 API 需要 Suspense 兜底，否则生产 build 可能报
+ * “missing suspense boundary”；开发模式经常不报，属于“上线才踩”的坑。
+ * fallback 同时承担首屏加载态，避免白屏。
+ */
 export default function MyProductPage() {
   return (
     <Suspense

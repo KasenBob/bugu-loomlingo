@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 全局 401 提示条（client component）
+ *
+ * 位置：挂在 app/layout.tsx 的 <body> 末尾，任何页面都能看到。
+ * 输入：无 props；监听 lib/api.ts 广播的 "bugu:unauthorized" 自定义事件。
+ * 输出：固定底部的登录提示与跳转链接（带 next 回跳参数）。
+ * 依赖：window 事件、Next Link、useEffect 清理。
+ * 阅读顺序：先看 useEffect 的订阅/退订，再看 next 的拼接方式。
+ *
+ * 坑：事件监听必须在 cleanup 里 removeEventListener，否则热更新/路由切换会重复叠加监听。
+ *     登录页自身已有错误提示，因此这里用 pathname 判断避免重复打扰。
+ */
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 

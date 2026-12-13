@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 普通用户“我的样衣记录”（/my）
+ *
+ * 位置：role=user 的登录后落地页；卡片列表展示自己上传过的样衣。
+ * 输入：无路由参数；useAuth 提供当前用户。
+ * 输出：记录卡片，点击进入 /products/[id] 或 /my/[id] 查看识别详情。
+ * 依赖：useAuth、SiteHeader、listProducts。
+ * 阅读顺序：先看 effect 里的三层门禁（loading / 未登录 / 非普通用户），
+ *           再看 cancelled 取消标记，最后看空态与卡片渲染。
+ *
+ * 坑：普通用户被引导到 /my，但数据隔离必须由后端按 token 过滤；
+ *     前端只负责展示，不能假设 listProducts 一定只返回自己的记录。
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -19,6 +33,10 @@ function formatDate(value: string) {
   });
 }
 
+/**
+ * “我的记录”列表页：展示当前用户创建的样衣与流程进度。
+ * 普通用户只能看到自己的数据；管理员/内部角色由后端决定可见范围。
+ */
 export default function MyRecordsPage() {
   const router = useRouter();
   const { user, loading } = useAuth();
@@ -26,6 +44,11 @@ export default function MyRecordsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
 
+  // 三层门禁，顺序不能反：
+  // 1) loading 时先什么都不做（会话未知）；
+  // 2) 未登录 -> 去登录并带 next 回跳；
+  // 3) 非普通用户（标注员/管理员）不该看“我的记录”，送回任务列表。
+  // 用 router.replace 避免在历史记录里留下一个立刻被替换的页面。
   useEffect(() => {
     if (loading) return;
     if (!user) {
@@ -36,6 +59,9 @@ export default function MyRecordsPage() {
       router.replace("/products");
       return;
     }
+    // 组件卸载或 effect 重跑时置 cancelled，避免旧请求回来后覆盖新状态
+    // （React 18 StrictMode 开发环境会故意执行两次 effect，这个标记很重要）。
+    // 注意：不能把 async 函数直接传给 useEffect —— 它返回 Promise，React 不会当清理函数。
     let cancelled = false;
     listProducts()
       .then((items) => {
@@ -103,6 +129,8 @@ export default function MyRecordsPage() {
             >
               <div className="aspect-[4/3] bg-[#eef3f1]">
                 {product.image_url ? (
+                  // 注意这里无条件拼了 API_BASE；若后端改为返回绝对 URL，
+                  // 会得到 http://apihttp://... 的错误地址。首页的写法（判断 startsWith("http")）更稳。
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     alt={product.title}

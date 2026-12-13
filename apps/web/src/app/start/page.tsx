@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 新建样衣页（/start，第 1 步）
+ *
+ * 位置：工作台“新建样衣”入口；上传成功后跳到 /products/[id]?step=2。
+ * 输入：无路由参数；依赖 AuthProvider 的登录态。
+ * 输出：上传组件 NewProductUpload + 静态步骤条 + 登录引导。
+ * 依赖：NewProductUpload、ProductStepBar、useAuth、useRouter。
+ * 阅读顺序：先看 loading/未登录两个早返回，再看 START_STEPS 只是“示意门禁”，
+ *           最后看 onDone 如何决定跳到第 1 步还是第 2 步。
+ *
+ * 坑：真正的六步门禁不在这里，而在 /products/[id] 由服务端 workflow 计算；
+ *     这里写死 START_STEPS 只是为了让上传页也有流程条，别把它当成权限来源。
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -9,6 +23,8 @@ import { ProductStepBar } from "@/components/product-step-bar";
 import { SiteHeader } from "@/components/site-header";
 import type { WorkflowStep } from "@/lib/api";
 
+// 静态步骤条：上传页还没有 productId，拿不到服务端 workflow，
+// 因此先展示“第 1 步进行中、其余锁定”的固定快照。
 const START_STEPS: WorkflowStep[] = [
   {
     step: 1,
@@ -66,7 +82,13 @@ const START_STEPS: WorkflowStep[] = [
   },
 ];
 
+/**
+ * 新建样衣页：上传图片 → 创建产品 → 触发识别 → 跳转向导。
+ * 识别失败时带 productId 进入第 1 步重试，避免重复创建产品。
+ */
 export default function StartPage() {
+  // 三种状态必须分开处理：loading（还在查会话）不能当成未登录，
+  // 否则刷新 /start 会闪一下登录页；只有 loading=false 且 user=null 才引导登录。
   const { user, loading } = useAuth();
   const router = useRouter();
 
@@ -129,6 +151,9 @@ export default function StartPage() {
         </div>
 
         <div className="mt-5">
+          {/* onDone 的 nextStep 可能是 1 或 2：
+                      识别失败时回第 1 步（产品已创建，可重试识别），成功才进第 2 步。
+                      用 router.replace 而不是 push，避免用户点“返回”又回到上传页重复建任务。 */}
           <NewProductUpload
             onDone={(productId, nextStep) => {
               router.replace(`/products/${productId}?step=${nextStep}`);

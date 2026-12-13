@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * 新建样衣上传组件（“新建样衣/上传图片”页的核心表单）
+ *
+ * 位置：app/start/page.tsx 在“新建样衣”模式下渲染它；完成后回调 onDone 让页面跳转向导。
+ * 输入：用户选择的多张样衣图片（File）。
+ * 输出：onDone(productId, nextStep)，nextStep=2 表示识别已完成、直接进第 2 步确认属性。
+ * 依赖：lib/api 的 uploadImage / createProduct / uploadProductImage / recognizeProduct。
+ * 阅读顺序：状态与 ref → 选图校验 → 上传流水线 → 进度条 UI。
+ *
+ * 设计要点：
+ * - 用“对象 URL”做本地预览，不把图片读成 base64（省内存、秒开）。
+ * - 上传/创建/识别是三个串行阶段，进度条是“模拟进度”，真实完成点才跳到 100%。
+ * - 产品一旦创建成功，后续失败不再让用户重新选图，而是带着 productId 进入第 1 步重试。
+ */
+
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 
 import {
@@ -10,15 +25,18 @@ import {
   uploadProductImage,
 } from "@/lib/api";
 
+// 上传流水线的 5 个阶段；busy 只包含中间三态，idle/error 允许再次提交。
 type Phase = "idle" | "uploading" | "creating" | "recognizing" | "error";
 type PickedImage = { file: File; url: string };
 
+// 进度条上展示的三步文案，顺序必须与 onSubmit 的执行顺序一致。
 const PHASES: { key: Exclude<Phase, "idle" | "error">; label: string }[] = [
   { key: "uploading", label: "上传图片" },
   { key: "creating", label: "创建任务" },
   { key: "recognizing", label: "识别属性" },
 ];
 
+// 右侧“识别字段”提示的顺序；与 lib/api 的 ATTRIBUTE_LABELS 保持同一套 key。
 const ATTR_ORDER = [
   "category",
   "cup",
@@ -30,11 +48,22 @@ const ATTR_ORDER = [
   "selling_points",
 ];
 
+// onDone 的第二个参数很关键：
+// - 2 = 创建+识别都成功，向导直接从“确认属性”开始；
+// - 1 = 产品已创建但识别失败，进入第 1 步让用户重试识别，避免重复创建。
 type Props = {
   onDone: (productId: string, nextStep: 1 | 2) => void;
 };
 
+/**
+ * 新建样衣上传表单（受控组件）。
+ * - 本地用 blob URL 预览，删除/卸载时 revoke，避免内存泄漏；
+ * - 上传串行执行，进度按已完成张数推进；
+ * - onDone(productId, nextStep)：全部上传并创建成功后交给父页面跳转。
+ */
 export function NewProductUpload({ onDone }: Props) {
+  // images 是渲染用的 state；imagesRef 是“最新值镜像”，
+  // 供卸载清理时读取——effect 清理函数若直接读 images 会拿到首次渲染的闭包旧值。
   const [images, setImages] = useState<PickedImage[]>([]);
   const imagesRef = useRef<PickedImage[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -48,11 +77,16 @@ export function NewProductUpload({ onDone }: Props) {
 
   useEffect(() => {
     return () => {
+      // 组件卸载时释放所有对象 URL，否则 blob 会一直占内存（单页应用尤其明显）。
+      // 空依赖数组保证只在真正卸载时执行一次。
       imagesRef.current.forEach((item) => URL.revokeObjectURL(item.url));
     };
   }, []);
 
   useEffect(() => {
+    // 只在识别阶段推进“假进度”：识别是同步 HTTP 调用，前端拿不到真实进度，
+    // 所以封顶 94%，真正的 100% 由 onSubmit 在接口返回后设置。
+    // 返回清理函数：阶段切换/卸载时清掉定时器，避免 setState on unmounted 警告。
     if (phase !== "recognizing") return;
     const timer = window.setInterval(() => {
       setProgress((value) => Math.min(94, value + 2));
@@ -60,6 +94,11 @@ export function NewProductUpload({ onDone }: Props) {
     return () => window.clearInterval(timer);
   }, [phase]);
 
+  // 选图统一入口（点击选择与拖拽都走这里）：
+  // 1) 最多 5 张（1 主图 + 4 细节图）；
+  // 2) 只接受 JPG/PNG/WebP 且 ≤10MB；
+  // 3) 校验失败只提示、不改已有选择，用户不需要重新选。
+  // 任何一次重新选图都重置 phase/progress，避免上次的错误状态残留。
   function selectFiles(next: FileList | File[] | null) {
     if (!next) return;
     const incoming = Array.from(next);
@@ -93,17 +132,23 @@ export function NewProductUpload({ onDone }: Props) {
     ]);
   }
 
+  // 关键：提交后把 input.value 清空。
+  // 否则用户再次选择“同一个文件”时不会触发 change 事件（浏览器认为值没变）。
   function onFileChange(event: ChangeEvent<HTMLInputElement>) {
     selectFiles(event.target.files);
     event.target.value = "";
   }
 
+  // 拖拽必须 preventDefault，否则浏览器会用图片替换整个页面。
+  // dragenter/leave 只负责高亮，真正的文件在 drop 里处理。
   function onDrop(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     setDragging(false);
     selectFiles(event.dataTransfer.files);
   }
 
+  // 删除时立即 revoke 该图的对象 URL；filter 用下标比较，
+  // 不要用对象引用相等（重建数组后引用会变）。
   function removeImage(index: number) {
     setImages((current) => {
       const target = current[index];
@@ -114,6 +159,12 @@ export function NewProductUpload({ onDone }: Props) {
     setProgress(0);
   }
 
+  // 上传流水线（串行，任何一步失败都中断后面的步骤）：
+  // 1) 上传主图 → 2) 创建产品 → 3) 逐张上传细节图 → 4) 触发识别。
+  // catch 里分两种情况：
+  // - createdProductId 已存在：产品已落库，带 id 进第 1 步重试识别（不重复创建）；
+  // - 尚未创建：停在 error 阶段，保留已选图片让用户重试。
+  // 注意：最后 320ms 延迟只是让用户看清 100%，不是业务必需。
   async function onSubmit() {
     if (images.length === 0 || ["uploading", "creating", "recognizing"].includes(phase)) {
       return;
@@ -159,6 +210,8 @@ export function NewProductUpload({ onDone }: Props) {
     }
   }
 
+  // busy 用于禁用按钮并显示进度面板；activeIndex=-1 表示 idle/error，
+  // 此时 PHASES 全部显示为“未开始”。
   const busy = ["uploading", "creating", "recognizing"].includes(phase);
   const activeIndex = PHASES.findIndex((item) => item.key === phase);
 
@@ -309,6 +362,8 @@ export function NewProductUpload({ onDone }: Props) {
               />
             </div>
             <ol className="mt-3 grid gap-2 text-xs">
+              {/* done/active 由 activeIndex 与当前下标比较得出：
+                  下标小于 activeIndex 表示已完成，等于表示进行中。 */}
               {PHASES.map((item, index) => {
                 const done = activeIndex > index;
                 const active = activeIndex === index;

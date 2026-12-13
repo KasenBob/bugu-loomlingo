@@ -1,3 +1,9 @@
+"""中文导读
+--------
+素材导出 ZIP 的内容契约：核心文件齐全、导出用修正后文案、详情页 PNG 非空、
+空套图也有 manifest。fixture 是内存里的 Product/Generation（含图片 URL 与 content）。
+"""
+
 from __future__ import annotations
 
 import json
@@ -8,6 +14,8 @@ from app.models import Generation, Product
 from app.services.export import build_export
 
 
+# 保护导出包的内容清单：listing.md/txt、尺码表 CSV、属性 JSON、合规报告、manifest、README，
+# 且 listing 里要有标题和 SKU。这是交付给运营的“可直接上架素材包”契约。
 def test_export_zip_contains_core_files() -> None:
     product = Product(
         id="p-test",
@@ -55,6 +63,8 @@ def test_export_zip_contains_core_files() -> None:
         assert "PN-TEST-001" in listing
 
 
+# 保护导出用“修正后文案”：改完内容再导，报告里必须是 100 分、export_allowed=True，
+# 不能还带着旧文案的 94 分。
 def test_export_reflects_corrected_content() -> None:
     product = Product(
         id="p-fixed",
@@ -93,6 +103,7 @@ def test_export_reflects_corrected_content() -> None:
     assert report["export_allowed"] is True
 
 
+# 保护详情页长图确实被渲染进 ZIP（PNG、体积 >10KB 说明不是空白占位）。
 def test_export_contains_detail_page_png() -> None:
     product = Product(
         id="p-detail",
@@ -130,6 +141,8 @@ def test_export_contains_detail_page_png() -> None:
         assert len(png) > 10_000
 
 
+# 保护空套图也能导出：没有套图时仍要有 README.txt + manifest.json，
+# 避免运营拿到一个“打不开/缺说明”的 ZIP。
 def test_image_set_export_contains_manifest() -> None:
     from app.services.export import build_image_set_export
 

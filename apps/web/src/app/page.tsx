@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 工作台首页（/）
+ *
+ * 位置：登录后的默认落地页，由 SiteHeader + 统计卡片 + 最近样衣 + 服务状态组成。
+ * 输入：无路由参数；从 /api/v1/products 与 /api/v1/health 拉数据。
+ * 输出：页面本身；点击样衣进入 /products/[id] 六步向导。
+ * 依赖：lib/api.ts、SiteHeader、Next Link。
+ * 阅读顺序：先看 useEffect 的一次性加载，再看 stats/recent 两个 useMemo，
+ *           最后看渲染三分支：products===null（骨架屏）→ 空态 → 列表。
+ *
+ * 坑：这是 client component，数据在浏览器里请求；API_BASE 与后端 CORS
+ *     必须配置正确，否则首页会直接进入“未连接”态。
+ */
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -27,12 +41,21 @@ function timeAgo(value: string) {
   return `${Math.floor(hours / 24)} 天前`;
 }
 
+/**
+ * 工作台首页（客户端组件）。
+ * 启动时请求健康检查，展示 API/数据库状态与六步流程入口；
+ * 未登录也可浏览，但进入具体流程会由页面内的 AuthGate 引导登录。
+ */
 export default function Home() {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
+    // 首页只需要“首屏一次性数据”，所以把两个请求合并成 Promise.all：
+    // 任一失败就整体进入 offline 态，避免出现“有列表但服务状态未知”的半坏页面。
+    // 这里没有取消标记；卸载后 setState 在 React 18+ 不会报错，
+    // 更严谨的写法可参考 products/page.tsx 的 cancelled 模式。
     Promise.all([listProducts(), getHealth()])
       .then(([list, status]) => {
         setProducts(list);
@@ -44,6 +67,9 @@ export default function Home() {
       });
   }, []);
 
+  // 统计数字由列表在客户端派生，而不是再请求一个统计接口：
+  // 数据量小（演示/校内使用）时更简单，也不会出现列表与统计不一致。
+  // 若以后分页，统计必须改由后端聚合，不能只统计当前页。
   const stats = useMemo(
     () => ({
       total: products?.length ?? 0,
@@ -55,6 +81,8 @@ export default function Home() {
     [products],
   );
 
+  // 先复制再排序：直接 sort 会原地修改 products 数组，
+  // 虽然这里 products 来自 state，但原地修改会破坏 React 的不可变约定。
   const recent = useMemo(
     () =>
       [...(products ?? [])]
@@ -63,6 +91,7 @@ export default function Home() {
     [products],
   );
 
+  // 只有“接口通 + 数据库 ok”才算健康；offline 时不再显示 health 的旧值。
   const healthy = !offline && health?.database === "ok";
 
   return (
@@ -131,6 +160,7 @@ export default function Home() {
             ) : (
               <div className="divide-y divide-[#f0f4f2]">
                 {recent.map((product) => {
+                  // 后端可能返回前端尚未认识的状态；用 draft 兜底保证徽章不崩。
                   const status = STATUS[product.status] ?? STATUS.draft;
                   return (
                     <Link
@@ -140,6 +170,8 @@ export default function Home() {
                     >
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#e1e9e6] bg-[#f7faf9]">
                         {product.image_url ? (
+                          // 后端返回的是 /uploads/xxx 相对路径，浏览器直接访问会落到前端域名而 404；
+                          // 必须拼上 API_BASE。若已是 http(s) 绝对地址（对象存储）则原样使用。
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             alt={product.title}

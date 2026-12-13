@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 全站顶部导航（client component）
+ *
+ * 位置：几乎所有页面顶部都会渲染；负责品牌、模块导航、当前用户与退出。
+ * 输入：无 props；从 useAuth() 读取 user/loading/logout/isAdmin。
+ * 输出：<header>；导航项根据角色动态变化。
+ * 依赖：next/link、next/navigation 的 usePathname、Suspense、AuthProvider、API_BASE。
+ * 阅读顺序：先看 NAV/USER_NAV 的匹配函数，再看 SiteHeader 里的角色分支，
+ *           最后看 Suspense 包裹 HeaderNav 的原因。
+ *
+ * 坑：普通用户（role=user）只看到“我的记录”，管理员额外看到“用户”；
+ *     不要把角色判断散落到各个 Link 上，集中在这里便于维护。
+ */
+
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense } from "react";
@@ -20,6 +34,8 @@ type NavItem = {
   match: (path: string) => boolean;
 };
 
+// 普通用户看不到标注/评测等内部模块，只保留“我的记录”。
+// match 用 startsWith 而不是全等，保证详情页（/my/xxx）也能高亮父级菜单。
 const USER_NAV: NavItem[] = [
   {
     href: "/my",
@@ -71,9 +87,17 @@ function HeaderNav({ items }: { items: NavItem[] }) {
   );
 }
 
+/**
+ * 全站顶部导航（客户端组件，无 props）。
+ * 根据 useAuth() 的 user/role 决定展示哪些入口：
+ * 普通用户只看“我的记录”，标注/复核/管理员按角色追加工作台入口。
+ * 退出登录会调用 AuthProvider.logout，失败也会清本地 token。
+ */
 export function SiteHeader() {
   const { user, loading, logout, isAdmin } = useAuth();
 
+  // 三档权限：普通用户 -> 仅我的记录；管理员 -> 全站 + 用户管理；其余内部角色 -> 全站。
+  // 注意这只是“显示层”权限，真正的接口鉴权必须由后端再做一次（前端可被绕过）。
   const items: NavItem[] =
     user?.role === "user"
       ? USER_NAV
@@ -109,6 +133,9 @@ export function SiteHeader() {
             </span>
           </Link>
 
+          {/* HeaderNav 里调用了 usePathname()。Next 16 在预渲染时要求这类
+                      动态 hook 处于 Suspense 边界内，否则 build 会报错；
+                      fallback 用同尺寸骨架，避免导航条在 hydration 时跳动。 */}
           <Suspense fallback={<div className="h-8 w-56 rounded-lg bg-[#f4f7f6]" />}>
             <HeaderNav items={items} />
           </Suspense>

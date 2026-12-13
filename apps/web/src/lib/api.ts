@@ -1,19 +1,57 @@
+/**
+ * 前端 API 访问层（唯一与后端 /api/v1 通信的地方）
+ *
+ * 位置：被所有页面/组件引用；封装 baseURL、token、错误格式与 401 广播。
+ * 输入：各业务函数的参数（JSON 对象或 FormData）。
+ * 输出：类型化的 Promise；失败时抛 ApiError（带 HTTP status）。
+ * 依赖：浏览器 fetch、localStorage；NEXT_PUBLIC_API_BASE 环境变量。
+ * 阅读顺序：
+ *   1) API_BASE 与 token 读写；
+ *   2) ApiError / detailMessage / notifyAuthRequired 三个错误处理件；
+ *   3) request<T> 的统一逻辑（所有 JSON 接口都走它）；
+ *   4) 按业务域阅读：产品 → workflow → 生成/合规 → 图片 → 标注 → 用户 → 翻译。
+ *
+ * 坑 1：带文件上传时绝对不要手动设 Content-Type: application/json，
+ *       浏览器要自己生成 multipart 的 boundary，手动设置会导致后端解析失败。
+ * 坑 2：NEXT_PUBLIC_ 变量在构建时内联，改 .env 后必须重启 dev server。
+ * 坑 3：401 只广播事件、不在这里跳转，避免 API 层依赖路由；提示条负责引导登录。
+ */
+
+/**
+ * 后端地址：默认本机 FastAPI（8000），部署时用 NEXT_PUBLIC_API_BASE 覆盖。
+ * 必须是浏览器可达的地址；写成 http://api:8000 这类容器内主机名，浏览器会解析失败。
+ */
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
 
+// token 存 localStorage：刷新/新标签页都能恢复登录。
+// 代价是 XSS 可读；教学项目可接受，生产更推荐 HttpOnly Cookie。
+// 改 key 会导致所有已登录用户被登出，升级时要做迁移。
 const TOKEN_KEY = "bugu_token";
 
+/**
+ * SSR/预渲染时没有 window，必须提前返回 null；
+ * 直接访问 localStorage 会抛 ReferenceError，这是 Next.js 最常见的服务端报错之一。
+ */
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem(TOKEN_KEY);
 }
 
+/**
+ * 传 null 表示登出：removeItem 比 setItem("") 更干净，
+ * 否则 getToken() 会返回空串，被误判成“有 token”。
+ */
 export function setToken(token: string | null) {
   if (typeof window === "undefined") return;
   if (token) window.localStorage.setItem(TOKEN_KEY, token);
   else window.localStorage.removeItem(TOKEN_KEY);
 }
 
+/**
+ * 自定义错误保留 status：调用方可以据此区分 401（未登录）、
+ * 409（状态冲突，如步骤未解锁/重复提交）等，而不是只拿到一句字符串。
+ */
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -23,18 +61,30 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 单个识别属性：value 可能是单值或多值（卖点），
+ * confidence 用于前端标黄低置信度，evidence 是模型给出的依据。
+ */
 export type AttributeValue = {
   value: string | string[];
   confidence: number;
   evidence: string;
 };
 
+/**
+ * 尺码表的一行（内部统一用下胸围/胸围表示，展示时再补单位）。
+ *  * 关键字段：size 尺码、underbust 下胸围、bust 胸围。
+ */
 export type SizeChartRow = {
   size: string;
   underbust: string;
   bust: string;
 };
 
+/**
+ * mock=true 表示当前是离线/示例模型结果；fallback_reason 说明降级原因，
+ * 前端应如实展示，避免把示例结果当成真实 AI 输出。
+ */
 export type Recognition = {
   mock: boolean;
   items: Record<string, AttributeValue>;
@@ -45,6 +95,10 @@ export type Recognition = {
   fallback_reason?: string;
 };
 
+/**
+ * status 用联合类型列出已知值，同时保留 `| string`：
+ * 后端新增状态时前端仍能编译，但展示层必须做好兜底（见各页 STATUS 映射）。
+ */
 export type Product = {
   id: string;
   sku: string;
@@ -56,6 +110,10 @@ export type Product = {
   created_at: string;
 };
 
+/**
+ * 8 个固定属性的中文名。顺序与后端识别字段一致；
+ * 页面只负责展示，不要在各处重复写“品类/杯型”等文案。
+ */
 export const ATTRIBUTE_LABELS: Record<string, string> = {
   category: "品类",
   cup: "杯型",
@@ -67,11 +125,17 @@ export const ATTRIBUTE_LABELS: Record<string, string> = {
   selling_points: "卖点",
 };
 
+// 401 统一广播自定义事件，由 components/auth-required-notice.tsx 监听。
+// 这样 API 层不需要 import React/路由，也不会在登录页重复弹提示。
+// 只处理 401：403 是“已登录但无权限”，不应引导去登录。
 function notifyAuthRequired(status: number) {
   if (status !== 401 || typeof window === "undefined") return;
   window.dispatchEvent(new Event("bugu:unauthorized"));
 }
 
+// FastAPI 的 detail 有三种常见形态：
+// 1) 字符串；2) 对象 { message }；3) 422 校验错误数组 [{ msg }]。
+// 统一抽取成一句可展示的中文，避免前端把 [object Object] 直接渲染给用户。
 function detailMessage(detail: unknown, fallback: string): string {
   if (typeof detail === "string" && detail.trim()) return detail;
   if (detail && typeof detail === "object" && "message" in detail) {
@@ -85,6 +149,13 @@ function detailMessage(detail: unknown, fallback: string): string {
   return fallback;
 }
 
+// 所有 JSON 接口的统一入口，做了五件事：
+// 1) FormData 不设 Content-Type（浏览器生成 boundary）；
+// 2) 自动附加 Bearer token；
+// 3) credentials: "include" 允许后端下发 Cookie（双保险）；
+// 4) 先读 text 再尝试 JSON —— 204/空响应/纯文本错误都能处理；
+// 5) 非 2xx 广播 401 并抛出带 status 的 ApiError。
+// 坑：不要用 res.json() 直接解析，空 body 会抛 SyntaxError，掩盖真正的 HTTP 错误。
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData)) {
@@ -119,10 +190,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+/**
+ * 健康检查：工作台首页用来显示 API/数据库是否可用。
+ */
 export function getHealth() {
   return request<{ status: string; database: string }>("/api/v1/health");
 }
 
+/**
+ * 通用图片上传，返回后端可访问的相对 URL（如 /uploads/xxx.jpg）。
+ * 注意 body 必须是 FormData，request 会自动跳过 JSON Content-Type。
+ */
 export function uploadImage(file: File) {
   const body = new FormData();
   body.append("file", file);
@@ -132,6 +210,9 @@ export function uploadImage(file: File) {
   });
 }
 
+/**
+ * 创建样衣任务：title 来自文件名，image_url 是 uploadImage 的返回值。
+ */
 export function createProduct(input: { title: string; image_url: string }) {
   return request<Product>("/api/v1/products", {
     method: "POST",
@@ -139,6 +220,10 @@ export function createProduct(input: { title: string; image_url: string }) {
   });
 }
 
+/**
+ * 六步流程的稳定 key（后端用它判断门禁），title 只是展示文案。
+ * 前端不要用 step 数字硬编码业务含义，优先用 key。
+ */
 export type WorkflowStepKey =
   | "recognize"
   | "confirm_attributes"
@@ -147,6 +232,11 @@ export type WorkflowStepKey =
   | "copy_confirm"
   | "assets";
 
+/**
+ * 六步流程里的一个步骤快照（后端算好，前端只展示）。
+ *  * 关键字段：step 序号、key 稳定标识、title 展示名、locked/completed 状态、
+ *  * blocking_reason 锁定原因（父页面用它在“下一步”处解释为什么不能点）。
+ */
 export type WorkflowStep = {
   step: number;
   key: WorkflowStepKey | string;
@@ -157,6 +247,11 @@ export type WorkflowStep = {
   blocking_reason: string | null;
 };
 
+/**
+ * 服务端计算的流程快照：current_step 是门禁唯一事实来源，
+ * steps[].blocking_reason 用于告诉用户“下一步为什么锁着”。
+ * active_generation_id 决定第 4–6 步操作哪一版文案。
+ */
 export type ProductWorkflow = {
   product_id: string;
   product_status: string;
@@ -170,12 +265,19 @@ export type ProductWorkflow = {
   blocking_reason: string;
 };
 
+/**
+ * 拉取流程状态；进入向导页、每次完成一步后都要重新调用。
+ */
 export function getProductWorkflow(productId: string) {
   return request<ProductWorkflow>(
     `/api/v1/products/${productId}/workflow`,
   );
 }
 
+/**
+ * 切换“当前文案版本”：合规、文案确认、套图都跟着它走。
+ * 传 null 表示取消选择（回退到最新版本）。
+ */
 export function setActiveGeneration(
   productId: string,
   generationId: string | null,
@@ -186,20 +288,32 @@ export function setActiveGeneration(
   });
 }
 
+/**
+ * 列表接口：后端按当前用户权限过滤（普通用户只看自己的）。
+ */
 export function listProducts() {
   return request<Product[]>("/api/v1/products");
 }
 
+/**
+ * 单件详情：标题、主图、识别属性、状态。
+ */
 export function getProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}`);
 }
 
+/**
+ * 第 2 步“确认属性”：把识别结果落库为 confirmed，解锁内容生成。
+ */
 export function confirmProductAttributes(productId: string) {
   return request<Product>(`/api/v1/products/${productId}/confirm`, {
     method: "POST",
   });
 }
 
+/**
+ * 尺码表是结构化数组而不是文本，保存时整体覆盖。
+ */
 export function updateSizeChart(productId: string, rows: SizeChartRow[]) {
   return request<Product>(`/api/v1/products/${productId}/size-chart`, {
     method: "PATCH",
@@ -207,6 +321,9 @@ export function updateSizeChart(productId: string, rows: SizeChartRow[]) {
   });
 }
 
+/**
+ * 单属性修改：confirm=true 表示人工确认过该字段（用于置信度/门禁统计）。
+ */
 export function updateProductAttribute(
   productId: string,
   key: string,
@@ -218,6 +335,10 @@ export function updateProductAttribute(
   });
 }
 
+/**
+ * 删除不复用 request：后端成功可能返回 204 空 body，且失败格式不统一。
+ * 这里单独解析 detail，保证“有业务记录不能删”等提示能原样展示。
+ */
 export async function deleteProduct(id: string): Promise<void> {
   const headers: HeadersInit = {};
   const token = getToken();
@@ -236,6 +357,9 @@ export async function deleteProduct(id: string): Promise<void> {
   }
 }
 
+/**
+ * 触发 AI 识别（同步接口）：耗时较长，前端要自己维护进度条与超时提示。
+ */
 export function recognizeProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}/recognize`, {
     method: "POST",
@@ -243,6 +367,9 @@ export function recognizeProduct(id: string) {
 }
 
 
+/**
+ * 三个文案变体的四维评分（合规/可读/关键词/文化适配），仅用于展示对比。
+ */
 export type VariantScores = {
   comp: number;
   read: number;
@@ -250,6 +377,10 @@ export type VariantScores = {
   culture: number;
 };
 
+/**
+ * 文案变体预览（stable/social/promo 三选一在右侧卡片展示）。
+ *  * 关键字段：id 变体标识、name/tag 展示名、title 标题、scores 四维评分、note 说明。
+ */
 export type VariantPreview = {
   id: "stable" | "social" | "promo" | string;
   name: string;
@@ -259,6 +390,10 @@ export type VariantPreview = {
   note: string;
 };
 
+/**
+ * 生成时引用的 RAG 知识来源，用于向运营解释“这句话的依据是什么”。
+ *  * 关键字段：code 来源编号、title 标题、note 摘要、score 相关度、category 分类、doc_id 文档 id。
+ */
 export type Source = {
   code: string;
   title: string;
@@ -269,6 +404,10 @@ export type Source = {
   source?: string;
 };
 
+/**
+ * 产品图片库中的一张图（主图/卖点图/面料图/尺码图/场景图/用户上传）。
+ *  * 关键字段：kind 图片类型、source 来源（generated/upload）、sort_order 顺序、image_url 可访问地址。
+ */
 export type ProductImage = {
   id: string;
   product_id: string;
@@ -280,6 +419,11 @@ export type ProductImage = {
   created_at: string;
 };
 
+/**
+ * 一版 Listing 的结构化正文，也是第 5 步 diff 的比较对象。
+ *  * 关键字段：title/bullets/description/keywords 文案主体，size_chart/fabric/care 商品信息，
+ *  * scores 四维评分，variant_previews 变体预览，sources 引用来源，model/mock 生成模型与是否示例数据。
+ */
 export type GenerationContent = {
   title: string;
   bullets: string[];
@@ -298,6 +442,10 @@ export type GenerationContent = {
   variant: string;
 };
 
+/**
+ * 一次文案生成记录：content 是当前版本，original_content 是合规修改前快照，
+ * 两者都保留才能在第 5 步做 diff。content_confirmed_at 非空表示文案已确认。
+ */
 export type Generation = {
   id: string;
   product_id: string;
@@ -313,6 +461,10 @@ export type Generation = {
   created_at: string;
 };
 
+/**
+ * 批量生成（多平台 × 多语言）：整体成功，但单项可能失败，
+ * 所以返回 { items, errors } 而不是直接抛错 —— 部分成功也要让用户看到。
+ */
 export async function generateBatch(
   productId: string,
   force = false,
@@ -326,6 +478,9 @@ export async function generateBatch(
   );
 }
 
+/**
+ * 单条生成：平台/语言/变体由第 3 步选择。
+ */
 export function generateListing(
   id: string,
   input: { platform: string; language: string; variant: string },
@@ -336,8 +491,16 @@ export function generateListing(
   });
 }
 
+/**
+ * 合规规则等级：pass 通过、warn 建议修改、high 必须修改（high/warn 都会阻止导出）。
+ */
 export type ComplianceLevel = "pass" | "warn" | "high";
 
+/**
+ * 一条命中的合规规则。
+ *  * 关键字段：rule_id 规则标识、category 分类、level 等级、message 命中说明、
+ *  * suggestion 修改建议、location 命中字段（如 title/description）。
+ */
 export type ComplianceCheck = {
   rule_id: string;
   category: string;
@@ -347,6 +510,10 @@ export type ComplianceCheck = {
   location: string;
 };
 
+/**
+ * 合规结果：score + export_allowed 决定能否导出，
+ * checks 是逐条规则命中项，counts 用于顶部汇总。
+ */
 export type ComplianceResult = {
   generation_id: string;
   score: number;
@@ -357,10 +524,16 @@ export type ComplianceResult = {
   checked_at: string;
 };
 
+/**
+ * 产品图片库（主图/卖点图/面料图/尺码图/场景图）。
+ */
 export function listProductImages(productId: string) {
   return request<ProductImage[]>(`/api/v1/products/${productId}/images`);
 }
 
+/**
+ * 追加图片到产品图片库；FormData 由 request 自动处理 Content-Type。
+ */
 export async function uploadProductImage(productId: string, file: File) {
   const form = new FormData();
   form.append("file", file);
@@ -370,18 +543,28 @@ export async function uploadProductImage(productId: string, file: File) {
   });
 }
 
+/**
+ * 删除图片：后端返回 204，request 会把空 body 解析成 null。
+ */
 export function deleteProductImage(productId: string, imageId: string) {
   return request<void>(`/api/v1/products/${productId}/images/${imageId}`, {
     method: "DELETE",
   });
 }
 
+/**
+ * 第 5 步“确认文案”：确认后才能进入套图与导出。
+ */
 export async function confirmGeneration(generationId: string): Promise<Generation> {
   return request<Generation>(`/api/v1/generations/${generationId}/confirm`, {
     method: "POST",
   });
 }
 
+/**
+ * 生成套图（可能耗时数十秒）：单独实现 fetch 以便给出更具体的错误前缀。
+ * 返回 ProductImage[]，前端直接替换图片列表。
+ */
 export async function generateImageSet(
   productId: string,
   content?: GenerationContent,
@@ -408,10 +591,16 @@ export async function generateImageSet(
   return (await response.json()) as ProductImage[];
 }
 
+/**
+ * 套图打包下载地址：交给 <a href> 直接触发浏览器下载，避免把 zip 读进内存。
+ */
 export function imageSetExportUrl(productId: string) {
   return `${API_BASE}/api/v1/products/${productId}/images/export`;
 }
 
+/**
+ * 拖拽排序后整体提交 image_ids，后端按数组顺序重排。
+ */
 export function reorderProductImages(productId: string, imageIds: string[]) {
   return request<ProductImage[]>(`/api/v1/products/${productId}/images/order`, {
     method: "PATCH",
@@ -419,18 +608,32 @@ export function reorderProductImages(productId: string, imageIds: string[]) {
   });
 }
 
+/**
+ * 长图/详情页是后端渲染好的图片，同样用 <img src> 直接加载。
+ */
 export function longImageUrl(productId: string) {
   return `${API_BASE}/api/v1/products/${productId}/long-image.png`;
 }
 
+/**
+ * 后端渲染的“详情页长图”地址（PNG），可直接作为 <img src> 使用。
+ *  * 注意：带鉴权的接口不能用这种方式，图片接口本身是公开的。
+ */
 export function detailPageUrl(generationId: string) {
   return `${API_BASE}/api/v1/generations/${generationId}/detail-page.png`;
 }
 
+/**
+ * 某产品的全部文案版本；第 3/4/5 步都基于它选择当前版本。
+ */
 export function listGenerations(id: string) {
   return request<Generation[]>(`/api/v1/products/${id}/generations`);
 }
 
+/**
+ * 保存人工修改后的文案；recheck=true 让后端立即重跑合规，
+ * 这样第 4 步的分数不会停留在旧文本上。
+ */
 export function saveGenerationContent(
   generationId: string,
   content: GenerationContent,
@@ -445,6 +648,9 @@ export function saveGenerationContent(
   );
 }
 
+/**
+ * 全量合规检查；返回每条规则的 level/message/suggestion。
+ */
 export function checkCompliance(generationId: string) {
   return request<ComplianceResult>(
     `/api/v1/generations/${generationId}/compliance`,
@@ -452,6 +658,9 @@ export function checkCompliance(generationId: string) {
   );
 }
 
+/**
+ * 单条规则复查：用户改完一处文案后只重跑这一条，减少等待。
+ */
 export function checkComplianceItem(generationId: string, ruleId: string) {
   return request<ComplianceCheck>(
     `/api/v1/generations/${generationId}/compliance/${ruleId}`,
@@ -460,6 +669,9 @@ export function checkComplianceItem(generationId: string, ruleId: string) {
 }
 
 
+/**
+ * AI 修复建议：返回可直接替换的文本片段；mock=true 时仍是示例结果。
+ */
 export function suggestComplianceFix(
   generationId: string,
   ruleId: string,
@@ -479,6 +691,9 @@ export function suggestComplianceFix(
   });
 }
 
+/**
+ * 把人工确认/修改后的检查结果写回，ruleId 为空表示整批提交。
+ */
 export function commitCompliance(
   generationId: string,
   checks: ComplianceCheck[],
@@ -493,6 +708,10 @@ export function commitCompliance(
   );
 }
 
+/**
+ * 导出文案包（Blob）：成功返回二进制，失败时后端仍返回 JSON detail，
+ * 所以先判断 response.ok，再决定解析 JSON 还是读 blob。
+ */
 export async function exportGeneration(
   generationId: string,
   content?: GenerationContent,
@@ -518,6 +737,10 @@ export async function exportGeneration(
   return response.blob();
 }
 
+/**
+ * 评测看板的完整数据结构：识别/RAG/合规/性能/模型对比/失败案例。
+ * 字段较多但都是只读展示，改后端评测口径时同步这里即可。
+ */
 export type EvalSummary = {
   dataset: {
     version: string;
@@ -587,16 +810,27 @@ export type EvalSummary = {
   methodology: string[];
 };
 
+/**
+ * 评测汇总：示例数据与真实评测共用同一结构。
+ */
 export function getEvalSummary() {
   return request<EvalSummary>("/api/v1/eval/summary");
 }
 
+/**
+ * 标注字段定义（由后端下发，前端不硬编码 8 项枚举）。
+ *  * 关键字段：key 字段标识、label 中文名、options 可选值。
+ */
 export type AnnotationField = {
   key: string;
   label: string;
   options: string[];
 };
 
+/**
+ * 标注记录：status 是审核状态机（draft → submitted → reviewed/rejected），
+ * labeler_id/reviewer_id 用于“不能自审”和“只能改自己的草稿”判断。
+ */
 export type AnnotationRecord = {
   id: string;
   product_id: string;
@@ -613,12 +847,19 @@ export type AnnotationRecord = {
   updated_at: string;
 };
 
+/**
+ * 标注队列中的一项。
+ *  * 关键字段：product 产品、annotation 标注记录（null 表示还没开始）、progress 完成进度。
+ */
 export type AnnotationQueueItem = {
   product: Product;
   annotation: AnnotationRecord | null;
   progress: number;
 };
 
+/**
+ * 标注工作台顶部统计：total 总数、pending 待处理、draft 草稿、submitted 已提交、reviewed 已复核。
+ */
 export type AnnotationStats = {
   total: number;
   pending: number;
@@ -627,26 +868,43 @@ export type AnnotationStats = {
   reviewed: number;
 };
 
+/**
+ * 8 属性的可选值由后端下发，前端不硬编码枚举（改标注规范只需改后端）。
+ */
 export function getAnnotationFields() {
   return request<{ fields: AnnotationField[] }>("/api/v1/annotations/fields");
 }
 
+/**
+ * 队列按状态筛选；status 必须 encodeURIComponent，
+ * 防止以后扩展出带特殊字符的状态值破坏 URL。
+ */
 export function getAnnotationQueue(status = "all") {
   return request<AnnotationQueueItem[]>(
     `/api/v1/annotations/queue?status=${encodeURIComponent(status)}`,
   );
 }
 
+/**
+ * 顶部统计：total/pending/draft/submitted/reviewed。
+ */
 export function getAnnotationStats() {
   return request<AnnotationStats>("/api/v1/annotations/stats");
 }
 
+/**
+ * 取单个产品的标注详情（产品 + 标注记录 + 进度）。
+ *  * annotation 为 null 表示尚未创建草稿；401 会触发全局登录提示。
+ */
 export function getAnnotation(productId: string) {
   return request<{ product: Product; annotation: AnnotationRecord | null; progress: number }>(
     `/api/v1/annotations/${productId}`,
   );
 }
 
+/**
+ * 保存草稿（PUT 幂等）：允许 8 项没填完。
+ */
 export function saveAnnotation(
   productId: string,
   input: { labels: Record<string, string>; notes?: string },
@@ -657,6 +915,9 @@ export function saveAnnotation(
   });
 }
 
+/**
+ * 提交标注：后端会校验 8 项齐全，并把状态改为 submitted 锁定编辑。
+ */
 export function submitAnnotation(
   productId: string,
   input: { labels: Record<string, string>; notes?: string },
@@ -667,6 +928,9 @@ export function submitAnnotation(
   });
 }
 
+/**
+ * 复核：reviewed 通过 / rejected 驳回；驳回原因由 note 传递。
+ */
 export function reviewAnnotation(
   productId: string,
   input: { decision: "reviewed" | "rejected"; note?: string },
@@ -677,6 +941,9 @@ export function reviewAnnotation(
   });
 }
 
+/**
+ * 导出 JSONL 数据集（Blob）；dataset 是训练/评测的输入。
+ */
 export async function exportAnnotations(): Promise<Blob> {
   const headers: HeadersInit = {};
   const token = getToken();
@@ -694,8 +961,16 @@ export async function exportAnnotations(): Promise<Blob> {
   return response.blob();
 }
 
+/**
+ * 四种角色：admin 管理员、labeler 标注员、reviewer 复核员、user 普通用户。
+ * 权限判断收口在 AuthProvider 的 canReview/isAdmin，不要在页面里散写字符串。
+ */
 export type Role = "admin" | "labeler" | "reviewer" | "user";
 
+/**
+ * 用户账号信息（接口返回，不含密码）。
+ *  * 关键字段：username 登录名、display_name 显示名、role 角色、is_active 是否启用。
+ */
 export type User = {
   id: string;
   username: string;
@@ -705,6 +980,9 @@ export type User = {
   created_at: string;
 };
 
+/**
+ * 注册成功直接返回 token：前端无需再调一次 login。
+ */
 export function register(input: {
   username: string;
   display_name: string;
@@ -716,6 +994,9 @@ export function register(input: {
   );
 }
 
+/**
+ * 登录：username 由页面 trim 后传入。
+ */
 export function login(username: string, password: string) {
   return request<{ access_token: string; token_type: string; user: User }>(
     "/api/v1/auth/login",
@@ -723,18 +1004,31 @@ export function login(username: string, password: string) {
   );
 }
 
+/**
+ * 登出：后端使会话失效；前端无论成功失败都要清本地 token。
+ */
 export function logout() {
   return request<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" });
 }
 
+/**
+ * 用当前 token 换用户信息；401 时 AuthProvider 会清 token。
+ */
 export function getMe() {
   return request<User>("/api/v1/auth/me");
 }
 
+/**
+ * 以下用户管理接口仅管理员可用，后端必须做角色校验。
+ */
 export function listUsers() {
   return request<User[]>("/api/v1/users");
 }
 
+/**
+ * 管理员创建用户；role 决定其能进入标注/复核/管理页面。
+ *  * 非管理员调用会得到 403，页面应先做 isAdmin 判断再展示入口。
+ */
 export function createUser(input: {
   username: string;
   display_name: string;
@@ -747,6 +1041,9 @@ export function createUser(input: {
   });
 }
 
+/**
+ * 管理员更新用户；只传需要改的字段（PATCH 语义），未传字段保持不变。
+ */
 export function updateUser(
   id: string,
   input: Partial<{ display_name: string; password: string; role: Role; is_active: boolean }>,
@@ -757,10 +1054,16 @@ export function updateUser(
   });
 }
 
+/**
+ * 管理员删除用户；后端会拒绝删除最后一个管理员等危险操作，错误信息直接展示。
+ */
 export function deleteUser(id: string) {
   return request<null>(`/api/v1/users/${id}`, { method: "DELETE" });
 }
 
+/**
+ * 单条翻译结果：text 译文、target_language 目标语言、model 模型、mock 是否示例数据。
+ */
 export type TranslateResult = {
   text: string;
   target_language: string;
@@ -768,6 +1071,9 @@ export type TranslateResult = {
   mock: boolean;
 };
 
+/**
+ * 单条翻译（中英互转），用于文案预览。
+ */
 export function translateText(text: string, targetLanguage: string) {
   return request<TranslateResult>(`/api/v1/translate`, {
     method: "POST",
@@ -775,6 +1081,10 @@ export function translateText(text: string, targetLanguage: string) {
   });
 }
 
+/**
+ * 批量翻译结果：translations 与输入同序、target_language 目标语言、
+ *  * failed 失败条数（部分成功时前端仍可展示成功项）。
+ */
 export type TranslateBatchResult = {
   translations: string[];
   target_language: string;
@@ -783,6 +1093,10 @@ export type TranslateBatchResult = {
   failed?: number;
 };
 
+/**
+ * 批量翻译：第 5 步把原始/修改后文案去重后一次翻译，
+ * 返回顺序与输入一致；failed 表示失败条数（部分成功仍可用）。
+ */
 export function translateBatch(texts: string[], targetLanguage = "zh") {
   return request<TranslateBatchResult>(`/api/v1/translate/batch`, {
     method: "POST",
@@ -790,8 +1104,14 @@ export function translateBatch(texts: string[], targetLanguage = "zh") {
   });
 }
 
+/**
+ * AI 换背景的预设场景：home 居家、commute 通勤、resort 度假、studio 棚拍、festival 节日。
+ */
 export type BackgroundScene = "home" | "commute" | "resort" | "studio" | "festival";
 
+/**
+ * AI 换背景：scene 是预设场景枚举，prompt 是可选的补充描述。
+ */
 export function generateBackground(
   productId: string,
   scene: BackgroundScene,

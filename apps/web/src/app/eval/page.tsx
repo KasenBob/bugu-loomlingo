@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 评测看板（/eval）
+ *
+ * 位置：内部角色（标注员/复核员/管理员）查看 AI 质量指标；普通用户导航里没有入口。
+ * 输入：/api/v1/eval/summary 的 EvalSummary。
+ * 输出：识别准确率、RAG、合规混淆矩阵、模型对比、失败案例等只读图表。
+ * 依赖：getEvalSummary、SiteHeader、Metric 小组件。
+ * 阅读顺序：先看加载/错误/空三态，再看顶部 6 个 Metric，
+ *           最后看逐属性条形图与混淆矩阵的阈值含义。
+ *
+ * 坑：页面明确标注“示例数据”，不要把这里的数字当成真实生产评测；
+ *     混淆矩阵的 TP/FP/FN/TN 方向由后端定义，改口径时前后端要一起改。
+ */
+
 import { useEffect, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
@@ -16,6 +30,8 @@ const FIELD_LABELS: Record<string, string> = {
   selling_points: "卖点",
 };
 
+// 纯展示卡片：tone 只控制数字颜色，不参与业务判断。
+// 把重复的“标题+大数字+说明”抽出来，避免 6 张卡片复制粘贴。
 function Metric({
   label,
   value,
@@ -44,11 +60,17 @@ function Metric({
   );
 }
 
+/**
+ * 评测页：展示示例/真实评测的汇总指标与对比结果。
+ * 只读页面，数据来自 /eval/summary；mock 数据会显式标注，避免误读。
+ */
 export default function EvalPage() {
   const [data, setData] = useState<EvalSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  // reloadKey 变化时重新请求；cancelled 防止旧请求覆盖新结果
+  // （快速点重试时尤其容易发生）。
   useEffect(() => {
     let cancelled = false;
     getEvalSummary()
@@ -65,6 +87,8 @@ export default function EvalPage() {
     };
   }, [reloadKey]);
 
+  // 错误态整页早返回：保证用户看到明确的重试按钮，
+  // 而不是一堆显示 0 的图表（那会让人误以为评测结果真的很差）。
   if (error) {
     return (
       <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
@@ -100,6 +124,7 @@ export default function EvalPage() {
     );
   }
 
+  // 解构后模板更短；注意 data.models / data.bad_cases 仍在下面直接使用。
   const { recognition, rag, compliance, performance } = data;
 
   return (
@@ -176,6 +201,8 @@ export default function EvalPage() {
               </div>
               <div className="mt-4 space-y-3">
                 {recognition.per_field.map((item) => {
+                  // 阈值约定：≥90% 绿色、85–90% 黄色、<85% 红色。
+                  // 这是产品口径，不是统计学结论；调整阈值时只改这里。
                   const tone =
                     item.accuracy >= 90
                       ? "bg-[#0f6b5c]"

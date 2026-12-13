@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 向导第 6 步：套图生成与编辑（导出前最后一站）
+ *
+ * 位置：products/[id]/page.tsx 的 step===6 渲染。
+ * 输入：onRefresh（生成/导出后刷新父页面流程）、onBlocked（401/409 门禁提示）。
+ * 输出：生成 5 张标准套图、插入/删除/排序图片、生成长图、下载套图 ZIP 或完整素材包。
+ * 依赖：lib/api 的 generateImageSet / listProductImages / uploadProductImage / reorderProductImages /
+ *       generateBackground / exportGeneration / longImageUrl / imageSetExportUrl。
+ * 阅读顺序：KIND_LABELS 与工具函数 → generationGate 门禁 → 状态 → 首次加载 → 各类操作 → 拖拽排序 → 渲染。
+ *
+ * 关键设计：
+ * - 门禁 generationGate：文案必须“已确认”且合规分 ≥100，否则所有生成/导出按钮禁用；
+ * - 所有需要登录的下载都手动 fetch 带 Authorization，再转 Blob 下载（<a href> 带不上 token）；
+ * - 拖拽排序采用“乐观更新 + 失败回滚”，避免每次拖动都等网络。
+ */
+
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { ProductNav } from "@/components/product-nav";
@@ -29,6 +45,7 @@ import {
 } from "@/lib/selected-generation";
 
 
+// 图片类型 → 中文标签；后端新增类型时回退显示文件名。
 const KIND_LABELS: Record<string, string> = {
   main: "主图",
   selling: "卖点图",
@@ -38,6 +55,8 @@ const KIND_LABELS: Record<string, string> = {
   background: "AI 场景",
 };
 
+// 合规页保存的“修正后正文”通过 sessionStorage 传递：
+// 套图与导出必须使用修正后的内容，而 generation.content 可能还是修正前的旧值。
 type Corrected = { generationId: string; content: GenerationContent };
 
 function readCorrected(productId: string): Corrected | null {
@@ -49,6 +68,8 @@ function readCorrected(productId: string): Corrected | null {
   }
 }
 
+// 通用 Blob 下载：创建临时 URL → <a download> → 立即 revoke。
+// 不要延迟 revoke，否则 Safari 可能下载到空文件；立即 revoke 已足够（点击是同步触发）。
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -58,6 +79,7 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+// 手动 fetch 的鉴权头：token 放 Authorization，浏览器同时带 cookie（credentials: include）。
 function authHeaders(json = false): HeadersInit {
   const headers: Record<string, string> = {};
   if (json) headers["Content-Type"] = "application/json";
@@ -66,6 +88,8 @@ function authHeaders(json = false): HeadersInit {
   return headers;
 }
 
+// 把后端错误响应转成 ApiError，保留 status 供调用方识别 409/401。
+// detail 兼容三种形态：字符串、{message}、其他（回退默认文案）。
 async function errorFromResponse(res: Response, fallback: string) {
   let message = fallback;
   try {
@@ -82,6 +106,11 @@ async function errorFromResponse(res: Response, fallback: string) {
   return new ApiError(message, res.status);
 }
 
+// 套图门禁（前端预判，后端仍会校验）：
+// - 必须有当前文案版本；
+// - content_confirmed_at 非空（第 5 步确认过）；
+// - compliance_score >= 100（第 4 步全部通过）。
+// 返回 ready + 具体原因，按钮禁用时也把原因展示给用户。
 function generationGate(generation: Generation | null) {
   const score = generation?.compliance_score ?? null;
   const ready =
@@ -94,15 +123,23 @@ function generationGate(generation: Generation | null) {
   return { ready, message };
 }
 
+/**
+ * 向导第 6 步的 props。
+ * - onRefresh：生成套图/导出/删除图片后让父页面重新拉 workflow 与图片计数。
+ * - onBlocked：401/409（文案未确认、合规未满 100 分等）时交给父页面统一提示。
+ */
 type StepProps = {
   onRefresh?: () => void;
   onBlocked?: (message: string) => void;
 };
 
+// 视图主体：同时管理“图片列表”和“当前文案版本”，两者缺一不可。
 function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const params = useParams<{ id: string }>();
   const id = params.id;
   const inputRef = useRef<HTMLInputElement>(null);
+  // 图片相关操作的状态：上传/导出/删除/排序/长图/背景各自 busy，
+  // 避免一个按钮的 loading 把整页锁死。
   const [product, setProduct] = useState<Product | null>(null);
   const [images, setImages] = useState<ProductImage[]>([]);
   const [generation, setGeneration] = useState<Generation | null>(null);
@@ -123,6 +160,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // 统一刷新：产品、图片、文案版本并发拉取。
+  // 版本优先级：服务端 active_generation_id > sessionStorage 记录 > 列表第一条。
   async function refresh() {
     const [nextProduct, nextImages, generations] = await Promise.all([
       getProduct(id),
@@ -143,6 +182,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     let active = true;
     (async () => {
       try {
+        // 首次加载：额外读取合规页写入的 corrected 记录，作为“没有 active/session 记录”时的候选。
+        // active 标志防止组件卸载后 setState。
         const [nextProduct, nextImages, generations] = await Promise.all([
           getProduct(id),
           listProductImages(id),
@@ -175,10 +216,16 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   useEffect(() => {
     return () => {
+      // 长图预览是 Blob URL，换图/卸载时必须 revoke，否则每生成一次泄漏一份图片内存。
       if (longPreview) URL.revokeObjectURL(longPreview);
     };
   }, [longPreview]);
 
+  // 生成 5 张标准套图：
+  // - 先过 generationGate，未通过直接提示；
+  // - 把合规页修正后的正文传给后端（generationId 必须匹配，防止串版本）；
+  // - 生成后 refresh + onRefresh，让图片列表与流程状态同步；
+  // 409/401 交给 onBlocked。
   async function generate() {
     const active = generation;
     if (!active) {
@@ -215,6 +262,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 追加用户自己的图片：最多 20 张（前端先挡），逐张上传。
+  // 结束后清空 input.value，否则连续选同一文件不会触发 change。
   async function onFiles(files: FileList | null) {
     if (!files?.length) return;
     if (images.length + files.length > 20) {
@@ -238,6 +287,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // AI 场景背景：只生成 1 张，追加到列表；
+  // 提示文案明确“主体来自原图、背景由模型生成”，要求人工复核后再用。
   async function makeBackground() {
     setBgBusy(true);
     setError("");
@@ -253,6 +304,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 删除前 window.confirm；成功后本地移除，不整页刷新。
+  // 删除中只禁用当前卡片按钮（deleting 存 id）。
   async function remove(image: ProductImage) {
     if (!window.confirm(`删除「${image.filename}」？删除后不可恢复。`)) return;
     setDeleting(image.id);
@@ -268,6 +321,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 本地移动：splice 取出再插入到目标位置，返回新数组（不修改原数组）。
   function moveLocal(sourceId: string, targetId: string): ProductImage[] {
     const from = images.findIndex((item) => item.id === sourceId);
     const to = images.findIndex((item) => item.id === targetId);
@@ -278,6 +332,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     return next;
   }
 
+  // 拖拽落点：先乐观更新 UI，再提交完整 id 顺序；
+  // 失败时回滚到 before，保证界面与后端一致。
   async function dropOn(targetId: string) {
     const sourceId = dragId;
     setDragId(null);
@@ -304,6 +360,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 生成长图：后端按当前图片顺序拼图，返回 PNG。
+  // 这里手动 fetch 是因为需要 Authorization；成功后把 Blob 转成预览 URL。
+  // 409/401 交给 onBlocked。
   async function generateLong() {
     const active = generation;
     if (!active) {
@@ -339,6 +398,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 下载套图 ZIP：同样手动 fetch → Blob → saveBlob。
+  // 门禁不通过时按钮已禁用，这里再判一次防直接调用。
   async function downloadSet() {
     if (downloadingSet) return;
     if (!generationGate(generation).ready) {
@@ -364,6 +425,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 下载完整素材包：使用合规修正后的正文（corrected），
+  // 保证导出内容与第 4 步看到的最终文案一致。
   async function downloadBundle() {
     if (exporting) return;
     const active = generation;
@@ -690,6 +753,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   );
 }
 
+// Suspense 占位：GalleryView 使用 useParams，Next.js 要求被 Suspense 包裹。
 function GalleryFallback() {
   return (
     <div className="text-[#1f2a2a]">
@@ -700,6 +764,10 @@ function GalleryFallback() {
   );
 }
 
+/**
+ * 向导第 6 步：套图生成与导出（默认导出）。
+ * 外层 Suspense 包住使用 useParams 的 GalleryView，满足 Next 16 的构建约束。
+ */
 export default function GalleryStep(props: StepProps) {
   return (
     <Suspense fallback={<GalleryFallback />}>

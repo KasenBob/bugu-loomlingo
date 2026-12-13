@@ -1,3 +1,9 @@
+"""中文导读
+--------
+LLM 合规判定的四个边界：缺失规则要补齐、医疗宣称硬拦截、默认尺码表不误报、
+LLM 失败要降级到规则版。全部用 ``monkeypatch`` 替换 ``_call_llm``，不发真实请求。
+"""
+
 from app.models import Generation
 from app.services import compliance_llm
 
@@ -29,6 +35,8 @@ def _pass_all() -> dict:
     }
 
 
+# 保护 LLM 输出的归一化：模型只回部分规则时，normalize 必须补齐 8 条、缺失按 100 分 pass。
+# 为什么：少一条规则会让导出闸门误判为“未检查”，学生看到的分数也会跳变。
 def test_normalize_fills_missing_rules(monkeypatch) -> None:
     monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: _pass_all())
     result = compliance_llm.assess_compliance(_generation())
@@ -37,6 +45,8 @@ def test_normalize_fills_missing_rules(monkeypatch) -> None:
     assert result["export_allowed"] is True
 
 
+# 保护硬拦截：医疗功效/绝对化用语（“抗菌治疗，永久有效”）即使 LLM 判 pass 也必须 high，
+# 且 export_allowed=False。这是合规底线，不允许被模型“宽容”掉。
 def test_medical_claim_cannot_pass(monkeypatch) -> None:
     monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: _pass_all())
     result = compliance_llm.assess_compliance(_generation("抗菌治疗，永久有效"))
@@ -45,6 +55,8 @@ def test_medical_claim_cannot_pass(monkeypatch) -> None:
     assert result["export_allowed"] is False
 
 
+# 保护默认尺码表的误报修复：文案里只有数字尺码表时，SIZE_CHART 的 warn 要改回 pass。
+# 为什么：模板生成的 listing 都长这样，误报会让每一件样衣都过不了第 4 步。
 def test_default_cm_size_chart_does_not_warn(monkeypatch) -> None:
     raw = _pass_all()
     for item in raw["checks"]:
@@ -62,6 +74,8 @@ def test_default_cm_size_chart_does_not_warn(monkeypatch) -> None:
     assert result["score"] == 100
 
 
+# 保护降级路径：LLM 调用抛异常时回退规则版，rules_version 以 -fallback 结尾。
+# 为什么：现场断网/欠费不能阻断主流程，但必须让前端能看出“这是兜底结果”。
 def test_llm_failure_falls_back(monkeypatch) -> None:
     def boom(generation):
         raise RuntimeError("no key")

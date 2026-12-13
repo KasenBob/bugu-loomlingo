@@ -1,1 +1,14 @@
+/**
+ * 全局样式入口
+ *
+ * 位置：由 app/layout.tsx 引入，是所有页面的样式底座。
+ * 输入/输出：无运行时逻辑，只向浏览器输出 CSS。
+ * 依赖：Tailwind CSS 4 的 @import 机制。
+ * 阅读顺序：先看本文件确认“样式基本走 Tailwind 原子类”，
+ *           再读页面里的 className；业务色值（#0f6b5c 等）在各组件内直接写死。
+ *
+ * 坑：Tailwind 4 不再需要 tailwind.config.js 的 content 配置，
+ *     新增文件只要被源码引用就会被扫描；动态拼接的 class 不会被识别。
+ */
+
 @import "tailwindcss";

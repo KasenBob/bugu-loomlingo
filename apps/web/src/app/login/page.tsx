@@ -1,15 +1,37 @@
 "use client";
 
+/**
+ * 登录页（/login）
+ *
+ * 位置：未登录用户从各页面“去登录”跳转而来，支持 ?next= 回跳。
+ * 输入：username、password 表单；?next= 目标路径。
+ * 输出：登录成功后写 token 并整页跳转（普通用户去 /my，其余去 next 或 /）。
+ * 依赖：useAuth().login、Next Link。
+ * 阅读顺序：先看 safeNextPath 的安全校验，再看“已登录自动跳走”的 effect，
+ *           最后看 handleSubmit 的错误处理。
+ *
+ * 坑：登录用 window.location.replace 而不是 router.push：
+ *     整页刷新能让 AuthProvider 重新初始化、所有页面拿到最新会话；
+ *     replace 则避免用户按“返回”回到登录页。
+ */
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 
+// 防开放重定向：只接受站内路径（以单个 "/" 开头），
+// 且拒绝 "//evil.com" —— 浏览器会把它当成协议相对 URL 跳到外站。
+// 学生常见错误：只判断 startsWith("/")，结果 // 开头也能通过。
 function safeNextPath() {
   const raw = new URLSearchParams(window.location.search).get("next");
   return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
 }
 
+/**
+ * 登录页：表单校验后调用 AuthProvider.login，成功回跳 ?next= 指定的站内路径。
+ * next 只接受以单个 / 开头的相对路径，防止开放重定向。
+ */
 export default function LoginPage() {
   const { user, loading, login } = useAuth();
   const [username, setUsername] = useState("");
@@ -17,12 +39,17 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // 已登录用户访问 /login 时直接送去目标页，避免重复登录。
+  // 必须等 loading=false，否则刷新瞬间 user 还是 null，会误判为未登录。
   useEffect(() => {
     if (!loading && user) {
       window.location.replace(safeNextPath());
     }
   }, [loading, user]);
 
+  // 表单提交状态机：error 先清空 -> submitting 置 true -> 成功整页跳转 / 失败展示后端消息。
+  // username 做 trim：手机输入法容易在末尾带空格，后端会当成不同用户名。
+  // 普通用户（role=user）没有内部模块权限，登录后统一落到 /my，而不是 next。
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -32,6 +59,8 @@ export default function LoginPage() {
       window.location.replace(
         signedIn.role === "user" ? "/my" : safeNextPath(),
       );
+    // ApiError.message 已经是后端 detail 的中文文案（见 lib/api.ts detailMessage），
+    // 直接展示即可；不要在这里拼接 HTTP 状态码，否则用户会看到双重错误信息。
     } catch (err) {
       setError(err instanceof Error ? err.message : "登录失败");
     } finally {

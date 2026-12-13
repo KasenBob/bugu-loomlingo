@@ -1,3 +1,45 @@
+"""生成评测数据集与汇总指标：合成 100 条样衣评测结果，写 app/eval/results.json。
+
+用途
+----
+这是**演示用**的评测产物生成器：不跑真实模型，而是用固定随机种子造 100 条
+“识别结果”（8 属性对错、置信度、延迟、成本、RAG 命中、合规标签），再汇总成
+前端 ``/eval`` 看板要展示的全部指标（逐属性准确率、JSON 合法率、低置信召回、
+RAG hit@4/MRR、合规混淆矩阵、P50/P95、平均成本、模型对比、bad cases、方法论）。
+
+运行命令
+--------
+    cd apps/api
+    uv run python -m scripts.build_eval
+    # 或 PYTHONPATH=. .venv/bin/python -m scripts.build_eval
+
+前置环境
+--------
+无外部依赖：纯 Python 标准库 + 固定种子，不需要数据库/Redis/API Key。
+
+会写哪些文件
+------------
+覆盖写 ``apps/api/app/eval/results.json``。不写数据库。
+
+是否可重复执行
+--------------
+可以且完全确定：``SEED = 20261205``，同版本代码每次产出逐字节相同的结果
+（``built_at`` 也是写死的固定时间，不带 now()）。
+
+破坏性操作
+----------
+只覆盖 ``app/eval/results.json``。若真实评测已产出正式 ``results.json``，
+再跑本脚本会把它换成合成数据 —— 这是最需要注意的一点。
+
+坑
+--
+- 结果里的 ``source``/``methodology`` 明写“合成示例数据（待替换为真实标注）”，
+  不要当作模型真实水平对外宣称；
+- 模型对比表（GPT-4o/DeepSeek-VL/baseline）的数字是写死的参照值，不是本机跑出来的；
+- 改 ``CASES``/``FIELDS``/``ERROR_RATE`` 会连带改变准确率与混淆矩阵，改前先想清楚
+  看板上的历史数字是否还要对得上。
+"""
+
 from __future__ import annotations
 
 import json
@@ -6,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
 
+# 固定种子 + 固定条数：保证“重跑得到同一份评测结果”，便于截图/答辩复现。
 SEED = 20261205
 CASES = 100
 FIELDS = [
@@ -36,6 +79,7 @@ OPTIONS = {
 }
 
 ERROR_RATE = {
+    # 各属性的“模型出错概率”，模拟真实场景：色杯/肩带比面料更容易看错。
     "category": 0.02,
     "cup": 0.06,
     "strap": 0.12,
@@ -48,6 +92,7 @@ ERROR_RATE = {
 
 
 def build_case(index: int, rng: random.Random) -> dict:
+    # 前 80 条当文胸、后 20 条当内裤；内裤没有罩杯，所以 cup 固定“无”。
     category = "文胸" if index < 80 else "内裤"
     truth = {
         "category": category,
@@ -65,6 +110,8 @@ def build_case(index: int, rng: random.Random) -> dict:
         options = [value for value in OPTIONS[field] if value != truth[field]]
         wrong = rng.random() < ERROR_RATE[field]
         prediction[field] = rng.choice(options) if wrong else truth[field]
+        # 置信度模拟：答错时偏低（0.55~0.82），答对时偏高；
+        # 另有约 8% 的“答对但不确定”，用来验证低置信告警能否覆盖错误。
         if wrong:
             confidence[field] = round(rng.uniform(0.55, 0.82), 2)
         elif rng.random() < 0.08:
@@ -75,6 +122,8 @@ def build_case(index: int, rng: random.Random) -> dict:
     errors = [field for field in FIELDS if prediction[field] != truth[field]]
     latency = rng.randint(1200, 3600)
     cost = round(rng.uniform(0.03, 0.08), 3)
+    # RAG：前 91 条命中（前 70 条排第 1，其余第 2），后 9 条排第 6 视为未命中；
+    # json_valid：只让第 73 条（index 72）产出非法 JSON，用来算合法率。
     rag_hit = index < 91
     rag_rank = 1 if index < 70 else 2
     if not rag_hit:

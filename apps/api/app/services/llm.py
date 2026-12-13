@@ -1,8 +1,22 @@
-"""OpenAI-compatible LLM copywriting client.
+"""OpenAI 兼容的大模型文案客户端（默认 DeepSeek，可换任意兼容端点）。
 
-The default provider is DeepSeek's official API; any OpenAI-compatible
-endpoint (including DashScope's DeepSeek models) can be used by changing
-DEEPSEEK_BASE_URL / DEEPSEEK_MODEL.
+【输入】
+  generate_copy       商品事实（attributes + size_chart）、RAG 知识块、
+                      平台/语言/版本（stable/social/promo）；
+  translate_text      一段原文 + 目标语种；
+  suggest_compliance_fix  违规文案 + 规则编号 + 平台/语言。
+【输出】
+  generate_copy  {title, bullets[], description, keywords[], model, usage,
+                  latency_ms, cost, mock}；
+  translate_text (译文, model)；纯本地判定时 model="local"（不花钱）；
+  suggest_compliance_fix {rule_id, text|fabric/care, model, mock}。
+【外部 API】DEEPSEEK_BASE_URL + /chat/completions（deepseek-chat，
+        response_format=json_object，Bearer DEEPSEEK_API_KEY）。
+【失败回退】两次尝试后仍失败抛 CopyGenerationError，由 content.py 回退
+        模板文案；翻译在"空文本/已是目标语种"时直接返回原文不调用模型；
+        合规修正失败时返回按规则写死的 fallback 句，前端永远有东西可点。
+【六步位置】第 3 步「生成内容」的核心（标题/卖点/描述/关键词），
+        第 4 步「合规检查」的"一键改写"建议，及详情页/套图的多语翻译。
 """
 
 from __future__ import annotations
@@ -20,20 +34,29 @@ from app.models import Generation, Product
 
 logger = logging.getLogger(__name__)
 
+# 模型偶尔把 JSON 包在说明文字或 ```json 围栏里，
+# 先用这个正则抓最后一个 {...} 块，再做 json.loads；两层解析比严格要求
+# 模型"只输出 JSON"更稳，因为提示词约束不是协议。
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
+# 各平台标题长度与卖点条数上限：写进提示词让模型一次写对，
+# 同时 _normalize 再硬截断一次——模型不完全听话，代码必须兜住。
 PLATFORM_LIMITS = {
     "tiktok": {"title": 80, "bullets": 5, "keywords": 6},
     "shopee": {"title": 120, "bullets": 5, "keywords": 6},
     "lazada": {"title": 150, "bullets": 6, "keywords": 8},
 }
+# 语种代码 → 提示词里的人类可读名称（English/Bahasa Indonesia/ไทย），
+# 模型对语言代码不敏感，对语言名敏感。
 LANGUAGE_NAMES = {
     "en": "English",
     "id": "Bahasa Indonesia",
     "th": "ภาษาไทย",
     "zh": "中文",
 }
+# 三个版本的人设差异：稳健版不吹、种草版口语化、促销版强行动号召。
+# 版本只影响语气，不影响事实；事实约束在 _prompt 的硬性规则里。
 VARIANT_GUIDE = {
     "stable": "稳健版：专业克制，先功能后证据，不制造紧迫感，不写折扣。",
     "social": "种草版：第一人称、场景化、像真实用户分享，但不夸张、不做功效承诺。",
@@ -41,15 +64,29 @@ VARIANT_GUIDE = {
 }
 
 
+# 专用异常：调用方（content.py）只捕获这一种就够，能把"模型没写好"
+# 和"程序写错了"分开，避免 except Exception 掩盖真正的 bug。
 class CopyGenerationError(RuntimeError):
-    """Raised when the LLM call or its JSON output cannot be used."""
+    """文案模型调用失败或 JSON 不可用时抛出；由此区分“模型失败”和“程序 bug”。"""
 
 
+# 把结构化属性压成"模型能直接引用的事实清单"：
+# 只挑识别/人工确认过的字段，卖点按 / 拆开；没有的字段不出现，
+# 从源头上减少"没给的信息模型自己编"的机会。
 def _facts(product: Product) -> dict[str, Any]:
+    """
+    把商品 8 项属性压成"事实清单"，供提示词逐条引用。
+
+    参数：product —— 商品，读取 attributes.items（兼容 dict/字符串两种老格式）。
+    返回：dict，字段名 → 属性值；缺失的属性给空串而不是省略。
+    回退：不抛异常，格式异常时按空值处理，保证提示词结构稳定。
+    流程：第3步 生成内容。
+    """
     attributes = product.attributes or {}
     items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
 
     def value(key: str, default: str = "") -> Any:
+        """从属性 items 中安全取一个字段值；缺失或结构不对时返回默认值。"""
         item = items.get(key)
         if isinstance(item, dict):
             return item.get("value", default)
@@ -72,6 +109,11 @@ def _facts(product: Product) -> dict[str, Any]:
     }
 
 
+# 提示词 = 角色 + 事实 + 知识库 + 平台/语言/版本 + 6 条硬性规则 + 输出格式。
+# 6 条规则各自对应一类线上事故：
+# ① 不编造未提供参数（虚假宣传）；② 不做医疗/功效承诺（平台下架）；
+# ③ 不用绝对化用语（广告法）；④ 稳健版禁促销词（品牌调性）；
+# ⑤ 外语不得夹中文（模型偷懒）；⑥ 只输出 JSON（可解析）。
 def _prompt(
     product: Product,
     platform: str,
@@ -80,6 +122,15 @@ def _prompt(
     sources: list[dict[str, Any]],
     limits: dict[str, int],
 ) -> str:
+    """
+    拼出文案生成提示词：事实 + 知识库片段 + 平台限制 + 三版本人设。
+
+    参数：product —— 商品；platform/language/variant —— 目标平台、语言、版本；
+          sources —— 检索到的知识库片段（最多取 4 条）；limits —— 平台字数上限。
+    返回：str，要求模型只输出约定 JSON 键。
+    回退：纯字符串拼装；知识库为空时不塞空段落。
+    流程：第3步 生成内容。
+    """
     facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
     source_lines = (
         "\n".join(
@@ -119,7 +170,18 @@ def _prompt(
 }}"""
 
 
+# 解析层做三件事：剥 ``` 围栏、正则截取 {...}、失败转 CopyGenerationError。
+# 任何一步失败都带原始片段，方便排查"这次模型到底说了什么"。
 def _parse_json(content: str) -> dict[str, Any]:
+    """
+    从模型回复里抠出 JSON（容忍 ``` 围栏与前后废话）。
+
+    参数：content —— 模型返回的文本。
+    返回：dict，解析出的 JSON 对象。
+    回退：找不到 JSON、解析失败、不是对象都抛 CopyGenerationError，
+          由 generate_copy 重试一次，最终由 content 层回落模板。
+    流程：第3步 生成内容。
+    """
     text = content.strip()
     if text.startswith("```"):
         text = text.strip("`")
@@ -136,9 +198,22 @@ def _parse_json(content: str) -> dict[str, Any]:
     return payload
 
 
+# 把模型输出收紧成"能直接写进 listing"的形状：
+# 标题非空、卖点≥3、描述≥20 字、关键词≥3 个，缺一条就报错让上层重试；
+# 超过平台上限不是报错而是截断（内容够用优先于严格）；
+# 外语结果里出现中文说明模型没按语言写，这种必须报错重试。
 def _normalize(
     payload: dict[str, Any], language: str, limits: dict[str, int]
 ) -> dict[str, Any]:
+    """
+    校验并裁剪模型输出：字段是否齐全、长度是否超平台限制、语言是否混入中文。
+
+    参数：payload —— 模型 JSON；language —— 目标语言；limits —— 平台字数上限。
+    返回：dict，可直接入库的文案字段。
+    回退：缺 title/卖点不足/描述太短/关键词不足/英文里出现中文都抛 CopyGenerationError，
+          交由上层重试或模板兜底；超长字段按平台限制截断。
+    流程：第3步 生成内容。
+    """
     title = payload.get("title")
     bullets = payload.get("bullets")
     description = payload.get("description")
@@ -176,7 +251,18 @@ def _normalize(
     }
 
 
+# 请求层：部分 OpenAI 兼容端点不支持 response_format=json_object，
+# 返回 400 且错误信息提到该字段时，去掉字段重发一次——
+# 用一次探测换"换模型/换代理也能跑"的兼容性。
 def _post(body: dict[str, Any], settings: Any) -> dict[str, Any]:
+    """
+    POST 到 DeepSeek chat/completions，兼容不支持 response_format 的网关。
+
+    参数：body —— 请求体；settings —— 含 base_url/key/model/超时的配置。
+    返回：dict，响应 JSON。
+    回退：若网关对 response_format 报 400，去掉该字段重发一次；其余错误 raise_for_status。
+    流程：第3步 生成内容（所有 DeepSeek 调用的公共出口）。
+    """
     url = settings.deepseek_base_url.rstrip("/") + "/chat/completions"
     response = httpx.post(
         url,
@@ -202,7 +288,16 @@ def _post(body: dict[str, Any], settings: Any) -> dict[str, Any]:
     return response.json()
 
 
+# 兼容 content 为字符串或 [{type:text, text:...}] 两种返回形态。
 def _message_content(payload: dict[str, Any]) -> str:
+    """
+    从 chat/completions 响应里取出第一条文本回复。
+
+    参数：payload —— 响应 JSON。
+    返回：str，模型正文。
+    回退：没有 choices 或内容为空抛 CopyGenerationError（视为本次生成失败）。
+    流程：第3步 生成内容。
+    """
     choices = payload.get("choices") or []
     if not choices:
         raise CopyGenerationError("模型没有返回 choices")
@@ -212,7 +307,17 @@ def _message_content(payload: dict[str, Any]) -> str:
     return content
 
 
+# 按官方 token 单价估算成本并 round 到 4 位：文案页要显示"这次花了多少钱"，
+# 教学项目也借此说明 LLM 成本是可变成本。
 def _cost(usage: dict[str, Any], settings: Any) -> float:
+    """
+    按 DeepSeek 的 token 单价估算本次调用成本（人民币）。
+
+    参数：usage —— 响应里的 prompt/completion tokens；settings —— 单价配置。
+    返回：float，四舍五入到分。
+    回退：usage 缺失按 0 处理，不抛异常（成本只用于展示）。
+    流程：第3步 生成内容（成本可观测性）。
+    """
     prompt = int(usage.get("prompt_tokens") or 0)
     completion = int(usage.get("completion_tokens") or 0)
     return round(
@@ -222,6 +327,9 @@ def _cost(usage: dict[str, Any], settings: Any) -> float:
     )
 
 
+# 主流程：temperature 0.6（要一点文采但不能飘）、json_object 输出；
+# 两次尝试，第一次失败后把"上一次输出不可用"追加进消息再试，
+# 比原样重试成功率更高；仍失败抛 CopyGenerationError。
 def generate_copy(
     product: Product,
     platform: str,
@@ -229,6 +337,16 @@ def generate_copy(
     variant: str,
     sources: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """
+    DeepSeek 生成整篇文案；任何失败都抛错，让 content 层回落模板。
+
+    参数：product —— 商品事实来源；platform/language/variant —— 目标；
+          sources —— RAG 检索结果（写进提示词并回填到 sources 字段）。
+    返回：dict：listing 字段 + model/cost_cny/latency_ms/mock=False/usage。
+    回退：未配置 key 直接抛 CopyGenerationError；失败重试一次（第二次提示词追加纠错），
+          两次都失败抛错，由 build_listing 记录 fallback_reason 并给模板稿。
+    流程：第3步 生成内容。
+    """
     settings = get_settings()
     if not settings.deepseek_api_key.strip():
         raise CopyGenerationError("DEEPSEEK_API_KEY 未配置")
@@ -275,13 +393,19 @@ def generate_copy(
     raise CopyGenerationError(f"DeepSeek 文案生成失败：{last_error}") from last_error
 
 
+# 翻译入口有一个省钱的前置判断：空文本、或目标语种与原文语种一致时
+# 直接返回原文且 model="local"，完全不调用模型（详情页/套图会频繁调用）。
+# 真调用时 temperature=0 求稳定；max_tokens 先 800 后 1200，
+# 覆盖长描述被截断的情况；网络错误转成中文提示而不是抛英文栈。
 def translate_text(text: str, target_language: str) -> tuple[str, str]:
-    """Translate user-entered correction text into the listing language.
+    """
+    把运营填写的中文修改意见翻译成上架语言（本地短路避免无意义调用）。
 
-    Chinese corrections are the common case: the operator writes a fix in
-    Chinese, and the listing/image pipeline needs the target language. If the
-    text is already target-language or the target is Chinese, return it as-is
-    so we do not pay for a no-op translation.
+    参数：text —— 待翻译文本；target_language —— 目标语言代码。
+    返回：(译文, 模型名)；未真正调用模型时模型名是 "local"。
+    回退：目标就是中文且源文是中文、或源文已是目标语言时原样返回；
+          LLM 失败重试一次，仍失败则抛错（调用方保留原文）。
+    流程：第5步 文案确认（保存人工修改时的翻译）。
     """
     settings = get_settings()
     source = text.strip()
@@ -343,6 +467,10 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
     return translated, settings.deepseek_model
 
 
+# "只改这一条"的改写建议：rule_scope 明确只允许动触发规则的那部分，
+# 防止模型顺手重写整篇导致卖家的其他修改丢失；
+# 无 Key、超长（>120 字）、调用失败都返回 fallback 句式，
+# 并标 mock=True，让前端知道这是规则模板不是模型建议。
 def suggest_compliance_fix(
     product: Product,
     generation: Generation,
@@ -351,10 +479,15 @@ def suggest_compliance_fix(
     message: str,
     suggestion: str,
 ) -> dict[str, str]:
-    """Ask the copy model for a Chinese fix draft based on known product facts.
+    """
+    让模型基于商品事实给出中文修改建议，供运营一键采纳。
 
-    The draft is intentionally Chinese: the operator reviews it, then the
-    existing save path translates it into the listing language.
+    参数：product —— 事实来源；generation —— 当前文案；rule_id/category/message/
+          suggestion —— 被点开的那条合规问题。
+    返回：dict[str, str]，中文草稿（text 或成分/洗护字段）。
+    回退：未配置 key、解析失败、建议超 120 字都返回内置 fallback 文案，
+          不阻塞运营；保存时再由 translate_text 翻成上架语言。
+    流程：第4步 合规检查（问题卡片上的"帮我改"）。
     """
     settings = get_settings()
     facts = _facts(product)

@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 向导第 5 步：文案确认（对比原始文案与合规修改后文案）
+ *
+ * 位置：products/[id]/page.tsx 的 step===5 时渲染；页面通过 ref.confirm() 触发“确认文案”。
+ * 输入：generation（含原稿与当前稿）、onConfirmed/onBlocked/onBusyChange 回调。
+ * 输出：确认成功后 onConfirmed() 让页面刷新流程；失败则 onBlocked(message) 展示原因。
+ * 依赖：lib/api 的 confirmGeneration、translateBatch（非中文文案需要回译成中文参考）。
+ * 阅读顺序：textOf 字段归一化 → changed 差异计算 → 翻译 effect → 确认/暴露 ref → 渲染。
+ *
+ * 状态说明：本组件没有编辑能力，只做“只读对比 + 确认”，
+ * 文案编辑发生在第 4 步合规页；这样第 5 步的确认对象永远与第 4 步看到的一致。
+ */
+
 import {
   forwardRef,
   useCallback,
@@ -16,6 +29,13 @@ import {
   type GenerationContent,
 } from "@/lib/api";
 
+/**
+ * 向导第 5 步的 props（受控组件：数据由父页面传入，本组件不自己拉取）。
+ * - generation：要确认的那一版文案（父页面按 active/session 优先级选出）。
+ * - onConfirmed：用户点“确认”且后端成功后触发；父页面据此置 confirmedJump 并跳第 6 步。
+ * - onBlocked：401/409 或保存失败时把错误交给父页面顶部提示条。
+ * - onBusyChange：确认请求进行中通知父页面禁用“下一步”，防止重复提交。
+ */
 type Props = {
   generation: Generation;
   onConfirmed: () => void;
@@ -23,6 +43,11 @@ type Props = {
   onBusyChange?: (busy: boolean) => void;
 };
 
+/**
+ * 通过 ref 暴露给父页面的命令式接口。
+ * 父页面底部“下一步：套图与导出”按钮调用 confirm()，
+ * 这样可以复用统一的向导导航区，而不必把确认按钮塞进本组件。
+ */
 export type CopyConfirmHandle = {
   confirm: () => void;
 };
@@ -41,6 +66,10 @@ const FIELD_LABELS: Record<FieldKey, string> = {
   care: "洗护",
 };
 
+// 把后端的结构化 content 归一化成展示文本：
+// - bullets/keywords 是数组，需 join 成可读字符串；
+// - size_chart 是对象数组，拼成“尺码 下胸围 / 胸围”的多行文本。
+// 这里不做任何业务判断，只负责“缺字段给空值”，避免渲染时 undefined。
 function textOf(content: GenerationContent) {
   return {
     title: content.title ?? "",
@@ -64,6 +93,8 @@ const TRANSLATABLE_KEYS: TranslatableKey[] = [
   "care",
 ];
 
+// 提取需要翻译的 6 个字段（尺码表是数字，不翻译）。
+// 数组先 join 成换行文本，保证 source 与展示一致，也方便去重。
 function translationSource(fields: ReturnType<typeof textOf>): Record<TranslatableKey, string> {
   return {
     title: fields.title,
@@ -93,6 +124,9 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     [generation],
   );
   const current = useMemo(() => textOf(generation.content), [generation]);
+  // 用 JSON.stringify 比较“原稿 vs 当前稿”每个字段：
+  // 对象/数组直接 === 比较永远为 false，字符串化才能判断内容是否真的变了。
+  // 变更字段用于两处：顶部“共修改 N 处”与字段黄色高亮。
   const changed = useMemo(() => {
     const keys: FieldKey[] = ["title", "bullets", "description", "keywords", "size", "fabric", "care"];
     const result: Record<string, boolean> = {};
@@ -106,6 +140,10 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     .map((key) => FIELD_LABELS[key]);
 
   useEffect(() => {
+    // 翻译是异步且可能很慢的，effect 必须用 active 标志防止“卸载后 setState”。
+    // 先把原稿和当前稿的所有字段合并去重再批量翻译：
+    // 1) 减少请求条数；2) 原稿与修改稿共享同一份译文，对比时不会因翻译差异误报。
+    // 返回顺序与 unique 一一对应，用 Map 回填到每个字段。
     let active = true;
     const originalSource = translationSource(original);
     const currentSource = translationSource(current);
@@ -172,6 +210,8 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
   const showTranslating = generation.language !== "zh" && translating;
 
   useEffect(() => {
+    // 翻译真实进度不可得，用“趋近 90%”的缓动进度条安抚等待；
+    // 90% 封顶，等接口返回后组件整体切换状态。
     if (!translating) return;
     const timer = setInterval(() => {
       setTranslationProgress((current) => {
@@ -182,6 +222,8 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     return () => clearInterval(timer);
   }, [translating]);
 
+  // 中文参考区：非中文文案由 translateBatch 回译，
+  // 三种状态（翻译中/失败/成功）互斥展示，失败也不会挡住确认操作。
   function translationBlock(title: string, map: TranslationMap) {
     return (
       <div className="mt-4 rounded-lg border border-dashed border-[#d9c39a] bg-[#fffaf0] p-3">
@@ -205,6 +247,9 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     );
   }
 
+  // 确认动作只有一步：confirmGeneration(id)。
+  // 失败时把后端 detail 交给 onBlocked，由父页面决定提示条样式；
+  // finally 一定复位 busy，防止异常后“下一步”永久禁用。
   const handleConfirm = useCallback(async () => {
     onBusyChange?.(true);
     try {
@@ -217,8 +262,11 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     }
   }, [generation.id, onBusyChange, onConfirmed, onBlocked]);
 
+  // 把 handleConfirm 暴露给父页面 ref；只在 handleConfirm 变化时重建句柄。
   useImperativeHandle(ref, () => ({ confirm: handleConfirm }), [handleConfirm]);
 
+  // 单个字段的只读展示：发生变化的字段用黄色底提示；
+  // 数组字段（卖点）渲染成有序列表，其余按纯文本保留换行。
   const field = (key: FieldKey, value: string | string[], isList = false) => (
     <div
       className={`rounded-lg border px-3 py-2 text-sm leading-6 ${
@@ -360,4 +408,8 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
   );
 });
 
+/**
+ * 向导第 5 步：文案确认（默认导出）。
+ * 外层 Suspense 包住使用 useParams 的视图，满足 Next 16 的构建约束。
+ */
 export default CopyConfirmStep;

@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * 向导第 3 步：内容工厂（生成 Listing 文案）
+ *
+ * 位置：products/[id]/page.tsx 的 step===3 渲染。
+ * 输入：onRefresh（切换版本/生成后刷新父页面流程）、onBlocked（409 等门禁提示）。
+ * 输出：生成或切换 generation，并把 active_generation_id 写回后端；右侧展示合规分与生成依据。
+ * 依赖：lib/api 的 generateListing / listGenerations / setActiveGeneration / checkCompliance / getProduct。
+ * 阅读顺序：常量与 map 工具 → 状态 → 加载 effect → 生成 → 切换版本同步 effect → 渲染。
+ *
+ * 关键设计：
+ * - 平台/语言是“展示维度”，真正的文案存在 generations[`${platform}:${language}`] 里；
+ * - 切换平台/语言只切展示，不会自动生成；点“生成文案”才调用模型；
+ * - 生成时固定 variant="stable"（先出稳健版），其他变体只是前端预览切换。
+ */
+
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -22,10 +37,12 @@ import {
   setSelectedGenerationId,
 } from "@/lib/selected-generation";
 
+// 维度类型收窄，避免手写字符串导致 key 拼错。
 type Platform = "tiktok" | "shopee" | "lazada";
 type Language = "en" | "id" | "th" | "zh";
 type Variant = "stable" | "social" | "promo";
 
+// 平台/语言/变体是前端展示枚举；后端返回未知值时会被过滤（见加载 effect）。
 const PLATFORMS: { id: Platform; label: string }[] = [
   { id: "tiktok", label: "TikTok Shop" },
   { id: "shopee", label: "Shopee" },
@@ -39,6 +56,10 @@ const LANGUAGES: { id: Language; label: string }[] = [
   { id: "zh", label: "中文原版" },
 ];
 
+// 把 generations 数组转成 `${platform}:${language}` → Generation 的映射：
+// - 默认取同平台同语言“最新创建的 stable 版本”（按 created_at 升序覆盖）；
+// - 若用户/服务端显式选中了某个版本，则它覆盖映射，
+//   否则从合规页返回时会显示最新但未合规的版本，导致“明明 100 分却显示未通过”。
 function buildGenerationMap(
   items: Generation[],
   selectedId?: string | null,
@@ -62,6 +83,7 @@ function buildGenerationMap(
   return map;
 }
 
+// 三个文案变体的名称与卖点；只影响预览卡片，不影响生成参数。
 const VARIANTS: { id: Variant; name: string; tag: string }[] = [
   { id: "stable", name: "稳健版", tag: "平台友好" },
   { id: "social", name: "种草版", tag: "TikTok 口播" },
@@ -90,6 +112,7 @@ function scoreColor(value: number) {
   return "bg-[#c8912f]";
 }
 
+// 假进度阶段文案：区间与 generateProgress 的推进节奏对应。
 function generationStage(value: number) {
   if (value < 30) return "读取商品属性";
   if (value < 58) return "检索知识库";
@@ -97,15 +120,23 @@ function generationStage(value: number) {
   return "合规预检";
 }
 
+/**
+ * 向导第 3 步的 props。
+ * - onRefresh：生成/切换文案版本后让父页面重新拉 workflow（可能推进 current_step）。
+ * - onBlocked：409（属性未确认等门禁）或 401 时把消息交给父页面统一提示。
+ */
 type StepProps = {
   onRefresh?: () => void;
   onBlocked?: (message: string) => void;
 };
 
+// 视图主体。注意它只负责“生成/展示”，门禁由父页面和后端 workflow 决定。
 function StudioView({ onRefresh, onBlocked }: StepProps) {
   const params = useParams<{ id: string }>();
   const id = params.id;
 
+  // generations 用 Record 而非数组：渲染时按当前 comboKey O(1) 取。
+  // error 带 key 是为了区分“加载失败”和“生成失败”两种展示位置。
   const [product, setProduct] = useState<Product | null>(null);
   const [platform, setPlatform] = useState<Platform>("tiktok");
   const [language, setLanguage] = useState<Language>("en");
@@ -120,11 +151,16 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
   const [generateProgress, setGenerateProgress] = useState(0);
   const syncedGenerationId = useRef<string | null>(null);
 
+  // 当前选中组合；generation 可能为 null（该平台/语言还没生成过）。
   const comboKey = `${platform}:${language}`;
   const generation = generations[comboKey] ?? null;
 
   useEffect(() => {
     let cancelled = false;
+    // 加载：产品 + 全部文案版本。
+    // 选中版本优先级：服务端 active_generation_id > sessionStorage 记录。
+    // 选中后把平台/语言/变体同步到 UI，保证“看到的就是当前版本”。
+    // syncedGenerationId 记录已同步的版本，避免下面的 effect 重复调用 setActiveGeneration。
     Promise.all([getProduct(id), listGenerations(id)])
       .then(([data, items]) => {
         if (cancelled) return;
@@ -165,6 +201,11 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
     };
   }, [id]);
 
+  // 生成一版文案：
+  // - 前端先检查 product.status==="confirmed"，否则直接返回（后端也会 409）；
+  // - 生成成功后重新拉列表（后端可能同步生成了中文原版），失败则至少保留当前返回值；
+  // - 进度条是模拟的，finally 里必须 clearInterval。
+  // 409 交给 onBlocked，页面内同时展示 actionError。
   async function runGenerate() {
     if (!product || product.status !== "confirmed" || generating) return;
     setGenerating(true);
@@ -200,6 +241,11 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
+  // 当前 generation 变化时：
+  // 1) 同步 sessionStorage，供合规/套图页读取；
+  // 2) 若不是最近一次同步的版本，调用 setActiveGeneration 把它设为服务端 active；
+  // 3) 顺带拉一次合规检查（失败静默：内容工厂不因合规不可用而不可用）。
+  // cancelled 防止切换版本后旧请求覆盖新状态。
   useEffect(() => {
     if (!generation) return;
     const target = generation;
@@ -234,6 +280,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
   }, [generation, onRefresh]);
 
   useEffect(() => {
+    // “已复制”提示 1.8s 后自动复位；清理定时器避免卸载后 setState。
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(false), 1800);
     return () => window.clearTimeout(timer);
@@ -251,6 +298,9 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
     [previews, variant],
   );
 
+  // 把结构化内容拼成可粘贴到平台的纯文本：
+  // 标题 / 卖点 / 描述 / 关键词 / 尺码 / 成分 / 洗护。
+  // clipboard API 在非安全上下文或权限被拒时会抛错，这里降级为提示手动复制。
   async function copyListing() {
     if (!content) return;
     const text = [
@@ -301,6 +351,8 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
     );
   }
 
+  // 硬门禁：属性未确认不允许进入内容工厂。
+  // 正常路径下父页面/后端也会拦截，这里是“直接输 URL”时的兜底。
   if (product.status !== "confirmed") {
     return (
       <div className="text-[#1f2a2a]">
@@ -705,6 +757,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
   );
 }
 
+// Suspense 占位：StudioView 使用 useParams，Next.js 构建要求被 Suspense 包裹。
 function StudioFallback() {
   return (
     <div className="text-[#1f2a2a]">
@@ -715,6 +768,11 @@ function StudioFallback() {
   );
 }
 
+/**
+ * 向导第 3 步：内容工厂（默认导出）。
+ * 只负责生成/预览文案，门禁由父页面与后端 workflow 决定；
+ * 外层 Suspense 是为了让内层 StudioView 能安全使用 useParams。
+ */
 export default function StudioStep(props: StepProps) {
   return (
     <Suspense fallback={<StudioFallback />}>

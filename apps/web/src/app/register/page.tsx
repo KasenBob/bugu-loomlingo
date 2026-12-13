@@ -1,10 +1,27 @@
 "use client";
 
+/**
+ * 注册页（/register）
+ *
+ * 位置：登录页底部“注册普通用户”入口；注册成功即自动登录并进入 /my。
+ * 输入：username、display_name、password、confirm。
+ * 输出：调用 register() 写入 token 与用户，整页跳转 /my。
+ * 依赖：useAuth().register。
+ * 阅读顺序：先看已登录自动跳转 effect，再看 handleSubmit 的双重校验。
+ *
+ * 坑：前端“两次密码一致”只是体验优化，后端仍必须校验长度/唯一性；
+ *     不能因为前端校验过就信任请求。
+ */
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 
+/**
+ * 注册页：用户名/显示名/密码校验通过后调用 AuthProvider.register。
+ * 注册成功直接返回 token 并写入登录态，无需再跳登录页。
+ */
 export default function RegisterPage() {
   const { user, loading, register } = useAuth();
   const [username, setUsername] = useState("");
@@ -14,12 +31,16 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // 已登录用户不需要再注册；普通用户去 /my，其他角色回工作台。
   useEffect(() => {
     if (!loading && user) {
       window.location.replace(user.role === "user" ? "/my" : "/");
     }
   }, [loading, user]);
 
+  // 先做纯前端的一致性校验（不花一次网络请求），
+  // 再交给后端做用户名唯一性、密码强度等权威校验。
+  // 注册接口成功会直接返回 token，所以这里不用再跳登录页。
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);

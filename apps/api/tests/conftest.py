@@ -5,6 +5,17 @@ JSONB, unique constraints and transaction semantics that SQLite cannot model.
 Set ``TEST_DATABASE_URL`` to override the auto-derived ``<db>_test`` database.
 When PostgreSQL is not reachable the DB-backed tests are skipped, so the pure
 unit suite keeps working on a laptop without Docker.
+
+中文导读（fixture 契约）
+----------------------
+- 为什么用真 Postgres：路由依赖 JSONB、唯一约束、事务回滚语义，SQLite 模拟不了，
+  所以测试连一个独立的 ``<db>_test`` 库（``TEST_DATABASE_URL`` 可覆盖）。
+- 库名必须以 ``_test`` 结尾：``_create_database_if_missing()`` 见到非测试库会直接
+  ``RuntimeError``，防止误清开发/生产数据；连不上库时整组 DB 测试 ``skip`` 而不是失败。
+- ``clean_db``：每个用例前后 ``TRUNCATE ... RESTART IDENTITY CASCADE``，保证用例互不影响。
+- ``users`` / ``auth``：预置 admin/labeler/labeler2/reviewer 与 Bearer 头，业务测试直接取用。
+- 环境变量在 import ``app`` **之前**写好（模板生成、Mock 识别、临时存储目录、
+  独立 Redis db15），避免测试打到真实 Key 或真实上传目录。
 """
 
 from __future__ import annotations

@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * 标注上传页（/label/upload，第 1 步）
+ *
+ * 位置：标注流程的起点；只创建标注任务，不进入普通用户的六步内容流程。
+ * 输入：多张图片（最多 20 张，JPG/PNG/WebP，单张 ≤10MB）。
+ * 输出：逐张上传 + 创建 product，完成后跳 /label。
+ * 依赖：uploadImage/createProduct、useAuth、LabelStepBar。
+ * 阅读顺序：先看 imagesRef 与 object URL 生命周期，再看 selectFiles 校验，
+ *           最后看 onSubmit 的顺序上传与“部分成功”错误文案。
+ *
+ * 坑 1：URL.createObjectURL 必须 revoke，否则大图会一直占内存；
+ *       组件卸载时用 ref 读“最新列表”，不能用 effect 闭包里的旧 images。
+ * 坑 2：input 选完文件后要清空 value，否则连续选同一张图不会再触发 change。
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
@@ -13,10 +28,17 @@ type PickedImage = { file: File; url: string };
 
 const MAX_IMAGES = 20;
 
+/**
+ * 标注上传页：选择图片后逐张上传并创建标注任务，成功后进入详情。
+ * 上传是串行的，避免一次并发太多请求把后端打满；失败会停在当前张并提示。
+ */
 export default function LabelUploadPage() {
   const router = useRouter();
   const { user, loading } = useAuth();
   const [images, setImages] = useState<PickedImage[]>([]);
+  // 为什么要额外维护 ref？
+  // 卸载清理的 effect 依赖是 []，它闭包捕获的是首次渲染的 images（空数组）。
+  // 用 ref 始终指向最新列表，才能在卸载时 revoke 所有已创建的 object URL。
   const imagesRef = useRef<PickedImage[]>([]);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -27,6 +49,7 @@ export default function LabelUploadPage() {
     imagesRef.current = images;
   }, [images]);
 
+  // 组件卸载时统一释放预览地址，避免内存泄漏（SPA 路由切换不会自动回收）。
   useEffect(() => {
     return () => {
       imagesRef.current.forEach((item) => URL.revokeObjectURL(item.url));
@@ -39,6 +62,9 @@ export default function LabelUploadPage() {
     }
   }, [loading, user, router]);
 
+  // 选图校验分三层：数量上限、MIME 类型、单张大小。
+  // 任一张不合法就整体拒绝（而不是跳过坏图），让用户明确知道问题所在。
+  // 校验通过后为每张图创建 object URL 用于本地预览。
   function selectFiles(next: FileList | File[] | null) {
     if (!next) return;
     const incoming = Array.from(next);
@@ -64,6 +90,8 @@ export default function LabelUploadPage() {
     ]);
   }
 
+  // 清空 input.value：浏览器对“同一个文件”不会再次触发 change，
+  // 用户删掉再选同一张时会以为按钮坏了。
   function onFileChange(event: ChangeEvent<HTMLInputElement>) {
     selectFiles(event.target.files);
     event.target.value = "";
@@ -83,6 +111,10 @@ export default function LabelUploadPage() {
     });
   }
 
+  // 顺序上传而不是 Promise.all：
+  // 1) 进度文案可以精确到第几张；2) 避免同时打满后端；
+  // 3) created 计数让“部分成功”可以给出准确提示。
+  // 失败时保留已创建的任务，告诉用户成功了几个、剩下可重试。
   async function onSubmit() {
     if (!images.length || busy) return;
     setBusy(true);
@@ -163,6 +195,8 @@ export default function LabelUploadPage() {
           </p>
         </div>
 
+        {/* 复核员不需要上传：直接去队列处理待复核任务。
+                    这里只隐藏上传 UI，后端仍会校验角色权限。 */}
         {user.role === "reviewer" ? (
           <div className="mt-5 rounded-2xl border border-[#e1e9e6] bg-white p-6">
             <p className="text-sm font-medium">复核员无需上传样衣</p>

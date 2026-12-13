@@ -1,3 +1,68 @@
+"""业务路由总入口：样衣/图片、识别、文案生成、合规、套图/长图、标注、评测。
+
+【职责】
+把 HTTP 请求翻译成“角色与归属校验 + services 调用 + 数据库读写”；
+本文件不实现识别/生成/合规/绘图算法，算法都在 services/ 里。
+
+【被谁调用】
+main.py `app.include_router(router)`，统一前缀 /api/v1；
+前端 apps/web 的 api 客户端、tests/ 的接口测试。
+
+【关键数据流】
+请求 → 依赖注入（get_db / get_current_user / require_roles）
+→ 归属与状态校验 → services（recognize/generate/assess/build_image_set…）
+→ ORM 写入 → commit → response_model 序列化；
+图片类请求先落盘到 storage_dir，再把 `/media/<name>` 写进数据库。
+
+【路由地图】
+通用：POST /translate、/translate/batch、/uploads
+产品与图片：GET/POST /products/{id}/images、POST /products/{id}/backgrounds/generate、
+POST /products/{id}/image-set/generate、PATCH /products/{id}/images/order、
+GET /products/{id}/long-image.png、GET /products/{id}/images/export
+样衣：POST/GET /products、GET/DELETE /products/{id}、GET /products/{id}/workflow、
+PATCH /products/{id}/active-generation、/attributes、/size-chart、
+POST /products/{id}/confirm、POST /products/{id}/recognize
+生成：POST /products/{id}/generate、/generations/batch、
+GET /products/{id}/generations、GET /generations/{id}/detail-page.png、
+PATCH /generations/{id}/content、POST /generations/{id}/confirm
+合规与导出：POST /generations/{id}/compliance、/compliance/commit、
+/compliance/{rule_id}、/compliance/{rule_id}/suggest、POST /generations/{id}/export
+评测：GET /eval/summary、GET /knowledge/search
+标注：GET /annotations/fields、/stats、/queue、/export、
+GET/PUT/POST /annotations/{product_id}、POST /annotations/{product_id}/submit、/review
+
+【角色矩阵】
+匿名（get_optional_user）：商品/图片列表、长图、图片导出、详情页、评测、知识库；
+登录用户：标注读取/保存/提交；
+内容写（admin/labeler/user）：识别、生成、合规、套图、文案导出；
+仅 admin：删除样衣；标注复核：reviewer/admin。
+为什么 reviewer 不在内容写角色里：复核是独立质量门，避免既当运动员又当裁判。
+
+【状态机】
+Product.status：draft（刚建）→ recognized（已识别）→ confirmed（属性已确认）；
+提交标注时置为 annotated（标注旁路，不参与六步主流程）。
+Generation：生成后可改稿；content_confirmed_at 为空=未确认；改文案会清空确认。
+active_generation_id：用户显式选中的当前版本；套图、确认、导出、工作流都以它为准，
+为空时 resolve_active_generation 回退到最新一版。
+
+【404 / 409 / 401 / 403 语义】
+401：未登录或凭证失效；403：已登录但角色不够、账号停用、自我操作保护；
+404：资源不存在，或“无权知道存在”（他人样衣/生成记录统一 404，防枚举）；
+409：业务前置未满足（未识别、未确认、未过合规、版本不是 active、重复提交）。
+
+【事务边界】
+写接口在业务校验全部通过后 commit。
+- 普通生成/套图：先把文件写入 storage_dir，再 commit；commit 失败 rollback
+  并删除本次新文件（套图还会保留旧套图，不会出现“新记录没了、旧图也没了”）。
+- generate_product_background：只写一张背景图，写盘后直接 db.commit() 并返回；
+  它没有回滚清理逻辑，commit 失败时已写文件会残留（重试会生成新文件名）。
+- 删除类先 commit 再删文件（数据库为准）；批量生成用独立 Session，主请求只汇总结果。
+
+【分页/排序】列表用固定上限（50/20/100/200）而非游标分页，演示场景足够；
+套图按 sort_order：上传图从 0 开始，AI 套图从 5 开始，长图/zip 都按此顺序。
+
+【六步位置】完整承载第 1–6 步与标注/评测旁路；步骤派生在 services/workflow.py。
+"""
 from __future__ import annotations
 
 import logging
@@ -90,19 +155,27 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1")
 settings = get_settings()
 
+# 白名单只决定“允许尝试解码”，真正的图片校验在 _validate_image；
+# 像素上限防解压炸弹，10MB 上限防大文件占满请求体。
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 
-# Content operations are performed by admins and labelers. Reviewers only
-# review annotation submissions; read endpoints stay public for the demo.
+# 角色矩阵：内容写 = 管理员/标注员/卖家；复核员只做标注复核，不写内容。
+# require_uploader 与 require_content_editor 当前取值相同，分开命名是为了
+# 以后可以单独收紧“上传图片”的权限而不影响文案生成。
 CONTENT_WRITE_ROLES = ("admin", "labeler", "user")
 require_content_editor = require_roles(*CONTENT_WRITE_ROLES)
 require_uploader = require_roles("admin", "labeler", "user")
 
 
 def _assert_product_access(product: Product | None, user: User | None) -> None:
-    """Normal users may only see and touch their own samples."""
+    """普通卖家只能访问自己的样衣。
+
+    为什么用 404 而不是 403：403 等于告诉对方“这个 id 存在但不给你看”，
+    可以被用来枚举他人样衣；统一 404 让“不存在”和“无权限”不可区分。
+    管理员/标注员/复核员不受 owner 限制，便于代运营和标注。
+    """
     if product is None:
         return
     if user is not None and user.role == "user" and product.owner_id != user.id:
@@ -112,7 +185,12 @@ def _assert_product_access(product: Product | None, user: User | None) -> None:
 def _assert_generation_access(
     generation: Generation | None, user: User | None
 ) -> None:
-    """A normal user may only edit generations of their own samples."""
+    """生成记录的归属校验：普通卖家只能访问自己样衣下的文案。
+
+    参数:
+        generation: 已查出的 ORM 记录（不会为 None，调用方先判 404）；
+        user: 当前用户，可为 None（匿名）。
+    """
     if generation is None or user is None or user.role != "user":
         return
     product = generation.product
@@ -121,7 +199,15 @@ def _assert_generation_access(
 
 
 def _validate_image(content: bytes) -> None:
-    """Reject payloads that only pretend to be images (extension is not proof)."""
+    """用 Pillow 真正解码一次图片，校验“内容确实是图片且不太大”。
+
+    为什么不能只看扩展名：改后缀的 HTML/压缩包也能叫 .jpg，Pillow 解码会失败；
+    为什么限制像素：40MP 的图解码会吃掉数百 MB 内存，是廉价的 DoS 面。
+
+    异常:
+        HTTPException(400)：不是有效图片；
+        HTTPException(400)：宽×高超过 MAX_IMAGE_PIXELS。
+    """
     try:
         with Image.open(BytesIO(content)) as image:
             width, height = image.size
@@ -132,9 +218,18 @@ def _validate_image(content: bytes) -> None:
         raise HTTPException(status_code=400, detail="图片像素过大，请压缩后再上传")
 
 
+
+# ==================== 通用：翻译 / 上传 ====================
 @router.post("/translate/batch", response_model=TranslateBatchOut)
 def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
+    """批量翻译（最多 20 条），用线程池并发调用翻译服务。
+
+    为什么用线程池：翻译是网络 I/O，串行 20 条会让前端等十几秒；
+    单条失败只记空串并计数 failed，不让整批 500。
+    返回 translations 与输入等长，前端可按位置回填。
+    """
     def translate_one(text: str) -> str:
+        """翻译单条文本；调用失败返回空串，由调用方统计 failed。"""
         try:
             return translate_text(text, payload.target_language)[0]
         except CopyGenerationError:
@@ -154,6 +249,11 @@ def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
 
 @router.post("/translate", response_model=TranslateOut)
 def translate(payload: TranslateRequest) -> TranslateOut:
+    """单条翻译；翻译服务失败时返回 502，由前端提示稍后重试。
+
+    model=="local" 表示走本地模板（未配置 DeepSeek Key 时的兜底），
+    此时 mock=True，前端应提示“机器翻译草稿”。
+    """
     try:
         text, model = translate_text(payload.text, payload.target_language)
     except CopyGenerationError as exc:
@@ -171,6 +271,17 @@ async def upload_image(
     file: UploadFile = File(...),
     _user: User = Depends(require_uploader),
 ) -> UploadOut:
+    """上传图片：校验扩展名、大小，再生成随机文件名落盘。
+
+    安全考虑：文件名用 uuid 而不是用户原名，避免路径穿越和覆盖；
+    先 read(MAX+1) 再判断，能识别“声明很小实际很大”的流；
+    真正的内容校验交给后续 _validate_image 或 Pillow。
+
+    异常:
+        400：扩展名不在白名单；413：超过 10MB。
+    返回:
+        UploadOut：url 可直接用于 <img src> 或写入样衣 image_url。
+    """
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
@@ -187,12 +298,19 @@ async def upload_image(
     return UploadOut(url=f"/media/{filename}", filename=filename)
 
 
+
+# ==================== 产品与图片：上传、换背景、套图、长图、导出 ====================
 @router.get("/products/{product_id}/images", response_model=list[ProductImageOut])
 def list_product_images(
     product_id: str,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_optional_user),
 ) -> list[ProductImage]:
+    """公开读取某样衣的套图，按 sort_order、创建时间排序。
+
+    用 get_optional_user 而不是强制登录：演示页/分享页需要匿名可看；
+    但普通卖家仍受 _assert_product_access 限制，看不到他人样衣。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -214,6 +332,15 @@ async def add_product_image(
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> ProductImage:
+    """手工追加一张套图（不经过 AI 生成）。
+
+    顺序：先写文件，再插数据库；commit 失败时 rollback 并删除刚写的文件，
+    避免磁盘留下数据库不知道的孤儿文件。
+    上限 20 张是产品约束，防止长图/zip 过大。
+
+    异常:
+        404 样衣不存在；400 文件无效/超过 20 张；413 文件过大。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -248,7 +375,7 @@ async def add_product_image(
     try:
         db.commit()
     except Exception:
-        # Keep the database and the filesystem consistent when the insert fails.
+        # 插入失败时回滚数据库并删除刚写的文件，避免磁盘留下数据库不认识的文件。
         db.rollback()
         target.unlink(missing_ok=True)
         raise
@@ -267,6 +394,15 @@ def generate_product_background(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> ProductImage:
+    """以样衣第一张图为原图，调用图像模型换背景。
+
+    source 取 sort_order 最小的图片：它通常是用户上传的主图；
+    文件缺失返回 404（数据库有记录但磁盘被清理），提示重新上传。
+    生成图 kind=background、source=ai，排在套图末尾。
+
+    异常:
+        400 没有可用的原图；404 原图文件丢失；502 图像服务失败。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -320,6 +456,11 @@ def delete_product_image(
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Response:
+    """删除一张套图：先删数据库行并 commit，再删磁盘文件。
+
+    为什么先 commit：数据库是事实来源；文件删失败最多留下垃圾，
+    反过来“文件删了但事务回滚”会让页面出现坏图。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     image = db.get(ProductImage, image_id)
@@ -344,6 +485,18 @@ def generate_image_set(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
+    """为当前已确认、已过合规的文案生成 5 张 AI 套图。
+
+    前置校验顺序（都返回 409，告诉前端该先做哪一步）:
+    1. 有 active 文案；2. 指定版本就是 active；3. 文案已确认；4. 合规分 100。
+    并发：对 product 行加 FOR UPDATE，防止两个请求各自保留一套生成图；
+    渲染：先在内存生成全部图片，成功后才删旧行——失败不会毁掉已有套图；
+    写盘：新文件落盘 → 插新行 → 删旧 generated 行 → 上传图后移到 5 之后；
+    失败：rollback 并删除本次新写的文件；commit 成功后才删旧文件。
+
+    异常:
+        404 样衣/指定文案不存在；409 前置步骤未完成；400 套图总数将超过 20。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -384,8 +537,8 @@ def generate_image_set(
             detail="当前文案未通过合规检查，请先完成第 4 步",
         )
 
-    # Serialize concurrent regenerations of the same product: otherwise two
-    # requests can both keep their own generated rows and leave a duplicate set.
+    # 对样衣行加锁串行化“重新生成套图”：否则两个请求会各自保留一套生成图，
+    # 最终出现重复套图或旧行删不干净。
     db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
     upload_rows = (
         db.query(ProductImage)
@@ -405,8 +558,7 @@ def generate_image_set(
         .all()
     )
 
-    # Render the new set before touching the old rows/files: a failure while
-    # building must not leave the product without its previous image set.
+    # 先在内存渲染完整新套图，再动旧行/旧文件：中途失败不能把用户原有套图毁掉。
     rendered = list(build_image_set(snapshot, product))
 
     directory = Path(settings.storage_dir) / "sets" / product_id
@@ -448,7 +600,7 @@ def generate_image_set(
                 pass
         raise
 
-    # Old files are removed only after the database swap commits.
+    # 旧文件只在数据库替换事务提交成功后才删：回滚时旧记录仍需指向旧文件。
     for target in old_paths:
         try:
             target.unlink(missing_ok=True)
@@ -468,6 +620,11 @@ def reorder_product_images(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
+    """按前端拖拽结果重排全部套图。
+
+    要求 image_ids 恰好是当前全部图片（长度和集合都相等）：
+    只传部分 id 会让未传的图片 sort_order 撞车，长图顺序变得不确定。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -484,6 +641,11 @@ def reorder_product_images(
 
 @router.get("/products/{product_id}/long-image.png")
 def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Response:
+    """按 sort_order 把套图拼成一张长图（PNG），公开可访问。
+
+    没有图片时返回 409 而不是空图：前端可提示“先上传或生成套图”；
+    Cache-Control: no-store 防止浏览器缓存旧长图（套图会变）。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -511,6 +673,11 @@ def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Re
 
 @router.get("/products/{product_id}/images/export")
 def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Response:
+    """导出套图 zip（含长图与 manifest），公开可访问。
+
+    仍要求文案已确认：导出物要带去平台投放，未确认稿不应流出；
+    长图生成失败时回退到详情页拼图，保证导出不因单张图失败而整体失败。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -535,12 +702,23 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
     )
 
 
+
+# ==================== 样衣：CRUD、识别、属性确认、active_generation ====================
 @router.post("/products", response_model=ProductOut, status_code=201)
 def create_product(
     payload: ProductCreate,
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Product:
+    """创建样衣；sku 缺省时生成 `PN-日期-随机串`。
+
+    owner_id 只在 role=="user" 时写入：管理员/标注员建的样衣是公共样本，
+    普通卖家不能通过列表看到它们（列表按 owner_id 过滤）。
+    并发重名由数据库唯一约束兜底，IntegrityError 转 409。
+
+    异常:
+        409：SKU 已存在。
+    """
     sku = payload.sku or f"PN-{datetime.now():%Y%m%d}-{uuid4().hex[:4].upper()}"
     product = Product(
         id=str(uuid4()),
@@ -566,6 +744,11 @@ def list_products(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_optional_user),
 ) -> list[Product]:
+    """样衣列表：普通卖家只看自己的，管理员/标注员看全部。
+
+    固定 limit 50 是演示取舍：数据量小，避免引入游标分页的复杂度；
+    按 created_at 倒序，最近创建的排前面。
+    """
     query = db.query(Product)
     if user is not None and user.role == "user":
         query = query.filter(Product.owner_id == user.id)
@@ -578,6 +761,7 @@ def get_product(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_optional_user),
 ) -> Product:
+    """样衣详情；不存在或无权访问统一 404。"""
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -591,6 +775,12 @@ def get_product_workflow(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_optional_user),
 ) -> ProductWorkflowOut:
+    """返回六步进度（不落库，每次按当前数据派生）。
+
+    派生逻辑在 services/workflow.py：它根据 attributes、generations、
+    content_confirmed_at、compliance_score、ProductImage 计算每一步状态，
+    所以前端刷新即可看到最新进度，不需要额外的状态表。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -605,6 +795,11 @@ def set_active_generation(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> Product:
+    """显式切换“当前文案版本”。
+
+    generation_id=null 表示取消显式选择，之后 resolve_active_generation
+    会回退到最新一版；非空时必须存在且属于该样衣，否则 404。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -628,6 +823,17 @@ def update_product_attribute(
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Product:
+    """人工修改或确认识别出的单个属性。
+
+    value 与 confirm 二选一：value 改值并把 evidence 记为“人工修改”；
+    confirm 表示“值对，但人工确认”，置信度置 1.0、来源 human。
+    修改后如果原来是 confirmed，会降回 recognized：属性变了就必须重新确认，
+    否则第 3 步会拿旧确认状态放行。
+
+    异常:
+        400：字段不支持、参数二选一、属性尚不存在；
+        422：list/str 值超长或为空。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -686,6 +892,10 @@ def update_size_chart(
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Product:
+    """整表覆盖尺码表（存进 attributes["size_chart"]）。
+
+    不改变 status：尺码表是展示数据，不参与“属性是否齐全”的确认门槛。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -705,6 +915,12 @@ def confirm_product_attributes(
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Product:
+    """确认属性齐全且低置信度项已处理，进入 confirmed。
+
+    两个门槛都返回 409 并给出数量：
+    1. 缺字段——识别可能漏项，必须重新识别或手工补齐；
+    2. 置信度 < 0.8 的字段——低置信度不能直接当事实用于生成。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -742,12 +958,18 @@ def delete_product(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("admin")),
 ) -> Response:
-    """Delete a product and everything attached to it (admin only)."""
+    """删除样衣及其文案/图片/标注（仅 admin）。
+
+    锁序：先对 product 行 FOR UPDATE，再动图片，和套图生成使用同一把锁，
+    避免“删除 vs 重新生成套图”互相死锁。
+    先收集文件路径，数据库删除 commit 成功后再删文件；
+    文件删失败只留下垃圾，不会出现“数据库还有记录但文件没了”的坏页面。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    # Lock the product before touching its images so a concurrent image-set
-    # regeneration cannot deadlock with the delete (same lock order).
+    # 先锁 product 行再动图片，和“生成套图”使用同一把锁、同一顺序，
+    # 避免删除与重新生成套图互相死锁。
     db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
 
     image_url = product.image_url
@@ -764,7 +986,7 @@ def delete_product(
     db.execute(delete(Product).where(Product.id == product_id))
     db.commit()
 
-    # Remove files only after the delete transaction commits.
+    # 数据库删除提交成功后再删文件：以数据库为准，文件删失败最多留下垃圾。
     for target in targets:
         try:
             target.unlink(missing_ok=True)
@@ -780,6 +1002,11 @@ def recognize_product(
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Product:
+    """调用视觉服务识别样衣图片，覆盖 attributes 并置 recognized。
+
+    识别结果包含每个字段的 value/confidence/evidence；识别失败异常直接上抛，
+    由全局 500 处理——此时不应把旧属性清空，所以赋值发生在服务返回之后。
+    """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
     if not product:
@@ -792,6 +1019,8 @@ def recognize_product(
     return product
 
 
+
+# ==================== 文案生成：单条 / 批量 / 中文原稿 ====================
 def _create_generation(
     db: Session,
     product: Product,
@@ -799,6 +1028,12 @@ def _create_generation(
     language: str,
     variant: str = "stable",
 ) -> Generation:
+    """内部函数：为一组 平台×语言×版本 生成文案并落库。
+
+    前置：属性已识别（有 items）且 workflow 判定可生成，否则 409。
+    compliance_score 这里先写“展示分”（content["scores"]["comp"]），
+    它不是真实合规结论；第 4 步 check_generation 会用规则引擎重算并覆盖。
+    """
     reason = generation_ready_error(product)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
@@ -839,11 +1074,11 @@ def _create_chinese_original(
     platform: str,
     variant: str,
 ) -> Generation:
-    """Refresh the Chinese original without destroying confirmed history.
+    """非中文文案生成前，先确保有一份中文原稿。
 
-    Unconfirmed old rows are superseded by the fresh snapshot (there should be
-    at most one current row). A confirmed row is an explicit human decision and
-    must survive later foreign-language regenerations.
+    为什么先中文：英文/印尼文/泰文都从同一份中文原稿翻译，术语和卖点一致。
+    为什么删旧稿：同一 平台×版本 的未确认中文稿会被新稿替代，避免版本膨胀；
+    已确认（content_confirmed_at 非空）的旧稿保留，不覆盖人工决定。
     """
     fresh = _create_generation(db, product, platform, "zh", variant)
     superseded = (
@@ -874,6 +1109,14 @@ def generate_listing(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> Generation:
+    """生成单条文案（指定平台/语言/版本）。
+
+    非中文时先补中文原稿；中文原稿失败只记日志、不阻断目标语言生成，
+    因为目标语言仍可能直接由模型生成（质量略降但可用）。
+
+    异常:
+        404 样衣/无权；409 属性未识别或流程未到生成步。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -901,6 +1144,20 @@ def generate_batch(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> BatchGenerationOut:
+    """批量生成固定 12 条：3 平台 × 3 语言（en/id/th）+ 3 份中文原稿。
+
+    算式：3 个平台 × (3 条外文 + 1 条中文原稿) = 12 条 generation。
+    中文原稿是外文的翻译源，所以每个平台都先建一份；可复用已有记录。
+
+    并发设计:
+    - 先在主线程为每个平台生成中文原稿：中文原稿是“删旧插新”，
+    并发跑会互相删掉对方刚插的行；
+    - 再用 3 个线程生成外文；每个线程用独立 SessionLocal，
+    因为 SQLAlchemy Session 不是线程安全的；
+    - 主请求只收集 generation id，最后按 ids 一次性查询保持顺序。
+    force=False 时按 平台×语言×stable 复用最新记录，减少模型调用和费用。
+    单条失败写入 errors，整体仍返回 200（部分成功对前端更有用）。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -910,16 +1167,16 @@ def generate_batch(
         raise HTTPException(status_code=409, detail=reason)
 
     platforms = ("tiktok", "shopee", "lazada")
+    # 先算外文组合：3 平台 × 3 语言 = 9 条；加上每个平台 1 份中文原稿，共 12 条。
     combos = [
         (platform, language)
         for platform in platforms
         for language in ("en", "id", "th")
     ]
 
-    # Batch generation is the non-Chinese path, so create the shared Chinese
-    # reference once per platform instead of once per foreign language. Doing
-    # this before the worker pool also avoids concurrent workers replacing and
-    # re-inserting the same zh row.
+    # 批量生成先为每个平台各建一份中文原稿：外文都从它翻译，术语才一致。
+    # 必须在开线程池之前做——_create_chinese_original 会“删旧插新”，
+    # 并发执行时多个 worker 会互相删掉对方刚插入的 zh 行。
     ids: list[str] = []
     errors: list[BatchGenerationError] = []
     for platform in platforms:
@@ -938,6 +1195,10 @@ def generate_batch(
             )
 
     def work(platform: str, language: str) -> str:
+        """线程池任务：用独立 Session 生成一条外语文案并返回 generation id。
+
+        为什么每次新建 SessionLocal：SQLAlchemy Session 非线程安全，
+        共享主请求的 Session 会并发写坏事务状态。"""
         worker_db = SessionLocal()
         try:
             worker_product = worker_db.get(Product, product_id)
@@ -1003,6 +1264,7 @@ def list_generations(
     product_id: str,
     db: Session = Depends(get_db),
 ) -> list[Generation]:
+    """某样衣的历史文案，最新 20 条；公开可读。"""
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -1017,6 +1279,7 @@ def list_generations(
 
 @router.get("/generations/{generation_id}/detail-page.png")
 def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Response:
+    """把文案渲染成详情页 PNG（公开）；生成/样衣不存在返回 404。"""
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
@@ -1042,6 +1305,14 @@ def update_generation_content(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> Generation:
+    """人工改稿；默认顺带重跑合规评分。
+
+    改稿必须清空 content_confirmed_at：内容变了，之前的确认不再代表当前稿。
+    recheck=False 用于纯排版修正且不想触发模型调用的场景。
+
+    异常:
+        404 生成记录/样衣不存在或无权访问。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
@@ -1062,6 +1333,13 @@ def confirm_generation_content(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> Generation:
+    """确认“当前 active 版本”的对外文案。
+
+    只能确认 active 版本：避免用户切到 A 版本却确认了 B 版本，
+    之后套图/导出拿到的是未确认稿。
+    original_content 为空时补当前稿，保证第 5 步有对照基线。
+    这里不重跑合规：第 4 步已经要求 100 分，确认只是人的最终签字。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
@@ -1083,12 +1361,19 @@ def confirm_generation_content(
     return generation
 
 
+
+# ==================== 合规：检查、修复、单条重判、导出 ====================
 @router.post("/generations/{generation_id}/compliance", response_model=ComplianceOut)
 def check_generation(
     generation_id: str,
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> dict:
+    """对文案跑完整规则引擎，写回分数与明细。
+
+    文案还没生成时返回 409（业务前置），而不是 404：
+    生成记录 id 是存在的，缺的是“可检查的文案”。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
@@ -1109,6 +1394,14 @@ def commit_generation_compliance(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> dict:
+    """提交合规结论；服务端重新判分，不采信前端 checks。
+
+    为什么不信前端：checks 可以被伪造成全 pass，导出分必须以服务端为准。
+    两条路径:
+    - 传了 rule_id 且已有基础 checks：只重判这一条再合并（修复后快速复检）；
+    - 否则整篇重跑 assess_compliance。
+    如果 payload.content 有变化，先更新正文、清空确认、清空旧分，再重判。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
@@ -1117,9 +1410,9 @@ def commit_generation_compliance(
         generation.content = payload.content
         generation.content_confirmed_at = None
         generation.compliance_score = None
-    # The client never supplies the verdict. When a rule_id is present we
-    # re-judge only that rule and reuse the last full server verdict for the
-    # other rules; otherwise the whole listing is re-checked.
+    # 结论永远由服务端算：前端传来的 checks 只当展示数据。
+    # 传 rule_id 时只重判该条，其余复用 generation 上最近一次完整结论；
+    # 没传就整篇重跑规则引擎。
     base = generation.compliance_checks or []
     if payload.rule_id and base:
         updated = assess_single(generation, payload.rule_id)
@@ -1144,6 +1437,10 @@ def check_generation_item(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> dict:
+    """只重判单条规则，不落库；规则 id 不存在返回 404。
+
+    用于前端“点某条问题看是否已修复”的即时反馈，正式结论仍走 commit。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
@@ -1164,6 +1461,11 @@ def suggest_generation_compliance_fix(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> dict:
+    """为某条合规问题生成修改建议（可调用 LLM）。
+
+    rule_id 不存在 404；文案/样衣缺失 409——建议必须基于真实文案，
+    否则模型只能凭空编。返回结构含分字段建议和 mock 标记。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再请求修改建议")
@@ -1192,6 +1494,12 @@ def export_generation(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> Response:
+    """导出文案包 zip：listing、尺码表、合规、属性、套图、manifest。
+
+    未确认返回 409：导出物用于平台投放，必须是人确认过的稿。
+    payload.content 可覆盖快照，让用户导出“当前编辑中的版本”而不先落库。
+    长图失败不阻断导出（只少一张图），manifest 记录文件清单与合规结论。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
@@ -1235,19 +1543,26 @@ def export_generation(
     )
 
 
+
+# ==================== 评测与知识库 ====================
 @router.get("/eval/summary")
 def eval_summary() -> dict:
+    """评测汇总：读取离线评测产出的指标（公开只读）。"""
     return get_eval_summary()
 
 
 @router.get("/knowledge/search")
 def knowledge_search(q: str, limit: int = 4, db: Session = Depends(get_db)) -> dict:
+    """知识库检索：返回与 query 最相关的知识块，供 RAG 溯源。"""
     results = search_knowledge(q, limit=limit, db=db)
     return {"query": q, "count": len(results), "results": results}
 
 
+
+# ==================== 标注 / 复核 ====================
 @router.get("/annotations/fields")
 def annotation_fields(_: User = Depends(get_current_user)) -> dict:
+    """返回标注字段定义（前端动态渲染表单，登录即可读）。"""
     return {"fields": ANNOTATION_FIELDS}
 
 
@@ -1256,6 +1571,11 @@ def annotation_stats(
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AnnotationStats:
+    """标注统计。
+
+    draft 的口径：已建草稿 + 还没建标注的样衣；
+    pending = total - submitted - reviewed，表示还没进入复核的数量。
+    """
     total = db.query(Product).count()
     submitted = db.query(Annotation).filter(Annotation.status == "submitted").count()
     reviewed = db.query(Annotation).filter(Annotation.status == "reviewed").count()
@@ -1282,17 +1602,27 @@ def annotation_queue(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
+    """标注/复核队列。
+
+    权限与过滤:
+    - labeler：只看“未标注”或“自己标注”的样衣，不能抢别人的；
+    - reviewer：只看已提交/已复核，草稿不进入复核视野；
+    - admin：看全部。
+    status 过滤：pending 映射为“未标注或草稿”，submitted/reviewed 按标注状态；
+    非 reviewer 的 pending 用 outerjoin + Annotation.id is null 找出未建标注的样衣。
+    limit 夹在 1..200，防止一次拉全库。
+    """
     query = db.query(Product, Annotation).outerjoin(
         Annotation, Annotation.product_id == Product.id
     )
 
     if user.role == "labeler":
-        # Unannotated tasks plus the labeler's own tasks.
+        # 标注员只看“还没人标注”的样衣 + 自己已认领的样衣，避免抢别人的任务。
         query = query.filter(
             or_(Annotation.id.is_(None), Annotation.labeler_id == user.id)
         )
     elif user.role == "reviewer":
-        # Reviewers work on submitted items; reviewed is history.
+        # 复核员只看已提交/已复核：草稿属于标注员，不应进入复核视野。
         if status in {"pending", "draft", "submitted"}:
             query = query.filter(Annotation.status == "submitted")
         elif status == "reviewed":
@@ -1331,6 +1661,11 @@ def annotation_export(
     _: User = Depends(require_roles("reviewer", "admin")),
     db: Session = Depends(get_db),
 ) -> Response:
+    """导出已复核标注为 JSONL（reviewer/admin）。
+
+    只导出 status=reviewed：未复核数据不能进训练集；
+    X-Annotation-Count 用换行数统计，方便调用方校验条数。
+    """
     data = submitted_jsonl(db)
     count = data.count("\n")
     return Response(
@@ -1349,6 +1684,11 @@ def get_annotation(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    """读取某样衣的标注详情（登录）。
+
+    labeler 只能看自己标注的样本，否则 403；
+    reviewer 只能看已提交/已复核，草稿对其不可见。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -1383,6 +1723,12 @@ def save_annotation(
     user: User = Depends(require_roles("labeler", "admin")),
     db: Session = Depends(get_db),
 ) -> Annotation:
+    """保存标注草稿（upsert）。
+
+    已提交/已复核的样本不能直接改（409），必须先走驳回流程；
+    被驳回（rejected）的样本再次保存会回到 draft，并清空复核人和意见，
+    让标注员按意见修改后重新提交。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -1422,6 +1768,12 @@ def submit_annotation(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Annotation:
+    """提交标注，进入复核队列。
+
+    校验顺序：归属（只能提交自己的）→ 状态（不能重复提交）→ 字段完整性。
+    字段缺失返回 422 并列出缺哪些，前端可直接定位；
+    提交成功把 Product.status 置为 annotated，标记它已进入标注旁路。
+    """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -1443,11 +1795,11 @@ def submit_annotation(
         if payload.notes is not None:
             annotation.notes = payload.notes
         if annotation.labeler_id is None:
-            # Legacy row created before auth: claim it on submit.
+            # 认证上线前创建的历史标注行没有 labeler_id：首次提交时认领。
             annotation.labeler_id = user.id
             annotation.labeler = user.display_name
     else:
-        # Build the row in this transaction; do not commit before validation.
+        # 新行先在当前事务里构建；字段完整性校验通过前不 commit，避免半成品入库。
         annotation = Annotation(
             id=str(uuid4()),
             product_id=product.id,
@@ -1485,6 +1837,11 @@ def review_annotation(
     user: User = Depends(require_roles("reviewer", "admin")),
     db: Session = Depends(get_db),
 ) -> Annotation:
+    """复核标注：通过（reviewed）或驳回（rejected）。
+
+    只有 submitted 能复核；不能复核自己标注的样本（403）；
+    驳回必须写原因（422），否则标注员不知道要改什么。
+    """
     annotation = (
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
     )

@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 样衣任务列表页（/products）
+ *
+ * 位置：工作台“查看全部”入口；管理所有样衣任务。
+ * 输入：无路由参数；列表来自 /api/v1/products。
+ * 输出：筛选/搜索后的列表，点击进入 /products/[id] 向导。
+ * 依赖：lib/api.ts、SiteHeader、useMemo。
+ * 阅读顺序：先看 reloadKey 驱动的加载 effect，再看 visible 的派生过滤，
+ *           最后看空态/错误重试/列表三种渲染。
+ *
+ * 坑：筛选与搜索都用 useMemo 从 products 派生，不要为“过滤结果”再建一份 state，
+ *     否则列表刷新后两份状态容易不同步。
+ */
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -34,6 +48,10 @@ function formatDate(value: string) {
   }).format(date);
 }
 
+/**
+ * 样衣列表页：客户端拉取产品列表，支持搜索与状态筛选，并保留“新建”入口。
+ * 列表数据是服务端状态，页面只做展示与筛选，不在本地缓存真值。
+ */
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -42,6 +60,8 @@ export default function ProductsPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    // reloadKey 是“手动重试”的触发器：点击重试时只 +1，effect 依赖变化后重新请求。
+    // 这比在点击回调里直接发请求更好测，也避免请求逻辑散落两处。
     listProducts()
       .then(setProducts)
       .catch((err: unknown) => {
@@ -50,6 +70,8 @@ export default function ProductsPage() {
       });
   }, [reloadKey]);
 
+  // 列表展示 = 排序 + 状态筛选 + 关键字（标题/款号，忽略大小写）。
+  // 全部在客户端完成：数据量小、交互即时；数据量大时应改为后端分页/搜索。
   const visible = useMemo(() => {
     const list = [...(products ?? [])].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
@@ -65,6 +87,8 @@ export default function ProductsPage() {
     });
   }, [products, filter, query]);
 
+  // 每个筛选按钮上的数量基于全量 products，而不是当前过滤结果，
+  // 这样用户切筛选前就能看到各状态有多少条。
   const counts = useMemo(
     () => ({
       all: products?.length ?? 0,
@@ -122,6 +146,8 @@ export default function ProductsPage() {
           />
         </div>
 
+        {/* 错误与列表分开渲染：请求失败时保留重试入口，
+                    而不是把整页替换成错误页，用户还能看到页面结构。 */}
         {error ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
             <span>{error}</span>
@@ -175,6 +201,7 @@ export default function ProductsPage() {
                     <Link className="flex min-w-0 items-center gap-3" href={`/products/${product.id}`}>
                       <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#e1e9e6] bg-[#f7faf9]">
                         {product.image_url ? (
+                          // 同首页：相对路径要补 API_BASE，绝对 URL 原样使用。
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             alt={product.title}

@@ -1,3 +1,27 @@
+"""认证与用户管理路由：登录/注册/登出/当前用户 + 管理员的用户 CRUD。
+
+【职责】
+- `auth_router`（/api/v1/auth）：register、login、logout、me；
+- `users_router`（/api/v1/users）：list/create/update/delete，全部仅 admin。
+
+【被谁调用】main.py 通过 `app.include_router` 挂载；前端登录页、用户管理页调用。
+
+【关键数据流】
+登录成功 → 签发 JWT → 写 HttpOnly Cookie + 返回 token；
+后续请求 → Cookie/Bearer → auth.get_current_user → 路由参数 user。
+用户管理直接读写 users 表；删除前检查是否有关联样衣/标注。
+
+【权限矩阵】
+register/login/logout：匿名可访问；me：需要有效登录；
+users/*：仅 admin。管理员不能停用自己、不能取消自己的 admin、不能删除自己。
+
+【失败语义】
+401：未登录/凭证失效/密码错；403：账号停用或权限不足；
+409：用户名重复、用户仍有关联数据不能删；400：自我操作保护。
+
+【事务边界】每个写接口自己 commit；注册/建用户冲突时 rollback 后转 409，
+避免会话停在失败事务里影响后续查询。
+"""
 from __future__ import annotations
 
 from typing import Annotated
@@ -26,13 +50,27 @@ from app.schemas import (
     UserUpdate,
 )
 
+# ==================== 认证：注册 / 登录 / 登出 / 当前用户 ====================
 auth_router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+# ==================== 用户管理：仅 admin ====================
+# 与认证路由分开 prefix，前端可以按前缀整体做权限拦截。
 users_router = APIRouter(prefix="/api/v1/users", tags=["users"])
 
 DbSession = Annotated[Session, Depends(get_db)]
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
+    """把 JWT 写进 HttpOnly Cookie。
+
+    为什么用 Cookie：浏览器自动携带，前端 JS 读不到 token，降低 XSS 盗取风险；
+    samesite=lax 允许顶层导航带 Cookie，同时挡住大部分跨站 POST；
+    secure 只在 production 打开，否则本地 http 调试无法写入。
+
+    参数:
+        response: 当前响应对象；
+        token: create_access_token 的结果。
+    """
     response.set_cookie(
         key=settings.auth_cookie_name,
         value=token,
@@ -46,6 +84,20 @@ def _set_session_cookie(response: Response, token: str) -> None:
 
 @auth_router.post("/register", response_model=LoginResponse, status_code=201)
 def register(payload: RegisterRequest, response: Response, db: DbSession) -> LoginResponse:
+    """自助注册普通卖家账号，成功后直接登录。
+
+    参数:
+        payload: 用户名/显示名/密码；
+        response: 用于写会话 Cookie；
+        db: 数据库会话。
+
+    返回:
+        LoginResponse：token + 用户信息（201）。
+
+    异常:
+        409：用户名已存在（先查再插，唯一约束兜底并发）。
+        注册角色固定为 user，不接受前端指定 role。
+    """
     exists = db.query(User).filter(User.username == payload.username).one_or_none()
     if exists is not None:
         raise HTTPException(status_code=409, detail="用户名已存在")
@@ -67,6 +119,13 @@ def register(payload: RegisterRequest, response: Response, db: DbSession) -> Log
 
 @auth_router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, response: Response, db: DbSession) -> LoginResponse:
+    """用户名密码登录。
+
+    异常:
+        401：用户不存在或密码错误——两种情况合并提示，避免枚举账号；
+        403：账号已停用，提示联系管理员。
+        成功时同时写 Cookie 并在 body 返回 token（给非浏览器客户端）。
+    """
     user = db.query(User).filter(User.username == payload.username).one_or_none()
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
@@ -83,12 +142,18 @@ def login(payload: LoginRequest, response: Response, db: DbSession) -> LoginResp
 
 @auth_router.post("/logout")
 def logout(response: Response) -> dict[str, bool]:
+    """登出：删除会话 Cookie。
+
+    JWT 本身无状态，服务端不维护黑名单；删除 Cookie 后浏览器不再携带，
+    已签发的 token 在过期前仍可被脚本使用，这是演示系统的取舍。
+    """
     response.delete_cookie(settings.auth_cookie_name, path="/")
     return {"ok": True}
 
 
 @auth_router.get("/me", response_model=UserOut)
 def me(user: Annotated[User, Depends(get_current_user)]) -> User:
+    """返回当前登录用户；未登录由 get_current_user 抛 401。"""
     return user
 
 
@@ -97,6 +162,7 @@ def list_users(
     _: Annotated[User, Depends(require_roles("admin"))],
     db: DbSession,
 ) -> list[User]:
+    """管理员查看全部用户，按创建时间升序（最早的管理员在前）。"""
     return db.query(User).order_by(User.created_at.asc()).all()
 
 
@@ -106,6 +172,12 @@ def create_user(
     _: Annotated[User, Depends(require_roles("admin"))],
     db: DbSession,
 ) -> User:
+    """管理员创建账号，可指定角色。
+
+    异常:
+        409：用户名重复；422：字段不符合 UserCreate 约束。
+        与 register 的区别：这里可以创建 admin/labeler/reviewer。
+    """
     exists = db.query(User).filter(User.username == payload.username).one_or_none()
     if exists is not None:
         raise HTTPException(status_code=409, detail="用户名已存在")
@@ -130,6 +202,13 @@ def update_user(
     current: Annotated[User, Depends(require_roles("admin"))],
     db: DbSession,
 ) -> User:
+    """管理员修改用户资料/角色/启用状态/密码。
+
+    保护规则（400）:
+    - 不能把自己的 is_active 改为 False；
+    - 不能把自己的 role 改成非 admin。
+    这两条防止管理员误操作把自己锁在系统外。
+    """
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
@@ -160,6 +239,12 @@ def delete_user(
     current: Annotated[User, Depends(require_roles("admin"))],
     db: DbSession,
 ) -> Response:
+    """管理员删除用户；有历史数据时拒绝，改用停用。
+
+    为什么先统计再删：products.owner_id 和 annotations.labeler_id 都是
+    ON DELETE SET NULL，直接删会让历史样衣/标注失去归属；409 提示保留数据。
+    删除自己返回 400，避免把最后一个管理员删掉。
+    """
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")

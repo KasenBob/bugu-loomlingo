@@ -1,7 +1,28 @@
 "use client";
 
+/**
+ * 六步产品流程条（client component）
+ *
+ * 位置：/products/[id] 向导页顶部；由服务端 workflow 数据驱动。
+ * 输入：steps（WorkflowStep[]）、activeStep、maxStep、onSelect。
+ * 输出：可点击的步骤条；已解锁步骤可跳转，未解锁步骤禁用。
+ * 依赖：lib/api.ts 的 WorkflowStep 类型。
+ * 阅读顺序：先看 reachable/completed/isCurrent 的推导，再看按钮 disabled 条件。
+ *
+ * 坑：不要直接拿 item.status 渲染。服务端返回的 status 可能滞后于 maxStep
+ *     （例如刚确认完、workflow 还没刷新），所以这里以 maxStep 为准重新推导，
+ *     否则会出现“明明能点却是灰色”的短暂错位。
+ */
+
 import type { WorkflowStep } from "@/lib/api";
 
+/**
+ * 六步进度条的 props。
+ * - steps：后端 workflow.steps（含 title/status/locked/blocking_reason）。
+ * - activeStep：当前展示的步骤（已被父页面 clamp 到 1..maxStep）。
+ * - maxStep：服务端允许到达的最大步骤；只有 <= maxStep 的步骤可点击。
+ * - onSelect：点击已解锁步骤时触发，父页面据此改 ?step= 并刷新门禁。
+ */
 type Props = {
   steps: WorkflowStep[];
   activeStep: number;
@@ -16,6 +37,11 @@ const STATUS_LABEL: Record<string, string> = {
   locked: "待解锁",
 };
 
+/**
+ * 六步流程进度条（受控展示组件，不自己请求数据）。
+ * 步骤状态完全来自后端 steps；点击某步只是“请求跳转”，
+ * 真正能否进入由父页面按 maxStep 与 workflow 再判断。
+ */
 export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) {
   return (
     <div className="rounded-2xl border border-[#e1e9e6] bg-white px-4 py-3">
@@ -35,6 +61,9 @@ export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) 
           const isActive = item.step === activeStep;
           const reachable = item.step <= maxStep;
           const beyondMax = item.step > maxStep;
+          // 门禁只认 maxStep：step < maxStep 视为已完成，step === maxStep 是“当前可到达”，
+          // step > maxStep 一律锁定。item.completed 仅作为补充信号，
+          // 因为它是服务端快照，可能比用户刚完成的操作慢一拍。
           const completed = !beyondMax && (item.completed || item.step < maxStep);
           const isCurrent = !isActive && !completed && item.step === maxStep;
           const state = isActive
@@ -55,6 +84,7 @@ export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) 
                       ? "border-[#d9e2e0] bg-white hover:border-[#0f6b5c]"
                       : "border-[#eef2f0] bg-[#f7faf9] opacity-70"
                 }`}
+                // 已激活的步骤也禁用：点击当前步骤没有意义，还能避免重复 push 历史记录。
                 disabled={!reachable || isActive}
                 onClick={() => onSelect(item.step)}
                 type="button"

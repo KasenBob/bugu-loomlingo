@@ -1,3 +1,15 @@
+"""详情长图合成：用 PIL 把一条 generation 排成 1200 宽的商品详情页。
+
+【输入】generation（标题/卖点/描述/语言/平台）+ product（图片、属性、SKU）。
+【输出】PNG 字节流（宽度固定 1200，高度按内容裁剪）。
+【外部 API】无，全部本地绘制；只有商品主图从本地 storage 读取
+        （http 图片不下载，避免导出时依赖网络）。
+【失败回退】字体找不到 → load_default(size) 不崩；主图缺失/损坏 →
+        该区域留白，其他区块照常；文案缺失 → 用 LABELS 里的占位句。
+【六步位置】第 6 步「套图与导出」：详情页图片直接进 ZIP，
+        也是商品详情页/图片预览的数据来源。
+"""
+
 from __future__ import annotations
 
 import io
@@ -10,8 +22,12 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from app.config import get_settings
 from app.models import Generation, Product
 
+# 模块级读取一次配置：每张图都调 get_settings() 会重复解析环境变量；
+# 代价是测试里必须在导入前设好（或 monkeypatch 本模块的 settings）。
 settings = get_settings()
 
+# 版式常量：宽度 1200 是手机详情页常见的二倍图宽度；
+# 所有边距、卡片颜色集中在这里，五个套图卡片也复用这套配色。
 W = 1200
 PAD = 72
 BG = (242, 245, 246)
@@ -23,6 +39,8 @@ GOLD = (200, 145, 47)
 LINE = (225, 233, 230)
 SOFT = (247, 250, 249)
 
+# 属性值离线翻译表：画布上没有模型可用，工艺/花边的中文值必须在这里
+# 预先翻成目标语言，否则泰国站详情页会夹中文。
 ATTR_I18N: dict[str, dict[str, str]] = {
     "无钢圈": {"en": "Wireless", "id": "Tanpa kawat", "th": "ไร้โครง"},
     "果冻条": {"en": "Jelly-strip support", "id": "Bantalan jelly", "th": "โครงเจลลี่"},
@@ -36,6 +54,7 @@ ATTR_I18N: dict[str, dict[str, str]] = {
     "固定": {"en": "Fixed", "id": "Tetap", "th": "ติดตั้ง"},
 }
 
+# 尺码表列名（尺码/下胸围/上胸围/建议体重）的四语版本。
 SIZE_HEADERS: dict[str, list[str]] = {
     "zh": ["尺码", "下胸围", "上胸围"],
     "en": ["Size", "Underbust", "Bust"],
@@ -43,6 +62,7 @@ SIZE_HEADERS: dict[str, list[str]] = {
     "th": ["ขนาด", "รอบใต้หน้าอก", "รอบอก"],
 }
 
+# 各版块标题与提示的多语字典：文案缺失时也靠它保证页面不出现空洞。
 LABELS: dict[str, dict[str, str]] = {
     "zh": {
         "why": "为什么值得",
@@ -91,11 +111,33 @@ LABELS: dict[str, dict[str, str]] = {
 }
 
 
+# 任意值转字符串并去空白：attributes 里可能是 None/数字/列表，
+# 绘制前统一成 str 能避免后面每处都判类型。
 def _text(value: Any) -> str:
+    """
+    把可空值转成绘图用字符串（None/空白统一成空串）。
+
+    参数：value —— 任意标量。
+    返回：str，去首尾空白。
+    回退：不抛异常，None 返回 ""。
+    流程：第6步 详情长图（所有文字绘制的入口）。
+    """
     return "" if value is None else str(value)
 
 
+# 字体选择策略：泰文必须用专门字体（Sukhumvit/Noto Thai），
+# 中文用苹方/文泉驿，粗体按文件名区分；候选表同时覆盖 macOS 与 Linux。
+# 都找不到时 load_default(size)——宁可字丑也不能让整张图生成失败。
 def _font(size: int, language: str, bold: bool = False) -> ImageFont.FreeTypeFont:
+    """
+    按语言挑选 TrueType 字体，找不到就退回 Pillow 内置字体。
+
+    参数：size —— 字号；language —— zh/en/id/th，决定候选字体表；bold —— 是否粗体。
+    返回：FreeTypeFont 实例。
+    回退：候选字体路径都不存在时用 ImageFont.load_default(size)（旧版 Pillow 无 size 参数
+          再降一级），宁可字丑也不让整张图 500。
+    流程：第6步 详情长图 / 套图。
+    """
     if language == "th":
         candidates = [
             "/System/Library/Fonts/Supplemental/Ayuthaya.ttf",
@@ -125,6 +167,9 @@ def _font(size: int, language: str, bold: bool = False) -> ImageFont.FreeTypeFon
     return ImageFont.load_default(size=size)
 
 
+# 断行分两种：中文/泰文没有空格，按字符逐个量宽；
+# 英文按空格切词；都用 textlength 实际量宽而不是估算，
+# 否则泰文（字符宽度差异大）会溢出卡片。
 def _wrap(
     draw: ImageDraw.ImageDraw,
     text: str,
@@ -132,6 +177,15 @@ def _wrap(
     max_width: int,
     language: str,
 ) -> list[str]:
+    """
+    按像素宽度断行：中文按字断，英文/印尼文按词断。
+
+    参数：draw —— 画布；text —— 原文；font —— 字体；max_width —— 行宽上限；
+          language —— 决定断行策略。
+    返回：list[str]，已断好的行。
+    回退：不抛异常，超长单词直接按字符硬切。
+    流程：第6步 详情长图 / 套图。
+    """
     text = re.sub(r"[ \t]+", " ", text or "").strip()
     if not text:
         return []
@@ -155,6 +209,7 @@ def _wrap(
     return lines
 
 
+# 逐行绘制并返回下一行 y：调用方只关心"画完还剩多少空间"。
 def _draw_lines(
     draw: ImageDraw.ImageDraw,
     lines: list[str],
@@ -164,13 +219,33 @@ def _draw_lines(
     fill: tuple[int, int, int],
     line_height: int,
 ) -> int:
+    """
+    逐行绘制文本并返回下一块的起始纵坐标。
+
+    参数：draw —— 画布；lines —— 行列表；x/y —— 起点；font/fill —— 字体与颜色；
+          line_height —— 行高。
+    返回：int，最后一行之后的 y（便于继续排版）。
+    回退：不抛异常，空列表原样返回 y。
+    流程：第6步 详情长图 / 套图。
+    """
     for line in lines:
         draw.text((x, y), line, font=font, fill=fill)
         y += line_height
     return y
 
 
+# 图片路径解析：/media/ 前缀映射到 storage_dir；http(s) 返回 None
+# （导出过程不访问网络）；其他路径必须是真实文件，
+# 用 is_file() 校验兼防路径穿越读到系统文件。
 def _media_path(image_url: str | None) -> Path | None:
+    """
+    把数据库里的图片地址解析成本地文件路径。
+
+    参数：image_url —— "/media/uploads/x.jpg" 或绝对路径或 http(s) URL。
+    返回：存在的 Path，或 None。
+    回退：/media/ 前缀映射到 storage_dir；绝对路径必须 is_file()；http(s) 不下载直接 None。
+    流程：第6步 详情长图 / 套图 / 导出。
+    """
     if not image_url:
         return None
     if image_url.startswith("/media/"):
@@ -182,7 +257,17 @@ def _media_path(image_url: str | None) -> Path | None:
     return path if path.is_file() else None
 
 
+# 主图按 contain 装进 900×700 的白底画布：不裁切（保住整件商品），
+# 透明 PNG 先铺白再转 RGB，否则贴到画布上会发黑。
 def _load_product_image(product: Product) -> Image.Image | None:
+    """
+    读取商品主图并转成可粘贴的 RGB 图。
+
+    参数：product —— 商品（读 image_url）。
+    返回：Image 或 None。
+    回退：路径解析失败、OSError/ValueError 一律 None，调用方改画占位。
+    流程：第6步 详情长图。
+    """
     path = _media_path(product.image_url)
     if not path:
         return None
@@ -193,14 +278,37 @@ def _load_product_image(product: Product) -> Image.Image | None:
         return None
 
 
+# 胶囊标签：画圆角矩形 + 文字，返回宽度，方便同一行继续排下一个标签。
 def _pill(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, font: ImageFont.FreeTypeFont) -> int:
+    """
+    画一个圆角标签块（如"面料""尺码"小标题），返回下一个标签的 x。
+
+    参数：draw —— 画布；x/y —— 左上角；text —— 标签文字；font —— 字体。
+    返回：int，标签右侧 + 间距后的 x。
+    回退：不抛异常，空文本也会占位。
+    流程：第6步 详情长图（分区小标题）。
+    """
     width = int(draw.textlength(text, font=font)) + 28
     draw.rounded_rectangle((x, y, x + width, y + 38), radius=19, fill=(234, 244, 240))
     draw.text((x + 14, y + 9), text, font=font, fill=GREEN)
     return width
 
 
+# 排版流程：先建 1200×4200 的大画布（内容再长也不至于被裁），
+# 从上到下依次画 品牌头 → 主图 → 标题（≤3 行）→ 描述首句（≤4 行）
+# → why 三张编号卡 → 面料/工艺/花边 → 尺码表 → 洗护卡 → 页脚。
+# 最后 crop 到 y+24：先给足高度再裁，比"先算高度再画"少一轮测量，
+# 代价是极长内容会被截断——文案在生成阶段已被限制长度。
 def build_detail_page(generation: Generation, product: Product) -> bytes:
+    """
+    合成详情长图：页眉大图 → 卖点 → 面料 → 尺码表 → 洗护 → 页脚。
+
+    参数：generation —— 取语言与文案；product —— 取主图与属性。
+    返回：PNG bytes。
+    回退：先建 1200×4200 大画布，画完按实际高度 crop，省一轮"先测高"；缺图/缺字段
+          只画占位，不抛异常。
+    流程：第6步 套图与导出（导出 ZIP 里的 detail-page.png）。
+    """
     content = generation.content or {}
     language = generation.language if generation.language in LABELS else "en"
     labels = LABELS[language]
@@ -330,13 +438,31 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     return buffer.getvalue()
 
 
+# 属性值本地化：命中翻译表用译名，未命中原样返回（中文至少能看懂）。
 def _localized(value: str, language: str) -> str:
+    """
+    从多语言字典里取当前语言的文案，缺失时回落中文/英文。
+
+    参数：value —— dict[语言, 文案] 或字符串；language —— 当前语言。
+    返回：str。
+    回退：不抛异常，未知语言优先 zh 再 en，最后空串。
+    流程：第6步 详情长图（分区标题/说明）。
+    """
     if language == "zh" or not value:
         return value
     return ATTR_I18N.get(value, {}).get(language, value)
 
 
+# 统一读取 attributes.items[key].value，列表类型转成 " / " 连接的字符串。
 def _attr(product: Product, key: str) -> str:
+    """
+    读取商品 8 项属性里的某一项值。
+
+    参数：product —— 商品；key —— 属性键。
+    返回：str，已去空白；缺失返回空串。
+    回退：不抛异常，兼容 attributes 为空/格式异常。
+    流程：第6步 详情长图（面料、洗护等分区取数）。
+    """
     attributes = product.attributes or {}
     items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
     item = items.get(key)

@@ -1,3 +1,16 @@
+"""数据库连接与会话工厂：SQLAlchemy 2.x + PostgreSQL。
+
+【职责】创建全局 Engine / SessionLocal / Declarative Base；提供 FastAPI 依赖
+    `get_db()` 和幂等的本地建表函数 `init_db()`。
+【被谁调用】main.py（启动建表、健康检查）、routes.py / auth_routes.py
+    （`Depends(get_db)`）、auth.py（当前用户查询）、services 层（接收 Session）。
+【关键数据流】请求 → get_db() 创建 Session → 路由/服务读写 ORM 对象 →
+    路由显式 commit/rollback → finally 关闭 Session 归还连接池。
+【事务边界】get_db 只负责关闭，不自动提交；一个 HTTP 请求通常是一个事务，
+    由路由在业务校验全部通过后 commit（文件与数据库一致性见 routes.py）。
+【失败回退】数据库连不上时健康检查报 unavailable；init_db 对已存在的库只做
+    “加列/加索引/加外键”的幂等 DDL，生产变更仍应使用 Alembic。
+【六步位置】所有步骤的持久化底座，本身不含业务规则。"""
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, text
@@ -7,15 +20,27 @@ from app.config import get_settings
 
 settings = get_settings()
 
+# pool_pre_ping 在借出连接前先 ping 一次：数据库重启/连接被中间件掐断时，
+# 连接池能自动丢弃坏连接，而不是把第一个请求打成 500。
 engine = create_engine(settings.database_url, pool_pre_ping=True)
+# autoflush=False：路由经常先改对象、再做校验/查重，自动 flush 会把半成品
+# 提前写进事务；显式 commit 才能保证“校验通过才落库”。
+# autocommit=False：SQLAlchemy 2.x 默认事务语义，commit/rollback 由路由掌握。
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
 class Base(DeclarativeBase):
+    """所有 ORM 模型的声明式基类；`Base.metadata` 是建表和测试清库的唯一来源。"""
     pass
 
 
 def get_db() -> Generator[Session, None, None]:
+    """FastAPI 依赖：每个请求创建一个 Session，响应结束后必定关闭。
+
+    返回:
+        Generator[Session, None, None]：`yield` 给路由使用；不在这里 commit，
+        也不吞异常——路由抛错时 SQLAlchemy 会话随 close 回滚未提交事务。
+    """
     db = SessionLocal()
     try:
         yield db
@@ -24,26 +49,36 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def check_db() -> bool:
+    """执行 `select 1` 验证数据库连接；失败时把异常抛给调用方分类处理。
+
+    返回:
+        bool：连接可用返回 True（异常路径不会返回 False）。
+    """
     with engine.connect() as conn:
         conn.execute(text("select 1"))
     return True
 
 
 def init_db() -> None:
-    """Create the vector extension and tables for local development.
+    """为本地开发创建 pgvector 扩展、补列/索引/外键，再建缺失的表。
 
-    Existing databases get the ``products.active_generation_id`` column and
-    its foreign key through the idempotent DDL below, because
-    ``create_all`` never alters an existing table. Production should still use
-    Alembic migrations for schema changes.
+    为什么不用 `create_all` 一把梭：`create_all` 只建新表，**不会修改已存在的表**，
+    而线上/本地旧库已经有 products/generations。下面的幂等 DDL 先把新列、
+    索引和循环外键补齐，再让 create_all 建剩余表；生产环境仍应使用 Alembic。
+
+    异常:
+        数据库不可达、无建表权限或扩展不可用时向上抛出，由启动流程决定是否致命。
     """
+# 必须先 import models：ORM 类注册到 Base.metadata 后，create_all 才知道要建哪些表。
+    # 放在函数内是为了避免 db.py ↔ models.py 的循环导入。
     from app import models  # noqa: F401  (register models on Base.metadata)
 
     with engine.begin() as conn:
+        # pgvector 扩展提供 vector 类型；KnowledgeChunk.embedding 依赖它。
+        # 放在同一个事务里：扩展建失败时不要让后面的表结构半途生效。
         conn.execute(text("create extension if not exists vector"))
-        # Add the column before create_all: a fresh database has no products
-        # table yet, while an existing one must already have the column when
-        # the ORM metadata is reconciled below.
+        # 先补列再 create_all：新库还没有 products 表，旧库则必须先有列，
+        # 后面 Base.metadata 对账（建表/建索引）才不会因缺列失败。
         conn.execute(
             text(
                 "alter table if exists products "
@@ -62,10 +97,13 @@ def init_db() -> None:
                 "add column if not exists compliance_checks jsonb"
             )
         )
+# 补完列之后才 create_all：新库会一次建全表，旧库只补缺失的表。
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         conn.execute(
             text(
+# 索引单独建：create_all 不会给已存在的表补索引；
+# 这两个索引分别服务“按 owner 过滤我的样衣”和“按 active_generation 联查”。
                 "create index if not exists ix_products_active_generation_id "
                 "on products (active_generation_id)"
             )

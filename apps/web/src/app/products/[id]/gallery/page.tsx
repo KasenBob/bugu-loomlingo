@@ -1,7 +1,25 @@
+/**
+ * 旧子路由重定向页（服务端组件）
+ *
+ * 位置：历史地址 /products/[id]/*，现已统一收敛到单页向导。
+ * 输入：params.id（Next 16 中 params 是 Promise，必须 await）。
+ * 输出：重定向到 /products/{id}?step=6（套图与导出）。
+ * 依赖：next/navigation 的 redirect。
+ * 阅读顺序：读完即可，不需要深入；实际界面在 app/products/[id]/page.tsx。
+ *
+ * 坑：Next 16 的 params 改成了 Promise，忘记 await 会把整个对象拼进 URL；
+ *     export const instant = false 是项目显式关闭即时导航的开关，别随手删。
+ */
+
 export const instant = false;
 
 import { redirect } from "next/navigation";
 
+/**
+ * 套图导出（第 6 步）的旧直达路由：/products/[id]/gallery 重定向到 ?step=6。
+ * server component：params 是 Promise，需 await 后再拼 URL；
+ * 门禁仍由目标向导页按 workflow 判断，这里不重复校验。
+ */
 export default async function Page({
   params,
 }: {

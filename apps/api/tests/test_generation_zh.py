@@ -1,4 +1,11 @@
-"""Regression tests for batch Chinese originals and safe zh replacement."""
+"""Regression tests for batch Chinese originals and safe zh replacement.
+中文导读
+--------
+本项目“生成外语文案时同步生成中文原版”的回归测试：批量每平台只有 1 条 zh、
+重复生成不重复、已确认的旧版保留、未确认的旧版被替换。
+fixture 走 ``_seed_product`` / ``_seed_zh`` 直接造产品与 generation 行，
+断言落在数据库行数与 ``content_confirmed_at`` 上，避免只测接口表象。
+"""
 
 from __future__ import annotations
 
@@ -88,6 +95,8 @@ def _zh_rows(product_id: str, platform: str) -> list[Generation]:
         )
 
 
+# 保护批量生成口径：3 平台 × 4 语言 = 12 条，每个平台的中文原版只有 1 条；
+# 强制重跑也不重复。为什么：中文原版是外语版的来源，重复会让“改中文→刷新外语”失效。
 def test_batch_generates_one_chinese_original_per_platform(client, auth) -> None:
     product_id = _seed_product()
 
@@ -120,6 +129,7 @@ def test_batch_generates_one_chinese_original_per_platform(client, auth) -> None
         assert len(_zh_rows(product_id, platform)) == 1
 
 
+# 保护单条重复生成：同一平台再点一次不会多出中文原版，且新生成默认未确认。
 def test_repeated_single_generation_does_not_duplicate_zh(client, auth) -> None:
     product_id = _seed_product()
     payload = {"platform": "tiktok", "language": "en", "variant": "stable"}
@@ -142,6 +152,8 @@ def test_repeated_single_generation_does_not_duplicate_zh(client, auth) -> None:
     assert rows[0].content_confirmed_at is None
 
 
+# 保护已确认的旧中文原版：重新生成外语时不能覆盖用户已经确认过的中文文案。
+# fixture：_seed_zh() 预置一条 content_confirmed_at 非空的 zh 行。
 def test_confirmed_old_zh_is_preserved(client, auth) -> None:
     product_id = _seed_product()
     old_id = _seed_zh(product_id, "tiktok", confirmed=True)
@@ -161,6 +173,7 @@ def test_confirmed_old_zh_is_preserved(client, auth) -> None:
     assert any(row.content_confirmed_at is None for row in rows)
 
 
+# 保护未确认旧版的替换：未确认的中文原版应被新内容替换，只留 1 条，避免历史垃圾堆积。
 def test_unconfirmed_old_zh_is_replaced(client, auth) -> None:
     product_id = _seed_product()
     first_old = _seed_zh(product_id, "tiktok", confirmed=False, suffix="一")

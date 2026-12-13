@@ -1,7 +1,14 @@
-"""LLM-assisted compliance review.
+"""LLM 合规审查（软性判断）+ 规则引擎兜底的"双轨"实现。
 
-Deterministic checks in ``compliance.py`` are the fallback and the hard guard.
-The LLM handles paraphrases, translations and context that keyword rules miss.
+【输入】generation 对象；单条模式还会带 rule_id。
+【输出】与 compliance.py 同构的 8 项 checks 与百分制 score，rules_version
+        "0.3.1-llm"；LLM 调用失败时版本号追加 "-fallback"。
+【外部 API】DeepSeek chat/completions（deepseek-chat，json_object 输出）。
+【失败回退】三层：① 无 Key/网络失败 → 回退规则引擎；② 返回缺项/非法 level
+        → 用规则结果补齐；③ 医疗/绝对化词永远由本地正则硬提升为 high，
+        不把"能不能说"交给模型自由裁量。
+【六步位置】第 4 步「合规检查」的主实现；单条重查（assess_single）供
+        卖家点"只修这一条"时使用，避免整篇重跑。
 """
 
 from __future__ import annotations
@@ -24,8 +31,13 @@ from app.services.llm import _message_content, _parse_json, _post
 
 logger = logging.getLogger(__name__)
 
+# "-llm" 后缀让报告一眼看出是模型判的还是规则判的；
+# 回退时会再拼 "-fallback"，三种来源可追溯。
 RULES_VERSION = "0.3.1-llm"
 
+# 规则清单是提示词、归一化、前端展示的唯一来源：
+# rule_id 固定 8 个，location 告诉模型该看哪个字段，
+# 这样模型漏返回某条时我们仍能按顺序补齐。
 RULE_SPECS: list[dict[str, str]] = [
     {
         "rule_id": "COMPOSITION",
@@ -77,11 +89,24 @@ RULE_SPECS: list[dict[str, str]] = [
     },
 ]
 
+# 本地硬拦截词表：医疗/治疗类与绝对化用语不允许模型"放行"，
+# 这是合规底线，必须由代码保证而不是提示词保证。
 _MEDICAL = re.compile(r"治疗|治愈|抗菌|杀菌|丰胸|减肥|矫正|医用|医疗级", re.IGNORECASE)
 _ABSOLUTE = re.compile(r"best\s*seller|no\.?\s*1|top\s*1|第一品牌|绝对|永久|顶级", re.IGNORECASE)
 
 
+# 提示词逐个规则给出"什么算违规、什么算通过、印尼站要弱化到什么程度"，
+# 并要求 message/suggestion 都用 80 字内的中文——因为这两个字段
+# 会原样显示在卖家工作台上，太长会撑破卡片。
 def _prompt(generation: Generation) -> str:
+    """
+    拼出"一次审全部 8 条规则"的合规审查提示词。
+
+    参数：generation —— 待审文案（把标题/卖点/描述/关键词拼成清单）。
+    返回：str，提示模型按 RULE_SPECS 逐条给 pass/warn/high 并输出 JSON。
+    回退：纯字符串拼装，不抛异常。
+    流程：第4步 合规检查（LLM 轨）。
+    """
     content = json.dumps(generation.content or {}, ensure_ascii=False, indent=2)
     rules = "\n".join(
         f"- {item['rule_id']}（{item['category']}）：{item['what']}"
@@ -126,7 +151,18 @@ def _prompt(generation: Generation) -> str:
 必须且只能输出上面 8 个 rule_id，每个一次。"""
 
 
+# 统一请求层：json_object + temperature 0.1 求稳定；
+# 两次尝试覆盖偶发空响应；仍失败就抛 RuntimeError 交给上层回退规则引擎。
 def _request_llm(prompt: str) -> dict[str, Any]:
+    """
+    调用 DeepSeek 做合规审查，失败重试一次后抛错。
+
+    参数：prompt —— 完整提示词。
+    返回：dict，模型输出的 JSON（含 checks 列表）。
+    回退：未配置 DEEPSEEK_API_KEY 直接 RuntimeError；任一次请求/解析异常都会重试，
+          两次都失败则抛出最后一次异常，由 assess_compliance 转规则轨。
+    流程：第4步 合规检查。
+    """
     settings = get_settings()
     if not settings.deepseek_api_key:
         raise RuntimeError("DEEPSEEK_API_KEY 未配置")
@@ -154,10 +190,28 @@ def _request_llm(prompt: str) -> dict[str, Any]:
 
 
 def _call_llm(generation: Generation) -> dict[str, Any]:
+    """
+    组合提示词并执行一次 LLM 合规审查。
+
+    参数：generation —— 待审文案。
+    返回：dict，模型原始 JSON（未归一化）。
+    回退：异常向上抛给 assess_compliance，由它切规则轨。
+    流程：第4步 合规检查。
+    """
     return _request_llm(_prompt(generation))
 
 
+# 单条规则的规则版结果：LLM 某条返回缺失时用它填空，
+# 保证 8 条永远齐全，前端不必处理 undefined。
 def _fallback_check(generation: Generation, rule_id: str) -> dict[str, Any]:
+    """
+    从规则引擎结果里取出指定规则的那一条检查项。
+
+    参数：generation —— 待审文案；rule_id —— 8 条规则之一。
+    返回：dict，单条检查（rule_id/category/level/message/suggestion/location）。
+    回退：规则引擎里不存在该 rule_id 时抛 KeyError（属程序错误）。
+    流程：第4步 合规检查（单条重审与缺项补齐都用它）。
+    """
     result = check_listing(generation)
     for item in result["checks"]:
         if item["rule_id"] == rule_id:
@@ -165,7 +219,17 @@ def _fallback_check(generation: Generation, rule_id: str) -> dict[str, Any]:
     raise KeyError(rule_id)
 
 
+# 归一化模型输出：按 RULE_SPECS 顺序取，level 非法视为缺失；
+# message/suggestion 截 300 字防止模型长篇大论污染数据库。
 def _normalize(generation: Generation, raw: dict[str, Any]) -> dict[str, Any]:
+    """
+    把 LLM 输出对齐成固定 8 条检查：缺项补规则轨、非法 level 归 warn。
+
+    参数：generation —— 待审文案；raw —— 模型 JSON。
+    返回：dict，_finish 生成的完整报告。
+    回退：模型少给的规则用 _fallback_check 补齐；level 不在 pass/warn/high 时降级处理。
+    流程：第4步 合规检查。
+    """
     by_id: dict[str, dict[str, Any]] = {}
     for item in raw.get("checks", []):
         if isinstance(item, dict) and item.get("rule_id") in {s["rule_id"] for s in RULE_SPECS}:
@@ -194,7 +258,20 @@ def _normalize(generation: Generation, raw: dict[str, Any]) -> dict[str, Any]:
     return _finish(generation, checks)
 
 
+# 收尾三件事：① 医疗/绝对化正则命中直接提升为 high（覆盖模型判断）；
+# ② 尺码规则特殊放行——模型常把"有尺码表但没写测量方式"判 warn，
+#    而只要 size_chart 有行且文本里有测量说明就算通过；
+# ③ 用与规则引擎相同的公式算分，保证两条轨道的分数可比。
 def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    统一收口：硬拦截 + 评分 + 生成报告（LLM 轨与规则轨共用）。
+
+    参数：generation —— 待审文案；checks —— 已归一化的 8 条检查。
+    返回：dict：score、counts、checks、export_allowed、rules_version、checked_at。
+    回退：医疗功效/绝对化词由本地正则强制提升为 high，不把"能不能说"交给模型；
+          尺码表行数不一致也会降级为 warn。
+    流程：第4步 合规检查（决定第5步能否解锁、导出是否放行）。
+    """
     text = _text(generation.content or {})
     by_id = {item["rule_id"]: item for item in checks}
     if _MEDICAL.search(text) and by_id["CLAIM_EFFICACY"]["level"] == "pass":
@@ -245,12 +322,31 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
     }
 
 
+# 只重算分数、不再调模型：卖家改完文案后，重查单条规则时
+# 其余 7 条结果不变，没必要为一句话再花一次 token。
 def score_checks(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, Any]:
-    """Recompute score from already-judged checks without another LLM call."""
+    """
+    已有判定结果时只重算分数，不再调用 LLM（省一次请求）。
+
+    参数：generation —— 待审文案；checks —— 已判定好的 8 条检查。
+    返回：dict，与 _finish 相同的报告结构。
+    回退：内部复用 _finish，因此同样带硬拦截与尺码一致性检查。
+    流程：第4步 合规检查（编辑单条规则后重算总分）。
+    """
     return _finish(generation, checks)
 
 
+# 单条重查提示词：只描述这一条规则，并要求"只返回这一条"，
+# 减少模型顺手改别的规则导致前端状态错乱。
 def _single_prompt(generation: Generation, spec: dict[str, str]) -> str:
+    """
+    拼出"只审一条规则"的提示词。
+
+    参数：generation —— 待审文案；spec —— 该规则的说明（what/location）。
+    返回：str，限定只返回这一条的 JSON。
+    回退：纯字符串拼装，不抛异常。
+    流程：第4步 合规检查（按字段修复时单条重审，避免全量重跑）。
+    """
     content = json.dumps(generation.content or {}, ensure_ascii=False, indent=2)
     return f"""你是普宁内衣产业带的跨境商品合规审核员。只审核下面这一条规则，不要审核其他规则。
 
@@ -275,7 +371,16 @@ def _single_prompt(generation: Generation, spec: dict[str, str]) -> str:
 {{"rule_id":"{spec['rule_id']}","level":"pass|warn|high","message":"一句话依据","suggestion":"可执行建议"}}"""
 
 
+# 单条结果同样过一遍硬拦截：即使只查一条，医疗/绝对化也不能被放行。
 def _normalize_single(generation: Generation, spec: dict[str, str], raw: dict[str, Any]) -> dict[str, Any]:
+    """
+    校验单条 LLM 判定：level 非法或触碰硬红线就回退规则轨。
+
+    参数：generation —— 待审文案；spec —— 规则说明；raw —— 模型 JSON。
+    返回：dict，单条检查。
+    回退：level 不合法直接 _fallback_check；CLAIM_EFFICACY/ABSOLUTE 命中正则强制 high。
+    流程：第4步 合规检查。
+    """
     level = raw.get("level")
     if level not in {"pass", "warn", "high"}:
         return _fallback_check(generation, spec["rule_id"])
@@ -294,8 +399,17 @@ def _normalize_single(generation: Generation, spec: dict[str, str], raw: dict[st
     return check
 
 
+# IMAGE 规则不调模型（模型也看不到图），直接用规则版；
+# 其他规则异常时 logger.exception 留痕后回退单条规则版，绝不把 500 抛给前端。
 def assess_single(generation: Generation, rule_id: str) -> dict[str, Any]:
-    """Review only one rule, so fixing one field does not rerun all checks."""
+    """
+    只重审一条规则，供"点某条修复"时避免整体重跑。
+
+    参数：generation —— 待审文案；rule_id —— 8 条规则之一。
+    返回：dict，该规则的最新检查结果。
+    回退：IMAGE 规则不调 LLM（图片要人看），直接用规则轨；LLM 异常也回落规则轨。
+    流程：第4步 合规检查（单条修复接口的后端实现）。
+    """
     spec = next((item for item in RULE_SPECS if item["rule_id"] == rule_id), None)
     if spec is None:
         raise KeyError(rule_id)
@@ -308,8 +422,19 @@ def assess_single(generation: Generation, rule_id: str) -> dict[str, Any]:
         return _fallback_check(generation, rule_id)
 
 
+# 主入口：先尝试 LLM 全量审查；任何异常回退规则引擎并标记 "-fallback"。
+# 注意这里不吞掉异常细节——写日志但不改状态码，用户看到的仍是"检查完成"，
+# 只是报告里会注明这次是规则判的。
 def assess_compliance(generation: Generation) -> dict[str, Any]:
-    """Semantic review first, deterministic rules as fallback."""
+    """
+    合规审查总入口：先 LLM 语义审，失败再退规则引擎。
+
+    参数：generation —— 待审文案。
+    返回：dict，8 条检查 + 分数 + export_allowed 的完整报告。
+    回退：LLM 任一步失败都会 log 后走 compliance.check_listing，并把 rules_version
+          标成 "-fallback" 留痕，保证第4步永远有结果。
+    流程：第4步 合规检查（前端"开始检查"按钮）。
+    """
     try:
         return _normalize(generation, _call_llm(generation))
     except Exception:

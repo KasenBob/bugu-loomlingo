@@ -1,8 +1,18 @@
-"""Recognition service.
+"""Qwen-VL 视觉识别：把一张内衣样衣图变成 8 个可编辑的属性字段。
 
-`VISION_MODE=mock` keeps the vertical slice runnable without credentials.
-`VISION_MODE=qwen` calls DashScope's OpenAI-compatible Qwen-VL endpoint and
-falls back to the deterministic mock if the call fails.
+【输入】商品主图的 URL（http/https 直接下载），或 /storage 下的本地文件名。
+【输出】products.attributes 的 JSON：
+        {"items": {category/cup/strap/lace/fabric/craft/style/selling_points:
+                   {value, confidence, evidence}},
+         "overall_confidence", "model", "mock", "latency_ms", "fallback_reason"}。
+【外部 API】阿里云百炼 OpenAI 兼容接口（QWEN_VL_BASE_URL + /chat/completions，
+        Bearer DASHSCOPE_API_KEY），默认 qwen3-vl-plus。qwen3-* 必须显式
+        enable_thinking=False，否则模型先"想"三十多秒，前端会以为卡死。
+【失败回退】没配 Key、网络/接口异常、两次 JSON 都解析失败 → 返回内置
+        MOCK_ITEMS 模拟结果并写 fallback_reason，保证学生仍能进入第 2 步人工
+        确认；识别失败不会阻塞整条流程。
+【六步位置】第 1 步「上传并识别」的写入口；第 2 步「确认属性」在其结果上
+        人工修订，第 3 步「生成内容」把 items 当作唯一事实来源（见 content.py）。
 """
 
 from __future__ import annotations
@@ -24,6 +34,8 @@ from app.services.annotation import ANNOTATION_FIELDS, FIELD_KEYS
 
 logger = logging.getLogger(__name__)
 
+# 没有模型 Key 或调用失败时的保底数据：字段形状与真实识别完全一致。
+# 这样前端、确认页、文案生成都不需要区分"真识别"和"演示数据"。
 MOCK_ITEMS: dict[str, dict[str, Any]] = {
     "category": {"value": "文胸", "confidence": 0.98, "evidence": "杯型轮廓"},
     "cup": {"value": "3/4 杯", "confidence": 0.95, "evidence": "杯面覆盖范围"},
@@ -35,20 +47,38 @@ MOCK_ITEMS: dict[str, dict[str, Any]] = {
     "selling_points": {"value": ["聚拢", "不勒", "透气", "无痕"], "confidence": 0.90, "evidence": "结构化卖点"},
 }
 
+# 识别提示词、人工确认下拉框、标注服务共用同一套选项（来自 annotation.py），
+# 避免三处枚举漂移导致"识别出标注页选不中的值"。
 FIELD_OPTIONS: dict[str, list[str]] = {
     field["key"]: list(field["options"]) for field in ANNOTATION_FIELDS
 }
 
+# 系统提示词只做角色约束；真正的字段规则放在用户提示 _build_prompt 里，
+# 因为规则会随业务调整，拆开后改规则不用动系统人设。
 SYSTEM_PROMPT = """你是普宁内衣工厂的视觉质检与商品信息抽取助手。
 只根据图片中可见的内容判断，不要脑补图片里没有的信息。
 严格输出一个 JSON 对象，不要 markdown 代码块，不要解释。"""
 
 
+# 独立异常类型：上层据此区分"模型/网络失败"（可回退 mock）与代码 bug
+# （应直接暴露，不能悄悄吞掉）。
 class RecognitionError(RuntimeError):
-    """Raised when the vision model call or its JSON output cannot be used."""
+    """视觉模型调用失败或 JSON 不可用时抛出；先重试，仍失败再交由上层回退 mock。"""
 
 
+# 构造用户提示词：把"可选值 + 判定依据 + 输出格式"一次性讲清楚。
+# 每条规则都对应一次真实误判：杯型写成"聚拢"、肩带没看到挂钩就写可拆卸、
+# 没有洗标却编面料……枚举 + evidence 要求让模型只能用图上证据说话，
+# 也为第 2 步人工复核留下可核对的理由。
 def _build_prompt() -> str:
+    """
+    拼 Qwen-VL 的识别提示词：8 个字段 + 可选值 + 10 条判定规则。
+
+    参数：无（规则常量写死在模块里，便于评审改动）。
+    返回：str，要求模型只输出约定 JSON，并在 evidence 里给图中依据。
+    回退：纯字符串拼装，不抛异常。
+    流程：第1步 上传并识别。
+    """
     field_lines = "\n".join(
         f'- "{key}": 可选值 {"/".join(FIELD_OPTIONS[key])}'
         for key in FIELD_KEYS
@@ -83,7 +113,19 @@ def _build_prompt() -> str:
 10. 只输出 JSON。"""
 
 
+# 图片统一转成 data URL 交给模型：http 图直接下载（限制 30 秒，避免长挂），
+# 本地图读 storage_dir；透明 PNG 必须铺白底再转 JPEG，否则透明通道会变黑，
+# 模型把黑边误判成"深色面料"；缩到 1280 长边是速度与细节的折中。
 def _image_to_data_url(image_url: str | None) -> str:
+    """
+    把图片地址转成 base64 data URL，并压缩到模型可接受的尺寸。
+
+    参数：image_url —— http(s) 链接或 /media/ 本地路径。
+    返回：str，"data:image/jpeg;base64,..."。
+    回退：没有图片、下载失败、解码失败都抛 RecognitionError（带中文原因）；
+          本地图先缩到最长边 1280、转 RGB 白底、JPEG q86，避免请求体过大。
+    流程：第1步 上传并识别。
+    """
     if not image_url:
         raise RecognitionError("样衣没有图片")
 
@@ -114,7 +156,17 @@ def _image_to_data_url(image_url: str | None) -> str:
     return f"data:image/jpeg;base64,{encoded}"
 
 
+# 兼容两种返回：有的模型给字符串，qwen-vl 系列给 [{type: text, text: ...}]
+# 列表。这里统一拼成字符串，后面的 JSON 解析只面对一种形态。
 def _extract_message_content(body: dict[str, Any]) -> str:
+    """
+    从 Qwen 响应里取出文本内容（兼容 content 为字符串或分段列表）。
+
+    参数：body —— chat/completions 响应 JSON。
+    返回：str，模型正文。
+    回退：没有 choices 或正文为空抛 RecognitionError。
+    流程：第1步 上传并识别。
+    """
     choices = body.get("choices") or []
     if not choices:
         raise RecognitionError("模型没有返回 choices")
@@ -129,7 +181,18 @@ def _extract_message_content(body: dict[str, Any]) -> str:
     return content
 
 
+# 模型经常把 JSON 包在 ```json 围栏里，或前面加一句"结果如下"。
+# 先剥围栏，再从第一个 { 截到最后一个 }：宁可截取也不要求模型完美，
+# 因为提示词约束不住所有情况，解析层必须比模型更宽容。
 def _parse_json(content: str) -> dict[str, Any]:
+    """
+    从模型回复中解析 JSON（先剥 ``` 围栏，再截取首尾大括号）。
+
+    参数：content —— 模型正文。
+    返回：dict。
+    回退：截不到 JSON 或解析失败抛 RecognitionError，由重试逻辑再试一次。
+    流程：第1步 上传并识别。
+    """
     text = content.strip()
     if text.startswith("```"):
         text = text.strip("`")
@@ -148,7 +211,22 @@ def _parse_json(content: str) -> dict[str, Any]:
     return payload
 
 
+# 归一化是"让脏数据变可用"的关键一步，全部按容错处理：
+# - items 缺失时依次退回 attributes / 根对象，兼容模型换字段名；
+# - 值不在选项里就落到"其他"，保证第 2 步下拉框一定能回显；
+# - confidence 缺失或非数字按 0.5（"不确定"），并夹在 0~1；
+# - evidence 截断 80 字，避免长文本撑爆 attributes 字段；
+# - selling_points 统一中英文逗号切分，最多 4 个且必须来自选项。
 def _normalize_items(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """
+    把模型输出对齐成 8 个字段：可选值校验、置信度夹取、证据截断。
+
+    参数：payload —— 模型 JSON（items/attributes 或缺省平铺）。
+    返回：dict[str, dict]：value/confidence/evidence（卖点最多 4 条）。
+    回退：取值不在 FIELD_OPTIONS 时归为"其他"并降置信度；confidence 夹到 0~1；
+          evidence 截到 80 字，避免脏数据进标注。
+    流程：第1步 上传并识别 → 第2步 属性确认（同一套 8 字段）。
+    """
     source = payload.get("items") or payload.get("attributes") or payload
     if not isinstance(source, dict):
         raise RecognitionError("模型输出缺少属性对象")
@@ -194,6 +272,8 @@ def _normalize_items(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return items
 
 
+# overall_confidence 优先用模型自评，缺失时用 8 个字段均值兜底，
+# 让"整体可信度"永远有值，前端不用判空。
 def _result(
     *,
     image_url: str | None,
@@ -204,6 +284,16 @@ def _result(
     usage: dict[str, Any] | None = None,
     overall_confidence: float | None = None,
 ) -> dict[str, Any]:
+    """
+    统一识别结果的返回结构（真识别与 mock 共用）。
+
+    参数：image_url —— 原图；items —— 8 项属性；model —— 模型名；
+          mock —— 是否 mock；latency_ms —— 耗时；usage —— token 用量；
+          overall_confidence —— 可选，缺省按各项平均。
+    返回：dict：items/overall_confidence/model/mock/image_url/latency_ms/usage。
+    回退：不抛异常；置信度四舍五入到 4 位。
+    流程：第1步 上传并识别。
+    """
     overall = overall_confidence
     if overall is None:
         overall = sum(item["confidence"] for item in items.values()) / len(items)
@@ -218,7 +308,17 @@ def _result(
     }
 
 
+# 演示结果标记 mock=True 且保留 fallback_reason，前端据此显示"演示数据"
+# 横幅；latency 写死 1200ms 只是为了让界面上的耗时展示不突兀。
 def _mock_result(image_url: str | None) -> dict[str, Any]:
+    """
+    返回内置的演示识别结果（固定 8 项、置信度 0.932）。
+
+    参数：image_url —— 原图地址，原样回填。
+    返回：dict，结构同 _result，model="mock-v0"、mock=True。
+    回退：纯常量，不访问网络；用于未配 Key 或识别失败时兜底。
+    流程：第1步 上传并识别。
+    """
     return _result(
         image_url=image_url,
         items=copy.deepcopy(MOCK_ITEMS),
@@ -229,7 +329,20 @@ def _mock_result(image_url: str | None) -> dict[str, Any]:
     )
 
 
+# 真正的 Qwen-VL 调用：temperature=0.1 让抽取尽量确定；
+# 两次尝试之间追加一句"上一次输出不是合法 JSON"，用同一会话之外的提示纠偏，
+# 比直接失败重试更容易一次成功；仍失败就抛 RecognitionError 交给上层回退。
 def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
+    """
+    调用 Qwen-VL 做真实识别，失败重试一次后抛错。
+
+    参数：image_url —— 样衣图片地址。
+    返回：dict，识别结果（含 model/usage/latency）。
+    回退：未配置 DASHSCOPE_API_KEY 抛 RecognitionError；qwen3 系列显式关闭
+          enable_thinking 以省 token；第一次失败后第二次在提示词里追加"只输出 JSON"；
+          两次都失败抛错，由 recognize 回落 mock。
+    流程：第1步 上传并识别。
+    """
     settings = get_settings()
     if not settings.dashscope_api_key.strip():
         raise RecognitionError("DASHSCOPE_API_KEY 未配置")
@@ -292,7 +405,18 @@ def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
     raise RecognitionError(f"Qwen-VL 调用失败：{last_error}") from last_error
 
 
+# 对外唯一入口：vision_mode=qwen 且调用成功才用真模型，任何异常都退到 mock。
+# 回退原因只留 300 字：足够排查，又不会把整段堆栈写进数据库。
 def recognize(image_url: str | None) -> dict[str, Any]:
+    """
+    识别总入口：配了 Qwen 就走真实识别，否则或失败时回落 mock。
+
+    参数：image_url —— 样衣图片地址。
+    返回：dict，识别结果；回落时多带 fallback_reason 字段。
+    回退：vision_mode 不是 qwen 直接用 mock；Qwen 任何异常都记 warning 后返回 mock，
+          保证演示环境没 Key 也能走完六步（前端会显示"演示数据"横幅）。
+    流程：第1步 上传并识别。
+    """
     settings = get_settings()
     if settings.vision_mode.strip().lower() == "qwen":
         try:

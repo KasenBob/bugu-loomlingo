@@ -1,3 +1,16 @@
+"""合规规则引擎（不依赖大模型的硬底线）：8 项检查 + 百分制评分。
+
+【输入】generation 对象（title/description/bullets/keywords/content）。
+【输出】{generation_id, score(0~100), counts{warn,high,pass}, checks[{rule_id,
+        level, message, suggestion}], rules_version, checked_at}。
+        评分公式：100 - 6×warn - 15×high，最低 0；score==100 才允许导出。
+【外部 API】无。刻意做成纯函数，离线可跑、可单测、可做红队回归。
+【失败回退】它本身就是 LLM 合规（compliance_llm.py）失败时的兜底，
+        所以这里不允许再抛网络类异常，只做字符串与正则判断。
+【六步位置】第 4 步「合规检查」：写库的 score 决定第 5 步文案确认与
+        第 6 步套图导出是否解锁（workflow.py 中 _compliance_passed）。
+"""
+
 from __future__ import annotations
 
 import re
@@ -8,11 +21,17 @@ from app.models import Generation
 
 Level = Literal["pass", "warn", "high"]
 
+# 规则版本号会随结果一起入库：以后规则变了，历史报告仍能知道自己
+# 是按哪一版判的，便于复盘"这条当时到底合不合规"。
 RULES_VERSION = "0.2.2"
 
+# 尺码"是否给了测量说明"的多语正则：印尼/泰国站也用当地语言写测量方式，
+# 只认中文会大量误报。
 SIZE_MEASURE = re.compile(
     r"measure|测量|size note|ukur|lingkar|วัด|รอบอก|ไซซ์|size guide", re.IGNORECASE
 )
+# 原产地提示词同样多语：出口 listing 必须写 Made in ...，
+# 印尼站还要能识别"原产国/ Negara asal"等当地写法。
 ORIGIN_HINT = re.compile(
     r"puning|china|made in|origin|原产地|中国|普宁|广东|"
     r"tiongkok|cina|dibuat di|asal|"
@@ -20,10 +39,23 @@ ORIGIN_HINT = re.compile(
     re.IGNORECASE,
 )
 
+# 扣分权重：high（医疗/绝对化/成分缺失）一次 15 分，warn 一次 6 分。
+# 这样两条 high 就跌破 70，迫使卖家回改；warn 单独出现仍可 94 分，
+# 不至于因为促销话术就卡死流程。
 PENALTY = {"warn": 6, "high": 15}
 
 
+# 所有文本字段拼成一段再匹配：违规词可能藏在 bullets 或 keywords 里，
+# 只查 title 会漏。
 def _text(content: dict[str, Any]) -> str:
+    """
+    把文案各字段拼成一段文本，供正则规则扫描。
+
+    参数：content —— generation.content。
+    返回：str，title/description/bullets/keywords 用换行连接。
+    回退：缺失字段跳过，不抛异常。
+    流程：第4步 合规检查（规则轨）。
+    """
     parts: list[str] = []
     for key in ("title", "description"):
         value = content.get(key)
@@ -36,6 +68,8 @@ def _text(content: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+# 统一的检查结果构造器：rule_id/level/message/suggestion 四件套，
+# 保证前端、导出报告、LLM 重查三种消费方拿到同样结构。
 def _check(
     rule_id: str,
     category: str,
@@ -44,6 +78,15 @@ def _check(
     suggestion: str,
     location: str,
 ) -> dict[str, Any]:
+    """
+    构造一条检查项字典（统一 8 项检查的输出结构）。
+
+    参数：rule_id/category/level —— 规则标识与判定；message —— 问题描述；
+          suggestion —— 修改建议；location —— 问题字段位置。
+    返回：dict：rule_id/category/level/message/suggestion/location。
+    回退：不抛异常，纯组装。
+    流程：第4步 合规检查。
+    """
     return {
         "rule_id": rule_id,
         "category": category,
@@ -54,7 +97,19 @@ def _check(
     }
 
 
+# 功效宣称单独判定：push-up/聚拢/丰胸/抗菌/治疗 一律算违规；
+# "lift" 必须和 bra/bust/cup/胸/罩杯/shap 同句才算，
+# 否则 "lift your mood" 这类正常英文会被误杀。
 def _has_efficacy_claim(text: str) -> bool:
+    """
+    判断文本是否在宣称"聚拢/丰胸/抗菌"等功效。
+
+    参数：text —— 待扫描文本。
+    返回：bool。
+    回退：不抛异常；"lift" 只有与 bra/bust/cup/胸 同句时才算功效，
+          避免 "lift your mood" 被误杀。
+    流程：第4步 合规检查（CLAIM_EFFICACY 规则）。
+    """
     if re.search(r"push[- ]?up|聚拢|丰胸|抗菌|antibacterial|治疗", text, re.IGNORECASE):
         return True
     # "lift" 只有和胸部/罩杯/塑形同句时才算功效；避免把 "lift your mood" 误判。
@@ -66,7 +121,22 @@ def _has_efficacy_claim(text: str) -> bool:
     return False
 
 
+# 8 项检查逐一执行并累计 counts：
+# COMPOSITION 有百分比却没写成分配比 → high（平台判信息不完整）；
+# SIZE_CHART 缺测量说明 → warn；ORIGIN 缺原产地 → warn；
+# IMAGE 永远人工复核（规则无法看图）；CLAIM_EFFICACY/ABSOLUTE/PROMO/IP
+# 用正则黑名单，其中 100% 要排除"成分百分比"这种合法写法。
+# 最后统一算分：分数是唯一能跨模块传递的"是否通过"信号。
 def check_listing(generation: Generation) -> dict[str, Any]:
+    """
+    规则引擎版合规检查：8 条规则全本地正则/字数判断。
+
+    参数：generation —— 待审文案（读 content）。
+    返回：dict：checks(8 条)、counts、score(100-6×warn-15×high，最低 0)、
+          export_allowed、rules_version、checked_at。
+    回退：无网络依赖、不会超时；也是 LLM 轨失败时的兜底。
+    流程：第4步 合规检查（规则轨）。
+    """
     content = generation.content or {}
     text = _text(content)
     lower = text.lower()

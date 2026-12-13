@@ -1,19 +1,39 @@
+"""配置中心：所有可调参数集中在这里，由 pydantic-settings 从环境变量/.env 读取。
+
+【职责】定义默认值、类型和 .env 搜索顺序；给业务模块提供只读的 Settings 单例。
+【被谁调用】app.db、app.auth、app.main、app.routes 以及 services/* 都会调用
+    `get_settings()`；测试在导入 app 之前用环境变量覆盖（见 tests/conftest.py）。
+【关键数据流】进程环境变量 > `.env` 文件 > 字段默认值 → Settings → 模块级 settings。
+【失败回退】字段都有默认值，缺 .env 也能以 mock/template 模式离线启动；
+    真正调用外部 API 前才检查 Key 是否为空。
+【六步位置】不承载业务；`vision_mode` 影响第 1 步识别，`content_mode` 影响第 3 步文案，
+    `image_*` 影响第 6 步套图。"""
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    """应用配置模型；字段名会被 pydantic-settings 自动映射为大写环境变量。
+
+    例如 `database_url` 读取 `DATABASE_URL`，`auth_secret_key` 读取
+    `AUTH_SECRET_KEY`。新增配置时只改这里，不要在业务代码里散落 os.getenv。
+    """
+    # ---- 应用元信息：出现在 /health、日志和导出文件名里 ----
     app_name: str = "布谷织译"
     app_env: str = "development"
     app_version: str = "0.1.0"
 
+    # ---- 基础设施：PostgreSQL / Redis / 本地上传目录 ----
+    # 默认值是本地开发库；生产必须用 DATABASE_URL 覆盖。
     database_url: str = "postgresql+psycopg://bugu:bugu_dev@127.0.0.1:5432/bugu"
     redis_url: str = "redis://127.0.0.1:6379/0"
     storage_dir: str = "./data/uploads"
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # ---- AI 服务：通义千问（识别/图像）与 DeepSeek（文案/合规/翻译）----
+    # content_mode=auto 时优先 DeepSeek，失败回退模板；template 完全离线。
     dashscope_api_key: str = ""
     deepseek_api_key: str = ""
     deepseek_model: str = "deepseek-chat"
@@ -23,7 +43,8 @@ class Settings(BaseSettings):
     deepseek_input_price_cny_per_million: float = 2.0
     deepseek_output_price_cny_per_million: float = 8.0
 
-    # auth: demo defaults; override in .env before any real deployment.
+    # ---- 认证：JWT 密钥、有效期、Cookie 名、首个管理员 ----
+    # 默认密码只用于演示，部署前必须在 .env 覆盖（README 有说明）。
     auth_secret_key: str = "dev-only-change-this-secret-please-32bytes"
     auth_token_expire_minutes: int = 480
     auth_cookie_name: str = "bugu_session"
@@ -31,13 +52,15 @@ class Settings(BaseSettings):
     admin_password: str = "admin12345"
     admin_display_name: str = "指导教师"
 
-    # vision: "mock" keeps the demo offline; "qwen" calls DashScope Qwen-VL.
+    # ---- 视觉识别：mock 不联网，qwen 走 DashScope 兼容接口 ----
+    # mock 让课堂/离线演示也能跑通六步流程。
     vision_mode: str = "mock"
     qwen_vl_model: str = "qwen3-vl-plus"
     qwen_vl_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     vision_timeout_seconds: int = 60
 
-    # image editing: wan2.7-image replaces only the background, keeping the product.
+    # ---- 图像编辑：只换背景、保留商品主体；超时给到 120s ----
+    # image_api_base 为空时由 services/image_edit.py 决定回退行为。
     image_model: str = "wan2.7-image"
     image_api_base: str = ""
     image_timeout_seconds: int = 120
@@ -50,9 +73,20 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
+        """把逗号分隔的 CORS 配置拆成列表，并丢掉空项。
+
+        返回:
+            list[str]：可直接传给 CORSMiddleware 的 origin 列表。
+        """
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """返回进程内共享的 Settings 单例（@lru_cache 缓存）。
+
+    为什么要缓存：JWT 校验、每次请求的依赖注入都会读配置，
+    反复解析 .env 既慢又可能读到半写入的文件；测试若要换配置，
+    应在导入 app 之前设置环境变量，或显式 `get_settings.cache_clear()`。
+    """
     return Settings()

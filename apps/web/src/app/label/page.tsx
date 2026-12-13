@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 标注队列（/label，第 2 步）
+ *
+ * 位置：标注员/复核员/管理员的主工作台；普通用户会被送回 /my。
+ * 输入：筛选状态 filter（pending/submitted/reviewed/all）。
+ * 输出：任务卡片（进度 n/8）、统计数字、导出 JSONL、管理员删除入口。
+ * 依赖：getAnnotationQueue/getAnnotationStats/exportAnnotations/deleteProduct、useAuth。
+ * 阅读顺序：先看两个 effect 的分工（角色重定向 vs 队列加载），
+ *           再看 statusOf 的状态映射，最后看导出与删除的副作用处理。
+ *
+ * 坑：复核员看到的 "pending" 实际含义是“待复核”，筛选文案与后端 status 不是一一对应，
+ *     改文案时别顺手改 key。
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -24,6 +38,8 @@ const FILTERS = [
   { key: "all", label: "全部" },
 ];
 
+// 队列项可能还没有 annotation 记录（null），也可能只是草稿；
+// 这两种都算“待标注”。rejected 单独显示，提醒标注员需要返工。
 function statusOf(item: AnnotationQueueItem) {
   if (!item.annotation || item.annotation.status === "draft") {
     return { label: "待标注", className: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]" };
@@ -42,6 +58,10 @@ function imageSrc(url: string | null) {
   return url.startsWith("http") ? url : `${API_BASE}${url}`;
 }
 
+/**
+ * 标注工作台：按状态筛选标注队列，展示进度与角色可执行的操作。
+ * 队列数据由后端按角色过滤；前端只负责展示与跳转。
+ */
 export default function LabelPage() {
   const { user, loading, canReview, isAdmin } = useAuth();
   const router = useRouter();
@@ -53,12 +73,16 @@ export default function LabelPage() {
   const [itemsLoading, setItemsLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // 普通用户没有标注权限，直接送回“我的记录”；用 replace 避免返回键又进来。
   useEffect(() => {
     if (!loading && user?.role === "user") {
       router.replace("/my");
     }
   }, [loading, user, router]);
 
+  // filter 或 user 变化时重新拉队列 + 统计。
+  // 两个请求用 Promise.all 并发，任一失败都进入错误态；
+  // itemsLoading 在 finally 里复位，保证加载骨架一定会消失。
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -80,6 +104,8 @@ export default function LabelPage() {
     };
   }, [filter, user]);
 
+  // 删除成功后复用同一套“拉队列 + 统计”逻辑；
+  // nextFilter 允许调用方指定筛选（当前删除场景传默认值）。
   async function refresh(nextFilter?: string) {
     setItemsLoading(true);
     try {
@@ -116,6 +142,10 @@ export default function LabelPage() {
     }
   }
 
+  // 导出是二进制 Blob，不走 api.ts 的 JSON request：
+  // 1) createObjectURL 生成临时地址；2) 动态 <a download> 触发下载；
+  // 3) 立刻 revokeObjectURL 释放内存。
+  // 坑：revoke 太早可能让部分浏览器下载失败；若遇到，可延后到 setTimeout 里释放。
   async function handleExport() {
     setExporting(true);
     setError("");
@@ -212,6 +242,9 @@ export default function LabelPage() {
         ) : null}
 
         <div className="mt-6 flex flex-wrap gap-2">
+          {/* 筛选口径按角色区分：
+                      管理员/标注员看“待标注/已提交/已复核/全部”；
+                      复核员只看“待复核/已复核/全部”，避免把草稿当成待复核。 */}
           {(isAdmin
             ? FILTERS
             : canReview
@@ -301,6 +334,8 @@ export default function LabelPage() {
                       </div>
                     </div>
                   </Link>
+                  {/* 删除是管理员专属的高危操作：会连带删除图片、标注与生成记录。
+                              按钮放在卡片右上角并单独做 deletingId 防重复点击。 */}
                   {isAdmin ? (
                     <button
                       className="absolute right-3 top-3 z-10 rounded-md border border-[#f0c9c0] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[#a4452e] shadow-sm hover:bg-[#fdf0ed] disabled:opacity-60"

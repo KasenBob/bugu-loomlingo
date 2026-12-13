@@ -1,3 +1,17 @@
+"""五张套图生成：主图 / 卖点图 / 材质图 / 尺码图 / 场景图（均为 1200 宽）。
+
+【输入】generation（语言、标题、卖点）+ product（主图、属性、SKU）。
+【输出】[(kind, png_bytes)]，kind ∈ main/selling/material/size/scene，
+        顺序即前端展示顺序与上传顺序。
+【外部 API】无，本地 PIL 合成；复用 detail_page 的配色、字体与图片工具。
+【失败回退】卖点不足用占位句；主图缺失时主图位留白，其余四张仍正常生成。
+        注意 build_image_set 是顺序调用五个 builder 的列表推导：任一 builder
+        抛错（字体/图片解码等）整批生成失败，调用方拿不到部分结果；路由不会
+        先落盘，因此失败时不会留下半套图。材质卡的三条说明按语言写死，不依赖模型。
+【六步位置】第 6 步「套图与导出」：这五张图会进 ZIP 的 images/set/ 目录，
+        并按顺序写进上传指南。
+"""
+
 from __future__ import annotations
 
 import io
@@ -28,6 +42,7 @@ from app.services.detail_page import (
     _wrap,
 )
 
+# 五类图的标题四语字典：既画在图上，也用于导出说明与前端缩略图标签。
 KIND_LABELS: dict[str, dict[str, str]] = {
     "zh": {
         "main": "主图",
@@ -60,20 +75,58 @@ KIND_LABELS: dict[str, dict[str, str]] = {
 }
 
 
+# 统一语言回退：generation 的未知语言一律按 en 画，
+# 避免泰文字体缺失时整张图变豆腐块。
 def _lang(generation: Generation) -> str:
+    """
+    取 generation 的语言代码，缺省回中文。
+
+    参数：generation —— 文案记录。
+    返回：zh/en/id/th 之一；language 为空时返回 "zh"。
+    回退：不抛异常，未知语言在卡片各处用 .get 兜底成英文。
+    流程：第6步 套图（决定卡片用哪套文案与字体）。
+    """
     return generation.language if generation.language in LABELS else "en"
 
 
+# 标题取生成文案的标题；为空时用商品名兜底。
 def _title(generation: Generation) -> str:
+    """
+    取生成文案的标题，供套图卡片排版。
+
+    参数：generation —— 文案记录。
+    返回：str；content 里没有 title 时返回空串。
+    回退：不抛异常，空标题时卡片会退化成占位文字。
+    流程：第6步 套图。
+    """
     return _text((generation.content or {}).get("title")) or "Product title"
 
 
+# 卖点最多取 3 条：卡片版式按 3 条设计，多了会溢出；
+# 不足 3 条用占位句补齐，保证版式稳定。
 def _bullets(generation: Generation) -> list[str]:
+    """
+    取卖点列表（content.bullets），套图卖点卡使用。
+
+    参数：generation —— 文案记录。
+    返回：list[str]；字段缺失或不是列表时返回空列表。
+    回退：不抛异常，空列表由调用方决定画不画。
+    流程：第6步 套图。
+    """
     values = [str(item).strip() for item in ((generation.content or {}).get("bullets") or []) if str(item).strip()]
     return values[:3] or ["Value translated from the product's craft and material."]
 
 
+# 商品主图按 contain 装进指定框：不裁切、不拉伸。
 def _product_image(product: Product, box: tuple[int, int]) -> Image.Image | None:
+    """
+    把商品主图缩放进指定盒子，作为卡片配图。
+
+    参数：product —— 商品（读 image_url）；box —— (宽, 高) 目标边界。
+    返回：RGBA Image 或 None（无图/解码失败）。
+    回退：路径不存在、OSError/ValueError 统一返回 None，卡片改画占位框。
+    流程：第6步 套图。
+    """
     path = _media_path(product.image_url)
     if not path:
         return None
@@ -84,7 +137,17 @@ def _product_image(product: Product, box: tuple[int, int]) -> Image.Image | None
         return None
 
 
+# 统一画框：1200 宽、指定高度的白底画布 + 品牌头，
+# 返回 (画布, draw)，各卡片只在中间区域画自己的内容。
 def _frame(language: str, height: int = 1200) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    """
+    建立 1200 宽卡片画布，并画出品牌页眉与分隔线。
+
+    参数：language —— 影响字号选择的语言；height —— 画布高度（默认 1200）。
+    返回：(canvas, draw)，调用方继续在画布上绘制。
+    回退：字体缺失由 _font 内部回落默认字体，这里不抛异常。
+    流程：第6步 套图。
+    """
     canvas = Image.new("RGB", (W, height), BG)
     draw = ImageDraw.Draw(canvas)
     brand = _font(25, "zh", bold=True)
@@ -95,7 +158,18 @@ def _frame(language: str, height: int = 1200) -> tuple[Image.Image, ImageDraw.Im
     return canvas, draw
 
 
+# 页脚统一放 SKU 与"AI 生成"声明：平台要求 AI 图需标识，
+# 同时方便卖家核对图片属于哪个款。
 def _footer(draw: ImageDraw.ImageDraw, product: Product, language: str, y: int = 1120) -> None:
+    """
+    卡片底部免责页脚：SKU + "AI 辅助生成 · 上架前请人工复核"。
+
+    参数：draw —— 画布；product —— 取 sku；language —— 提示语语言；
+          y —— 分隔线纵坐标（默认 1120）。
+    返回：None。
+    回退：未知语言回落英文提示；不抛异常。
+    流程：第6步 套图（统一免责口径）。
+    """
     small = _font(16, language)
     draw.line((PAD, y, W - PAD, y), fill=LINE, width=2)
     draw.text((PAD, y + 16), f"SKU {product.sku}", font=small, fill=MUTED)
@@ -103,7 +177,17 @@ def _footer(draw: ImageDraw.ImageDraw, product: Product, language: str, y: int =
     draw.text((W - PAD - 330, y + 16), note, font=small, fill=MUTED)
 
 
+# 主图卡（1200×1200，1:1）：大图 + 标题 + 平台/语言胶囊标签，
+# 对应平台要求的第一张主图。
 def build_main_card(generation: Generation, product: Product) -> bytes:
+    """
+    生成第 1 张主图卡：品牌页眉 + 商品图 + 标题。
+
+    参数：generation —— 取语言与标题；product —— 取主图与 sku。
+    返回：PNG bytes。
+    回退：无主图时画占位框，不抛异常。
+    流程：第6步 套图（五张里的第 1 张，上传顺序即列表顺序）。
+    """
     language = _lang(generation)
     labels = KIND_LABELS[language]
     canvas, draw = _frame(language)
@@ -130,7 +214,17 @@ def build_main_card(generation: Generation, product: Product) -> bytes:
     return _png(canvas)
 
 
+# 卖点卡：3 条编号文案卡，字号与行高按卡片宽度预调，
+# 让学生看到"同一份 bullets 如何变成图"。
 def build_selling_card(generation: Generation, product: Product) -> bytes:
+    """
+    生成第 2 张卖点卡：标题 + 3~4 条卖点（超长自动换行/截断）。
+
+    参数：generation —— 取标题与 bullets；product —— 画页脚。
+    返回：PNG bytes。
+    回退：没有卖点时退化为标题卡，不抛异常。
+    流程：第6步 套图（第 2 张）。
+    """
     language = _lang(generation)
     labels = KIND_LABELS[language]
     canvas, draw = _frame(language)
@@ -155,7 +249,18 @@ def build_selling_card(generation: Generation, product: Product) -> bytes:
     return _png(canvas)
 
 
+# 材质卡：面料 / 工艺 / 花边三张卡，每张配一句该语言的固定说明
+# （例如 ice-silk 的凉感、果冻条的支撑），这些说明不依赖模型，
+# 保证没有 Key 时材质图也有信息量。
 def build_material_card(generation: Generation, product: Product) -> bytes:
+    """
+    生成第 3 张材质卡：面料成分、工艺、版型三条说明。
+
+    参数：generation —— 取语言；product —— 取面料/工艺等属性。
+    返回：PNG bytes。
+    回退：属性缺失时该行显示占位文案，不抛异常。
+    流程：第6步 套图（第 3 张）。
+    """
     language = _lang(generation)
     labels = KIND_LABELS[language]
     page = LABELS[language]
@@ -204,7 +309,17 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
     return _png(canvas)
 
 
+# 尺码卡：尺码表 + "如何测量"提示，直接对应合规检查里的
+# SIZE_MEASURE 要求（有表还不够，必须写测量方式）。
 def build_size_card(generation: Generation, product: Product) -> bytes:
+    """
+    生成第 4 张尺码卡：把 content.size_chart 画成表格。
+
+    参数：generation —— 取 content 里的尺码表与测量提示；product —— 页脚。
+    返回：PNG bytes。
+    回退：没有尺码数据时退回 PDF 默认尺码表（content 里已内置）。
+    流程：第6步 套图（第 4 张）。
+    """
     language = _lang(generation)
     labels = KIND_LABELS[language]
     page = LABELS[language]
@@ -241,7 +356,17 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
     return _png(canvas)
 
 
+# 场景卡（1500 高）：上半部商品图、下半部深色 band 放场景化标语，
+# 用于 TikTok/Shopee 的详情场景位。
 def build_scene_card(generation: Generation, product: Product) -> bytes:
+    """
+    生成第 5 张场景卡（1200×1500）：大图 + 深色信息带 + 场景标语。
+
+    参数：generation —— 取语言与标题；product —— 取主图与 sku。
+    返回：PNG bytes。
+    回退：无主图时在浅色区画 "PRODUCT IMAGE" 占位，不抛异常。
+    流程：第6步 套图（第 5 张）。
+    """
     language = _lang(generation)
     labels = KIND_LABELS[language]
     canvas = Image.new("RGB", (W, 1500), (234, 242, 239))
@@ -269,13 +394,33 @@ def build_scene_card(generation: Generation, product: Product) -> bytes:
     return _png(canvas)
 
 
+# 统一 PNG 编码：optimize=True 在不损画质的前提下降体积，
+# 套图要进 ZIP，体积直接影响卖家上传速度。
 def _png(canvas: Image.Image) -> bytes:
+    """
+    把 PIL 画布编码成 PNG 字节（optimize=True，体积更小）。
+
+    参数：canvas —— 已绘制完成的 RGB 画布。
+    返回：bytes。
+    回退：无回退，编码失败属于程序错误，直接抛出给调用方。
+    流程：第6步 套图（每个 build_*_card 的收尾）。
+    """
     buffer = io.BytesIO()
     canvas.save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
 
 
+# 一次性生成五张并按固定顺序返回：顺序就是 ZIP 里的编号顺序，
+# 也是上传指南里的步骤顺序，避免"图对了但顺序乱"。
 def build_image_set(generation: Generation, product: Product) -> list[tuple[str, bytes]]:
+    """
+    按上传顺序生成全套 5 张图：main/selling/material/size/scene。
+
+    参数：generation —— 文案记录；product —— 商品与主图。
+    返回：list[tuple[kind, png_bytes]]，顺序即前端展示与上传顺序。
+    回退：每张卡片各自兜底（缺图只画占位），不会因单张失败丢整套。
+    流程：第6步 套图与导出（套图入口）。
+    """
     return [
         ("main", build_main_card(generation, product)),
         ("selling", build_selling_card(generation, product)),

@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 标注流程两步条（client component）
+ *
+ * 位置：/label/upload（第 1 步）与 /label（第 2 步）顶部。
+ * 输入：activeStep（1 | 2）。
+ * 输出：两步导航链接；已完成步骤显示对勾。
+ * 依赖：next/link。
+ * 阅读顺序：先看 STEPS 常量，再看 active/completed 的推导。
+ *
+ * 坑：这里只是导航，不做权限/门禁；真正的提交门禁在 /label/[id] 页面里
+ *     （8 项填完才能提交、提交后锁定）。
+ */
+
 import Link from "next/link";
 
 type Props = {
@@ -21,6 +34,10 @@ const STEPS = [
   },
 ] as const;
 
+/**
+ * 标注流程步骤条：只读展示当前处于哪一步（上传/标注/复核）。
+ * 没有 onSelect：标注流程不允许随意跳步，完成状态由后端数据决定。
+ */
 export function LabelStepBar({ activeStep }: Props) {
   return (
     <div className="rounded-2xl border border-[#e1e9e6] bg-white px-4 py-3">

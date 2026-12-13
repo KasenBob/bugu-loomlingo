@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * 向导第 1 步（识别）与第 2 步（确认属性）的共用视图
+ *
+ * 位置：products/[id]/page.tsx 在 step 1/2 时渲染；同一个组件通过 phase 切换布局。
+ * 输入：phase（1=看识别结果，2=逐项确认/修改）、onAdvance(3)（确认后进第 3 步）、onRefresh（刷新父页面流程）。
+ * 输出：把用户修改/确认后的属性写回后端；对外暴露 ref.confirm() 供父页面“下一步”按钮调用。
+ * 依赖：lib/api 的 getProduct / recognizeProduct / updateProductAttribute / updateSizeChart / confirmProductAttributes / getAnnotationFields。
+ * 阅读顺序：工具函数（类型守卫/尺码表兜底/置信度颜色）→ AttributeCard → SizeChartCard → 主视图状态与 effect → 两个 phase 的布局。
+ *
+ * 关键设计：
+ * - 第 1 步只展示，第 2 步才允许编辑；两处共用同一份 product.attributes，避免“看到的结果”和“确认的结果”不一致。
+ * - 低置信度（<80%）字段不算“已确认”，这是后端门禁的一部分，前端只做提示。
+ * - 确认动作有两条路径：逐项确认（updateProductAttribute confirm）与全部确认（confirmProductAttributes）。
+ */
+
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, forwardRef, useEffect, useImperativeHandle, useState } from "react";
@@ -21,6 +36,7 @@ import {
   type SizeChartRow,
 } from "@/lib/api";
 
+// 8 个固定属性的展示顺序；与 lib/api 的 ATTRIBUTE_LABELS、后端识别字段保持一致。
 const ATTR_ORDER = [
   "category",
   "cup",
@@ -32,12 +48,16 @@ const ATTR_ORDER = [
   "selling_points",
 ];
 
+// 类型守卫：Product.attributes 既可能是 Recognition（含 items），也可能是旧格式。
+// 用 `"items" in value` 区分，而不是强转 —— 旧数据没有 items 时页面要能安全降级。
 function isRecognition(
   value: Product["attributes"],
 ): value is Recognition {
   return Boolean(value && "items" in value);
 }
 
+// 尺码表兜底值：识别不会猜尺码，后端没填时页面给一份可编辑的常见区间，
+// 同时明确提示“请按工厂实际数据填写”，避免默认值被误当成真实商品事实。
 const DEFAULT_SIZE_CHART: SizeChartRow[] = [
   { size: "S", underbust: "68–72", bust: "78–82" },
   { size: "M", underbust: "73–77", bust: "83–87" },
@@ -45,6 +65,8 @@ const DEFAULT_SIZE_CHART: SizeChartRow[] = [
   { size: "XL", underbust: "83–88", bust: "93–98" },
 ];
 
+// 容错解析：后端 size_chart 可能是任意 JSON。
+// 逐行校验 size/underbust/bust 三个字段都存在才保留，否则整表回退到默认值。
 function readSizeChart(product: Product): SizeChartRow[] {
   const raw = (product.attributes as { size_chart?: unknown }).size_chart;
   if (!Array.isArray(raw)) return DEFAULT_SIZE_CHART;
@@ -60,12 +82,15 @@ function readSizeChart(product: Product): SizeChartRow[] {
   return rows.length ? rows : DEFAULT_SIZE_CHART;
 }
 
+// 置信度分三档配色：<80% 橙色（待确认）、80–90% 浅绿、≥90% 深绿。
 function confidenceClass(confidence: number) {
   if (confidence < 0.8) return "bg-[#c8912f]";
   if (confidence < 0.9) return "bg-[#7aa99e]";
   return "bg-[#0f6b5c]";
 }
 
+// 单个属性卡片：展示值、置信度、依据，并提供“修改/确认无误”。
+// value 允许是字符串或数组（卖点），所以统一用 values 数组渲染。
 function AttributeCard({
   name,
   item,
@@ -81,10 +106,15 @@ function AttributeCard({
 }) {
   const low = item.confidence < 0.8;
   const values = Array.isArray(item.value) ? item.value : [item.value];
+  // draft 用“ / ”拼接多值，用户可读；保存时再按分隔符拆回数组。
+  // datalist 的候选来自标注字段配置，但允许自由输入（AI 识别不一定命中枚举）。
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(values.join(" / "));
   const [busy, setBusy] = useState(false);
 
+  // 保存草稿：按 / 、 , ， 四种分隔符拆分并 trim。
+  // 只有 selling_points 保留多值，其余属性取第一个值 —— 与后端字段类型一致。
+  // onSave 抛错时不会执行 setEditing(false)，用户输入不会丢。
   async function save() {
     const parts = draft
       .split(/[\/、,，]/)
@@ -100,6 +130,8 @@ function AttributeCard({
     }
   }
 
+  // 逐项确认：只把该字段标记为人工确认，不修改 value。
+  // 低置信度字段必须走这里（或先修改）才能计入“全部确认”。
   async function confirm() {
     setBusy(true);
     try {
@@ -226,6 +258,8 @@ function AttributeCard({
   );
 }
 
+// 尺码表编辑器：1–12 行，保存前要求每行三列都非空。
+// 尺码是商品事实，AI 不参与；这里只做人工录入与校验。
 function SizeChartCard({
   rows,
   onSave,
@@ -257,6 +291,8 @@ function SizeChartCard({
     setDraft((current) => current.filter((_, i) => i !== index));
   }
 
+  // 保存前整体 trim 并校验：任一行缺列就整表拒绝，
+  // 避免把半填的行写进 Listing/合规检查。
   async function save() {
     const clean = draft.map((row) => ({
       size: row.size.trim(),
@@ -418,16 +454,27 @@ function SizeChartCard({
   );
 }
 
+/**
+ * 向导第 1/2 步的 props：同一个组件用 phase 复用两种形态。
+ * - phase：1 = 上传/识别结果；2 = 可编辑的属性确认。
+ * - onAdvance：第 1 步“下一步”成功后把目标步骤（2 或 3）交给父页面做路由与门禁。
+ * - onRefresh：识别/确认成功后让父页面重新拉 workflow，刷新步骤条与门禁。
+ */
 type StepProps = {
   phase: 1 | 2;
   onAdvance?: (target: number) => void;
   onRefresh?: () => void;
 };
 
+/**
+ * 通过 ref 暴露给父页面的命令式接口。
+ * 父页面底部的“下一步”按钮调用 confirm()，由组件内部先保存属性、再提交确认。
+ */
 export type RecognizeAttributesHandle = {
   confirm: () => void;
 };
 
+// 真正的视图组件：useParams 在客户端组件里可用（页面已包 Suspense）。
 const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
   function ProductView({ phase, onAdvance, onRefresh }, ref) {
   const params = useParams<{ id: string }>();
@@ -445,6 +492,8 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
   useEffect(() => {
     let cancelled = false;
 
+    // 首次加载只拉产品本身；识别结果就在 product.attributes 里。
+    // cancelled 标志避免快速切换产品时旧请求覆盖新数据。
     getProduct(id)
       .then((data) => {
         if (!cancelled) setProduct(data);
@@ -464,12 +513,15 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
   }, [id]);
 
   useEffect(() => {
+    // 标注字段候选值是“锦上添花”：失败就退化为空候选，不影响识别结果展示。
     getAnnotationFields()
       .then((data) => setFields(data.fields))
       .catch(() => setFields([]));
   }, []);
 
   useEffect(() => {
+    // 识别进度是模拟的（同步 HTTP 无法上报真实进度），封顶 93%，
+    // 成功后由 onRecognize 补到 100%；清理函数防止定时器泄漏。
     if (!recognizing) return;
     const timer = window.setInterval(() => {
       setRecognizeProgress((value) => Math.min(93, value + 3));
@@ -477,6 +529,8 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     return () => window.clearInterval(timer);
   }, [recognizing]);
 
+  // 修改单个属性：成功后用后端返回值整体替换 product（含最新 workflow 字段）。
+  // 失败时设置页面级错误并 rethrow，让 AttributeCard 停留在编辑态。
   async function onSaveAttribute(key: string, value: string | string[]) {
     if (!product) return;
     setAttributeError(null);
@@ -489,6 +543,7 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     }
   }
 
+  // 逐项确认：只传 confirm: true，不改 value。
   async function onConfirmAttribute(key: string) {
     if (!product) return;
     setAttributeError(null);
@@ -503,6 +558,9 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     }
   }
 
+  // 全部确认前先在前端检查 pendingCount：
+  // 有低置信度或缺失字段就提示逐项处理，避免白跑一次 409。
+  // 成功后 onAdvance(3) 进入内容生成；409 由父页面统一提示。
   async function onConfirmAll() {
     if (!product || confirming) return;
     if (pendingCount > 0) {
@@ -521,8 +579,10 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     }
   }
 
+  // 暴露 confirm 给父页面的“下一步”；句柄随 onConfirmAll 重建。
   useImperativeHandle(ref, () => ({ confirm: onConfirmAll }));
 
+  // 尺码表保存：后端返回更新后的 product，直接替换本地状态。
   async function onSaveSizeChart(rows: SizeChartRow[]) {
     if (!product) return;
     setSizeChartError(null);
@@ -535,6 +595,8 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     }
   }
 
+  // 同步识别：设置进度、调用接口、用返回值替换 product，并让父页面刷新流程。
+  // 识别失败只影响本组件错误条，不会把用户踢出页面。
   async function onRecognize() {
     if (!product || recognizing) return;
     try {
@@ -579,6 +641,8 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     );
   }
 
+  // 从这里开始是渲染派生值：
+  // ordered 保证 8 个标准属性按固定顺序展示，extra 是后端多返回的字段（也展示在最后）。
   const recognition = isRecognition(product.attributes)
     ? product.attributes
     : null;
@@ -837,6 +901,8 @@ function ProductFallback() {
   );
 }
 
+// Suspense 边界：ProductView 内部用 useParams/useSearchParams，
+// Next.js 构建时会要求这类组件被 Suspense 包裹，否则静态导出报错。
 function RecognizeAttributesStepInner(
   props: StepProps,
   ref: React.ForwardedRef<RecognizeAttributesHandle>,
@@ -853,4 +919,9 @@ const RecognizeAttributesStep = forwardRef<
   StepProps
 >(RecognizeAttributesStepInner);
 
+/**
+ * 向导第 1/2 步组件（默认导出）。
+ * 外层只负责 Suspense 包裹：内层 ProductView 使用 useParams，
+ * Next 16 在构建时要求这类客户端组件处于 Suspense 边界内。
+ */
 export default RecognizeAttributesStep;

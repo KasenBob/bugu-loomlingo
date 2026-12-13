@@ -1,7 +1,14 @@
+"""中文导读
+--------
+套图生成的输出契约：5 段顺序固定、内容是合法 PNG。fixture 为内存 Product/Generation。
+"""
+
 from app.models import Generation, Product
 from app.services.image_set import build_image_set
 
 
+# 保护套图生成契约：固定 5 段（主图/卖点/材质/尺码/场景）且顺序稳定，
+# 输出是真 PNG（magic 校验）。为什么：前端按段位渲染、ZIP 按文件名归档。
 def test_build_image_set_contains_five_sections() -> None:
     product = Product(
         id="p-image-set",

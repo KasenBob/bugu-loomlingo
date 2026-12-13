@@ -3,6 +3,16 @@
 Run with a local PostgreSQL (see tests/conftest.py). These tests intentionally
 exercise the HTTP layer so that dependency wiring and status codes are covered,
 not just the service functions.
+
+中文导读（测试分组）
+--------------------
+1. 鉴权与用户管理：登录失败语义、cookie/Bearer 双通道、仅管理员可管用户；
+2. 样衣与上传：重复 SKU 409、删除级联清理、上传白名单；
+3. 标注状态机：跨用户隔离、提交校验事务性、驳回重提、不能自审、老数据认领；
+4. 套图与导出：生成失败保留旧图、越权删图、导出内容清单；
+5. 六步向导门禁：顺序推进、active_generation 切换、409 中文原因、无迁移读老库；
+6. 合规提交：服务端重算、单规则复查、改文案清确认；
+7. 写接口权限矩阵：未登录 401 / 复核员 403 / 管理员与标注员可用。
 """
 
 from __future__ import annotations
@@ -96,6 +106,8 @@ def _passing_compliance(generation: Generation) -> dict:
 # --------------------------------------------------------------------------- auth
 
 
+# 保护登录失败语义：错密码 401、停用账号 403、管理员不能把自己降级 400。
+# 为什么：最后一条防止唯一管理员误操作把系统锁死。
 def test_login_rejects_bad_credentials_and_inactive_users(client, auth, users) -> None:
     wrong = client.post(
         "/api/v1/auth/login", json={"username": "admin", "password": "wrong"}
@@ -121,6 +133,8 @@ def test_login_rejects_bad_credentials_and_inactive_users(client, auth, users) -
     assert demote_self.status_code == 400
 
 
+# 保护双通道鉴权：登录同时返回 Bearer token 并写 HttpOnly cookie；
+# /auth/me 两种方式都认，匿名 401，logout 后 cookie 失效。
 def test_login_sets_cookie_and_me_accepts_bearer_or_cookie(client, users) -> None:
     response = client.post(
         "/api/v1/auth/login", json={"username": "labeler", "password": "secret123"}
@@ -148,6 +162,8 @@ def test_login_sets_cookie_and_me_accepts_bearer_or_cookie(client, users) -> Non
     assert client.post("/api/v1/auth/logout").status_code == 200
 
 
+# 保护用户管理权限：未登录 401、标注员 403、管理员可列/建/改；
+# 重名 409、改不存在用户 404。
 def test_only_admin_can_manage_users(client, auth, users) -> None:
     assert client.get("/api/v1/users").status_code == 401
     assert (
@@ -185,6 +201,7 @@ def test_only_admin_can_manage_users(client, auth, users) -> None:
 # ------------------------------------------------------------------------ products
 
 
+# 保护唯一约束的业务映射：重复 SKU 必须是 409 + 中文提示，而不是数据库 500。
 def test_duplicate_sku_returns_409_instead_of_500(client, auth) -> None:
     client.headers.update(auth["admin"])
     sku = f"DUP-{uuid4().hex[:8]}"
@@ -199,6 +216,8 @@ def test_duplicate_sku_returns_409_instead_of_500(client, auth) -> None:
     assert len(client.get("/api/v1/products", params={"limit": 50}).json()) == 1
 
 
+# 保护管理员删除：未登录 401、非管理员 403、admin 204；
+# 删除后产品 404、图片行清零、磁盘媒体文件也被删（不可恢复）。
 def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None:
     product = _create_product(client, headers=auth["admin"])
     product_id = product["id"]
@@ -234,6 +253,8 @@ def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None
 # ------------------------------------------------------------------------- uploads
 
 
+# 保护上传白名单三道校验：扩展名（.gif 400）、真实内容（假 PNG 400）、
+# 体积上限 10MB（413）；合法图片可通过 /media 访问。
 def test_upload_validates_extension_content_and_size(client, auth) -> None:
     client.headers.update(auth["admin"])
     wrong_extension = client.post(
@@ -271,6 +292,8 @@ def test_upload_validates_extension_content_and_size(client, auth) -> None:
 # --------------------------------------------------------------------- annotations
 
 
+# 保护标注数据隔离：标注员只能读写自己的任务，复核员看不到草稿，
+# 统计接口必须登录。
 def test_annotation_cross_user_access_is_rejected(client, auth, users) -> None:
     product = _create_product(client, headers=auth["admin"])
     product_id = product["id"]
@@ -309,6 +332,7 @@ def test_annotation_cross_user_access_is_rejected(client, auth, users) -> None:
     assert client.get("/api/v1/annotations/stats").status_code == 401
 
 
+# 保护提交的事务性：8 项必填只填 1 项时 422，且数据库不能留下半条标注。
 def test_submit_validation_does_not_persist_partial_annotation(client, auth) -> None:
     client.headers.update(auth["admin"])
     product = _create_product(client)
@@ -325,6 +349,9 @@ def test_submit_validation_does_not_persist_partial_annotation(client, auth) -> 
         assert db.get(Product, product_id).status == "draft"
 
 
+# 保护标注状态机与导出闸门：draft→submitted→reviewed；驳回必须写原因；
+# 被驳回后编辑要重置为 draft 并清 reviewer；导出只含已复核数据。
+# fixture：users 里的 labeler/labeler2/reviewer 三个身份。
 def test_submit_review_reject_resubmit_and_export(client, auth, users) -> None:
     client.headers.update(auth["admin"])
     product = _create_product(client)
@@ -424,6 +451,7 @@ def test_submit_review_reject_resubmit_and_export(client, auth, users) -> None:
     )
 
 
+# 保护“不能自审”：复核员对自己标的样本 review 必须 403。
 def test_reviewer_cannot_review_own_annotation(client, auth, users) -> None:
     client.headers.update(auth["admin"])
     product = _create_product(client)
@@ -452,6 +480,7 @@ def test_reviewer_cannot_review_own_annotation(client, auth, users) -> None:
 # ----------------------------------------------------------------------- image set
 
 
+# 保护套图生成的原子性：新一次生成失败时，上一套图和文件要保持可用。
 def test_image_set_failure_keeps_previous_set(
     client, auth, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -496,6 +525,7 @@ def test_image_set_failure_keeps_previous_set(
         ).exists(), "previous image files must survive a failed regeneration"
 
 
+# 保护老数据兼容：labeler_id 为空的历史标注，第一个提交者自动认领为 owner。
 def test_submit_claims_legacy_annotation_without_labeler(client, auth, users) -> None:
     client.headers.update(auth["admin"])
     """Rows created before auth existed have labeler_id = NULL and must be claimable."""
@@ -524,6 +554,7 @@ def test_submit_claims_legacy_annotation_without_labeler(client, auth, users) ->
     assert body["status"] == "submitted"
 
 
+# 保护越权防护：用 A 产品的路径删 B 产品的图必须 404，不能误删。
 def test_cannot_delete_an_image_through_another_product(client, auth) -> None:
     client.headers.update(auth["admin"])
     owner = _create_product(client)
@@ -543,6 +574,7 @@ def test_cannot_delete_an_image_through_another_product(client, auth) -> None:
     )
 
 
+# 保护单规则复查：只调用一条规则、rule_id 必须匹配，未知名 404。
 def test_single_compliance_rule_rechecks_only_that_rule(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     _, generation_id = _seed_generation()
@@ -635,6 +667,11 @@ def _seed_workflow_product(
         return product.id, generation_id
 
 
+# 保护六步向导的核心业务规则（本文件最重要的用例）：
+# 1) 严格顺序推进，current_step 与 blocking_reason 逐步变化；
+# 2) 模板文案的预估分 96 不能当合规通过，套图/导出继续 409；
+# 3) 改文案并 recheck=false 会清掉确认、退回第 5 步；
+# 4) 全部完成后 6 步 completed。
 def test_workflow_progression_and_step_gates(client, auth, monkeypatch) -> None:
     client.headers.update(auth["admin"])
     product = _create_product(client)
@@ -746,6 +783,8 @@ def test_workflow_progression_and_step_gates(client, auth, monkeypatch) -> None:
     assert all(step["completed"] for step in body["steps"])
 
 
+# 保护门禁的错误语义：不存在的样衣 404、没生成文案就查/做合规 409、
+# 生成套图缺内容 409，且 detail 是中文可读原因。
 def test_workflow_unknown_product_and_generation_gates(client, auth) -> None:
     client.headers.update(auth["admin"])
     missing = client.get(f"/api/v1/products/{uuid4()}/workflow")
@@ -771,6 +810,8 @@ def test_workflow_unknown_product_and_generation_gates(client, auth) -> None:
     assert missing_generation.status_code == 404
 
 
+# 保护“状态全派生”：不新增表/不迁移，老数据（status=annotated、score=100）
+# 也能正确算出进度，draft 产品则停在第 1 步。
 def test_workflow_reads_legacy_rows_without_migration(client) -> None:
     annotated_id, _ = _seed_workflow_product(
         status="annotated", generation_score=100, with_images=True
@@ -834,6 +875,8 @@ def _seed_versions(
     return product["id"], old_id, latest_id
 
 
+# 保护 active_generation 语义：合规分与第 4/5 步跟随 active 版本切换；
+# 跨产品的 generation 拒绝；置空后回退到最新一版。
 def test_active_generation_drives_workflow_and_can_switch(client, auth) -> None:
     client.headers.update(auth["admin"])
     product_id, old_id, latest_id = _seed_versions(client)
@@ -889,6 +932,7 @@ def test_active_generation_drives_workflow_and_can_switch(client, auth) -> None:
     assert other_product
 
 
+# 保护“只能确认当前 active 文案”：确认非 active 版本 409，切回旧版才可确认。
 def test_confirm_only_accepts_the_active_generation(client, auth) -> None:
     client.headers.update(auth["admin"])
     product_id, old_id, latest_id = _seed_versions(client, latest_confirmed=False)
@@ -904,6 +948,7 @@ def test_confirm_only_accepts_the_active_generation(client, auth) -> None:
     assert body["steps"][4]["completed"] is True
 
 
+# 保护套图前置条件：active 文案合规分必须 100；不满足时 409 且不落任何图片。
 def test_image_set_requires_active_generation_compliance_score_100(client, auth) -> None:
     client.headers.update(auth["admin"])
     product_id, old_id, _ = _seed_versions(client, old_score=94, latest_score=100)
@@ -918,6 +963,7 @@ def test_image_set_requires_active_generation_compliance_score_100(client, auth)
         assert db.query(ProductImage).filter(ProductImage.product_id == product_id).count() == 0
 
 
+# 保护导出闸门：文案未“确认”时，单条 generation 导出与整个产品套图导出都 409。
 def test_unconfirmed_generation_and_product_export_return_409(client, auth) -> None:
     client.headers.update(auth["admin"])
     product = _create_product(client)
@@ -948,6 +994,7 @@ def test_unconfirmed_generation_and_product_export_return_409(client, auth) -> N
     assert "确认" in product_export.json()["detail"]
 
 
+# 保护 init_db 幂等：重复初始化不清空既有产品数据。
 def test_init_db_is_idempotent_and_preserves_existing_products(client, auth) -> None:
     client.headers.update(auth["admin"])
     from app.db import init_db
@@ -959,6 +1006,8 @@ def test_init_db_is_idempotent_and_preserves_existing_products(client, auth) -> 
     assert fetched.json()["id"] == product["id"]
 
 
+# 保护生成前置：未识别不能批量生成；已有内容时导出 ZIP 要含上架说明、
+# 尺码表与详情页图。
 def test_batch_generation_and_export_require_previous_steps(client, auth) -> None:
     client.headers.update(auth["admin"])
     product = _create_product(client)
@@ -983,6 +1032,8 @@ def test_batch_generation_and_export_require_previous_steps(client, auth) -> Non
         assert "images/detail-page.png" in guide
 
 
+# 保护服务端权威：提交合规时忽略客户端伪造的 checks，服务端重算分数入库
+# （伪造全 pass 也会得到 94 分）。
 def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     from app.services.compliance_llm import RULE_SPECS, assess_compliance
@@ -1042,6 +1093,7 @@ def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, mo
     assert body["rules_version"] == expected["rules_version"]
 
 
+# 保护修正建议接口：返回 rule_id/文案/model，且走产品上下文生成。
 def test_compliance_fix_suggestion_uses_product_context(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     _, generation_id = _seed_generation()
@@ -1066,6 +1118,7 @@ def test_compliance_fix_suggestion_uses_product_context(client, auth, monkeypatc
     assert body["model"] == "test-model"
 
 
+# 保护单规则提交：复用已存检查结果，只重跑这一条，不全量重算。
 def test_commit_single_rule_reuses_stored_checks(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     from app.services.compliance_llm import RULE_SPECS
@@ -1118,6 +1171,7 @@ def test_commit_single_rule_reuses_stored_checks(client, auth, monkeypatch):
     )["level"] == "pass"
 
 
+# 保护“改文案即失效确认”：提交时带 content 会写入内容并清空 content_confirmed_at。
 def test_commit_applies_content_edit_and_clears_confirmation(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     _, generation_id = _seed_generation(compliance_score=100)
@@ -1139,6 +1193,8 @@ def test_commit_applies_content_edit_and_clears_confirmation(client, auth, monke
         assert stored.compliance_score == 100
 
 
+# 保护 recheck=false 语义：不清旧分但清确认；之后再 commit 必须重新评估，
+# 不能沿用旧的 100 分。
 def test_content_edit_with_recheck_false_clears_confirmation(client, auth, monkeypatch):
     client.headers.update(auth["admin"])
     _, generation_id = _seed_generation(compliance_score=100)
@@ -1234,6 +1290,7 @@ _CONTENT_WRITE_CASES = [
 ]
 
 
+# 保护写接口登录闸门（参数化矩阵覆盖约 20 个端点）：未登录一律 401“请先登录”。
 @pytest.mark.parametrize(
     ("method", "path", "kwargs"),
     _CONTENT_WRITE_CASES,
@@ -1245,6 +1302,7 @@ def test_content_write_endpoints_require_login(client, method, path, kwargs) -> 
     assert response.json()["detail"] == "请先登录"
 
 
+# 保护复核员只读：内容写接口对 reviewer 一律 403“没有权限执行此操作”。
 @pytest.mark.parametrize(
     ("method", "path", "kwargs"),
     _CONTENT_WRITE_CASES,
@@ -1256,6 +1314,7 @@ def test_reviewer_cannot_write_content(client, auth, method, path, kwargs) -> No
     assert response.json()["detail"] == "没有权限执行此操作"
 
 
+# 保护内部角色可用性：admin 与 labeler 都能建样衣，初始状态 draft。
 def test_admin_and_labeler_can_create_products(client, auth) -> None:
     for role in ("admin", "labeler"):
         response = client.post(
@@ -1267,6 +1326,7 @@ def test_admin_and_labeler_can_create_products(client, auth) -> None:
         assert response.json()["status"] == "draft"
 
 
+# 保护读接口不被写权限误伤：复核员仍能读 workflow。
 def test_reviewer_can_still_read_content(client, auth) -> None:
     product = _create_product(client, headers=auth["admin"])
     response = client.get(

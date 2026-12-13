@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 样衣详情页的标题栏/面包屑（client component，纯展示）
+ *
+ * 位置：产品向导各步骤页面的顶部信息区（当前主要在标注/详情场景复用）。
+ * 输入：title、sku、status、actions（右侧操作按钮插槽）。
+ * 输出：面包屑 + 标题 + 状态徽章 + 操作区。
+ * 依赖：next/link、ReactNode 类型。
+ * 阅读顺序：先看 STATUS 映射，再看 badge 的兜底，最后看 actions 插槽。
+ *
+ * 坑：status 来自后端，可能新增枚举值；STATUS[status] 取不到时必须有兜底，
+ *     否则页面会因 undefined.label 直接崩溃。
+ */
+
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -17,7 +30,14 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   annotated: { label: "已标注", tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]" },
 };
 
+/**
+ * 产品页顶部信息条（受控展示组件）。
+ * title/sku 展示产品身份，status 映射为中文状态徽标，
+ * actions 由页面注入操作按钮（如刷新、返回列表），组件自身不发请求。
+ */
 export function ProductNav({ title, sku, status, actions }: ProductNavProps) {
+  // 后端新增状态时前端可能还没同步；这里用“原样显示 status”兜底，
+  // 保证页面可用，而不是白屏。
   const badge = STATUS[status] ?? {
     label: status,
     tone: "border-[#e1e9e6] bg-[#f4f7f6] text-[#5b6b6b]",
