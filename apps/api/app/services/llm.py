@@ -92,7 +92,7 @@ def _facts(product: Product) -> dict[str, Any]:
             return item.get("value", default)
         return default
 
-    if getattr(product, "garment_type", "bra") == "women_panty":
+    if getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}:
         # 女裤只给 8 个女裤字段；不传 cup/strap/lace，避免模型把
         # “没有给的事实”当成可自由发挥的空间，编出文胸卖点。
         return {
@@ -524,7 +524,7 @@ def suggest_compliance_fix(
     content = generation.content or {}
     size_hint = (
         "亚洲尺码，购买前请测量腰围和臀围，并按尺码表选择。"
-        if getattr(product, "garment_type", "bra") == "women_panty"
+        if getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}
         else "亚洲尺码，购买前请测量下胸围和上胸围，并按尺码表选择。"
     )
     fallback_text = {
@@ -552,7 +552,7 @@ def suggest_compliance_fix(
     )
     size_parts = (
         "腰围、臀围"
-        if getattr(product, "garment_type", "bra") == "women_panty"
+        if getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}
         else "下胸围、上胸围"
     )
     rule_scope = {

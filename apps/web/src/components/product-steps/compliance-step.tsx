@@ -364,8 +364,13 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   // 每条规则的确定性兜底文案：AI 建议失败时仍有一个可编辑的起点。
   // rule_id 与后端规则一一对应；没匹配到就返回空串，让用户自己写。
   function defaultFixText(check: ComplianceCheck) {
+    const isPanty =
+      product?.garment_type === "women_panty" ||
+      product?.garment_type === "men_panty";
     return check.rule_id === "SIZE_CHART"
-      ? "亚洲尺码，购买前请测量下胸围和上胸围。"
+      ? isPanty
+        ? "亚洲尺码，购买前请测量腰围和臀围（cm），并按尺码表选择。"
+        : "亚洲尺码，购买前请测量下胸围和上胸围（cm），并按尺码表选择。"
       : check.rule_id === "ORIGIN"
         ? "中国广东普宁制造。"
         : check.rule_id === "CLAIM_EFFICACY"
