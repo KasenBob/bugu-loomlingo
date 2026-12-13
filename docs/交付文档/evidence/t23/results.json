@@ -1,0 +1,196 @@
+{
+  "results": [
+    {
+      "name": "顶部导航无“上传样衣”独立入口",
+      "pass": true,
+      "detail": "工作台|样衣任务|标注|评测|用户"
+    },
+    {
+      "name": "顶部导航含工作台/样衣任务/标注/评测/用户",
+      "pass": true,
+      "detail": "工作台|样衣任务|标注|评测|用户"
+    },
+    {
+      "name": "首页有进入第 1 步上传的入口",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "/upload 重定向到 /start",
+      "pass": true,
+      "detail": "http://127.0.0.1:3000/start"
+    },
+    {
+      "name": "/start 显示第 1 步上传界面",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "第 1 步标签=上传图片",
+      "pass": true,
+      "detail": "上传图片,确认属性"
+    },
+    {
+      "name": "第 2 步标签=确认属性",
+      "pass": true,
+      "detail": "上传图片,确认属性"
+    },
+    {
+      "name": "后续四步标签不变",
+      "pass": true,
+      "detail": "上传图片,确认属性,生成内容,合规检查,文案确认,套图与导出"
+    },
+    {
+      "name": "无 product 时可进入第 1 步上传",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "刷新第 1 步回到上传态",
+      "pass": true,
+      "detail": "http://127.0.0.1:3000/start"
+    },
+    {
+      "name": "上传一张 test_picture 图片后进入第 2 步",
+      "pass": true,
+      "detail": "697ef8b2-3004-4f36-bc09-b5a78ab0e044 http://127.0.0.1:3000/products/697ef8b2-3004-4f36-bc09-b5a78ab0e044?step=2"
+    },
+    {
+      "name": "产品页第 1 步仍显示“上传图片”",
+      "pass": true,
+      "detail": "上传图片,确认属性"
+    },
+    {
+      "name": "标注上传页为独立第 1 步",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "标注第 1 步标签=上传图片，第 2 步=标注队列",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "标注上传页无队列混排",
+      "pass": true,
+      "detail": "rows=0"
+    },
+    {
+      "name": "标注上传后进入标注队列",
+      "pass": true,
+      "detail": "http://127.0.0.1:3000/label"
+    },
+    {
+      "name": "上传样本出现在待标注队列",
+      "pass": true,
+      "detail": "布 布谷织译 LOOMLINGO 工作台 样衣任务 标注 评测 接口文档 T T23标注员 标注员 退出 STEP 02 · 标注队列 标注队列 从队列选择任务，完成 8 属性标注、提交与复核。 标注流程 第 2 步 / 共 2 步 ✓ 上"
+    },
+    {
+      "name": "队列页不再可见混排上传控件",
+      "pass": true,
+      "detail": "visibleInput=false heading=false"
+    },
+    {
+      "name": "复核员无标注上传控件",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "复核员创建产品 403",
+      "pass": true,
+      "detail": "403"
+    },
+    {
+      "name": "复核员生成文案 403",
+      "pass": true,
+      "detail": "403"
+    },
+    {
+      "name": "复核员内容写（属性）403",
+      "pass": true,
+      "detail": "403"
+    },
+    {
+      "name": "普通用户 /label 跳转 /my",
+      "pass": true,
+      "detail": "http://127.0.0.1:3000/my"
+    },
+    {
+      "name": "普通用户 /label/upload 跳转 /my",
+      "pass": true,
+      "detail": "http://127.0.0.1:3000/my"
+    },
+    {
+      "name": "普通用户导航仅“我的记录”",
+      "pass": true,
+      "detail": "我的记录|我的记录"
+    },
+    {
+      "name": "普通用户可进入第 1 步上传",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "普通用户上传后进入第 2 步",
+      "pass": true,
+      "detail": "f322cb97-9911-430a-ae5a-afa1c6fb50e3 http://127.0.0.1:3000/products/f322cb97-9911-430a-ae5a-afa1c6fb50e3?step=2"
+    },
+    {
+      "name": "我的记录只显示自己的样衣",
+      "pass": true,
+      "detail": "布 布谷织译 LOOMLINGO 我的记录 接口文档 T T23普通用户 普通用户 退出 样衣流程 第 2 步 / 共 6 步 ✓ 上传图片 已完成 2 确认属性 进行中 3 生成内容 待解锁 4 合规检查 待解锁 5 文案确认 待解锁 6 套图与导出 待解锁 样衣任务 / IMG_4657 IMG_4657 已识别 "
+    },
+    {
+      "name": "普通用户确认自有样衣属性（内容写放行）",
+      "pass": true,
+      "detail": "200"
+    },
+    {
+      "name": "普通用户可生成文案（第 3 步）",
+      "pass": true,
+      "detail": "201 3ab5c7a8-a793-4ec0-9754-bac2ce6a024a"
+    },
+    {
+      "name": "普通用户 UI 进入第 3 步",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "普通用户合规提交（第 4 步）",
+      "pass": true,
+      "detail": "200 score=undefined"
+    },
+    {
+      "name": "普通用户 UI 进入第 4 步且合规 100 可导出",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "普通用户可指定自有产品当前文案",
+      "pass": true,
+      "detail": "200"
+    },
+    {
+      "name": "普通用户确认文案进入第 5 步",
+      "pass": true,
+      "detail": "200 {\"id\":\"3ab5c7a8-a793-4ec0-9754-bac2ce6a024a\",\"product_id\":\"f322cb97-9911-430a-ae5a-afa1c6fb50e3\",\"platform\":\"tiktok\",\"language\":\"en\",\"variant\":\"stable\",\"content"
+    },
+    {
+      "name": "普通用户进入第 5 步且可继续",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "普通用户 UI 进入第 6 步",
+      "pass": true,
+      "detail": "http://127.0.0.1:3000/products/f322cb97-9911-430a-ae5a-afa1c6fb50e3?step=6"
+    },
+    {
+      "name": "普通用户标注 API 仍 403",
+      "pass": true,
+      "detail": "403"
+    }
+  ],
+  "adminProduct": "697ef8b2-3004-4f36-bc09-b5a78ab0e044",
+  "userProduct": "f322cb97-9911-430a-ae5a-afa1c6fb50e3"
+}

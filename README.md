@@ -7,9 +7,11 @@
 ## 目录
 
 ```text
-apps/web        Next.js 16 前端
-apps/api        FastAPI 后端
-deploy/         服务器部署模板（Nginx / systemd / compose）
+apps/           代码（web 前端 / api 后端）
+deploy/         部署脚本、Nginx/systemd/compose 配置、部署手册
+docs/           文档、报告、验收证据、截图
+assets/         素材（test_picture 测试样衣图）
+archive/        旧版原型、旧方案、旧部署包
 docker-compose.yml  本地 Postgres(pgvector) + Redis
 ```
 
@@ -225,7 +227,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
 
 ## 部署
 
-见 [部署手册](部署手册.md) 与 `deploy/`。
+见 [部署手册](deploy/README.md) 与 `deploy/`。
 
 
 ## 评测与看板
