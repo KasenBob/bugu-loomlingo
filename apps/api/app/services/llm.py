@@ -40,6 +40,15 @@ logger = logging.getLogger(__name__)
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
+
+def _mostly_chinese(text: str) -> bool:
+    """判断文本是否以中文为主，而不是“混了一个中文词的泰文/英文”。"""
+    chars = [c for c in text if not c.isspace()]
+    if not chars:
+        return False
+    cjk = sum(1 for c in chars if "\u4e00" <= c <= "\u9fff")
+    return cjk >= 2 and cjk / len(chars) >= 0.12
+
 # 各平台标题长度与卖点条数上限：写进提示词让模型一次写对，
 # 同时 _normalize 再硬截断一次——模型不完全听话，代码必须兜住。
 PLATFORM_LIMITS = {
@@ -442,7 +451,7 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
     if not source:
         return "", "local"
     if target_language == "zh":
-        if _CJK.search(source):
+        if _mostly_chinese(source):
             return source, "local"
     elif not _CJK.search(source):
         return source, "local"
@@ -494,6 +503,8 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
         raise CopyGenerationError(f"翻译失败：{last_error or '模型返回内容为空'}")
     if target_language in {"en", "id"} and _CJK.search(translated):
         raise CopyGenerationError("翻译结果仍含中文，请调整原文后重试")
+    if target_language == "zh" and not _CJK.search(translated):
+        raise CopyGenerationError("翻译结果不是中文，请重试")
     return translated, settings.deepseek_model
 
 
