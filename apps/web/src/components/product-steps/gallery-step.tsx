@@ -5,9 +5,13 @@
  *
  * 位置：products/[id]/page.tsx 的 step===6 渲染。
  * 输入：onRefresh（生成/导出后刷新父页面流程）、onBlocked（401/409 门禁提示）。
- * 输出：生成 5 张标准套图、插入/删除/排序图片、生成长图、下载套图 ZIP 或完整素材包。
- * 依赖：lib/api 的 generateImageSet / listProductImages / uploadProductImage / reorderProductImages /
- *       generateBackground / exportGeneration / longImageUrl / imageSetExportUrl。
+ * 输出：一次生成 5 张标准套图 + 1 张 AI 场景背景（共 6 张），插入/删除/排序图片、
+ *       生成长图、下载套图 ZIP 或完整素材包。
+ * 依赖：lib/api 的 generateImageSetWithBackground / listProductImages / uploadProductImage /
+ *       reorderProductImages / exportGeneration / longImageUrl / imageSetExportUrl。
+ *
+ * 第 6 步只有一个“生成套图”按钮：场景下拉与按钮并排，点一次调用组合接口，
+ * 后端先落 5 张标准套图、再换 1 张 AI 背景；背景失败时接口仍 200（warning 提示）。
  * 阅读顺序：KIND_LABELS 与工具函数 → generationGate 门禁 → 状态 → 首次加载 → 各类操作 → 拖拽排序 → 渲染。
  *
  * 关键设计：
@@ -23,9 +27,8 @@ import {
   API_BASE,
   ApiError,
   deleteProductImage,
-  generateBackground,
   exportGeneration,
-  generateImageSet,
+  generateImageSetWithBackground,
   getProduct,
   getToken,
   imageSetExportUrl,
@@ -36,6 +39,7 @@ import {
   uploadProductImage,
   type Generation,
   type GenerationContent,
+  type ImageSetScene,
   type Product,
   type ProductImage,
 } from "@/lib/api";
@@ -154,8 +158,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const [overId, setOverId] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [longing, setLonging] = useState(false);
-  const [bgScene, setBgScene] = useState<"home" | "commute" | "resort" | "studio">("home");
-  const [bgBusy, setBgBusy] = useState(false);
+  const [bgScene, setBgScene] = useState<ImageSetScene>("home");
   const [longPreview, setLongPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -221,11 +224,12 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     };
   }, [longPreview]);
 
-  // 生成 5 张标准套图：
-  // - 先过 generationGate，未通过直接提示；
-  // - 把合规页修正后的正文传给后端（generationId 必须匹配，防止串版本）；
-  // - 生成后 refresh + onRefresh，让图片列表与流程状态同步；
-  // 409/401 交给 onBlocked。
+  // 生成套图（组合接口，第 6 步唯一的生成按钮）：
+  // - 一次请求 = 5 张标准套图 + 1 张 AI 场景背景，后端先提交套图再换背景；
+  // - 背景失败时接口仍 200，返回 warning + 5 张图，前端展示提示但保留套图；
+  // - 进度条是估算值：接口不推送进度，用定时器缓慢推进避免“卡在 8%”；
+  // - 成功后只 refresh 一次，直接以服务端返回/列表为准，避免本地拼 6 张出错。
+  // - 401/409（未确认文案、合规未满 100）交给 onBlocked 统一提示。
   async function generate() {
     const active = generation;
     if (!active) {
@@ -244,13 +248,17 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       setGenerateProgress((value) => Math.min(92, value + 4));
     }, 350);
     try {
-      const corrected = readCorrected(id);
-      const content =
-        corrected && corrected.generationId === active?.id ? corrected.content : undefined;
-      await generateImageSet(id, content, active?.id);
+      const result = await generateImageSetWithBackground(id, active.id, bgScene);
       await refresh();
       onRefresh?.();
-      setNotice("已根据当前合规文案生成 5 张套图；可以继续插入或删除图片。");
+      if (result.warning) {
+        // 5 张仍在：提示失败原因，不把整次操作判为失败。
+        setNotice(`已生成 5 张标准套图；${result.warning}`);
+      } else {
+        setNotice(
+          `已生成 ${result.images.length} 张图片（含 AI 场景背景）；可以继续插入或删除图片。`,
+        );
+      }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
         onBlocked?.(err.message);
@@ -284,23 +292,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
-    }
-  }
-
-  // AI 场景背景：只生成 1 张，追加到列表；
-  // 提示文案明确“主体来自原图、背景由模型生成”，要求人工复核后再用。
-  async function makeBackground() {
-    setBgBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const image = await generateBackground(id, bgScene);
-      setImages((prev) => [...prev, image]);
-      setNotice("已生成 1 张 AI 场景背景图；商品主体来自原图，背景由模型生成，请人工复核后再使用。");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "生成背景失败");
-    } finally {
-      setBgBusy(false);
     }
   }
 
@@ -562,23 +553,25 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           </div>
         ) : null}
 
-        <div className="mb-5 rounded-xl border border-[#d9e2e0] bg-white px-5 py-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 text-sm font-medium text-[#1f2a2a]">
-                <span className="rounded-full bg-[#fbf3e4] px-2 py-0.5 text-[10px] font-semibold text-[#8a5a16]">
-                  AI 场景背景
-                </span>
-                真实样衣 + 生成背景
-              </div>
-              <p className="mt-1 text-xs leading-5 text-[#8a9a9a]">
-                保持样衣主体不变，只替换背景；生成后需人工复核，确认商品结构、蕾丝和肩带未被改动。
-              </p>
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9e2e0] bg-white px-5 py-4">
+          <div>
+            <div className="text-sm font-medium text-[#1f2a2a]">
+              生成套图（5 张标准套图 + 1 张 AI 场景背景）
             </div>
-            <div className="flex items-center gap-2">
+            <div className="mt-1 max-w-xl text-xs text-[#8a9a9a]">
+              主图 / 卖点图 / 材质图 / 尺码图 / 场景图来自当前合规文案，随后以排序最前的图为原图生成 1 张 AI 背景；一个按钮一次完成，共 6 张。重新生成只覆盖这 5 张标准套图，不影响你上传的图片。
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {/* 场景下拉放在主按钮旁边：选场景 → 点一次按钮，不再有独立的“生成背景图”入口。 */}
+            <label className="flex items-center gap-1.5 text-xs text-[#5b6b6b]">
+              场景
               <select
-                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-2 text-xs text-[#1f2a2a] outline-none focus:border-[#0f6b5c]"
-                onChange={(event) => setBgScene(event.target.value as typeof bgScene)}
+                className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-2 text-xs text-[#1f2a2a] outline-none focus:border-[#0f6b5c] disabled:opacity-60"
+                disabled={generating || !activeReady}
+                onChange={(event) =>
+                  setBgScene(event.target.value as ImageSetScene)
+                }
                 value={bgScene}
               >
                 <option value="home">居家</option>
@@ -586,51 +579,31 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
                 <option value="resort">度假</option>
                 <option value="studio">棚拍</option>
               </select>
-              <button
-                className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-xs font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!activeGeneration || bgBusy || !activeReady}
-                onClick={makeBackground}
-                type="button"
-              >
-                {bgBusy ? "生成中…" : "生成背景图"}
-              </button>
-            </div>
+            </label>
+            <button
+              className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
+              disabled={!activeGeneration || generating || !activeReady}
+              onClick={generate}
+              type="button"
+            >
+              {generating
+                ? "正在生成…"
+                : images.some((image) => image.source === "generated")
+                  ? "重新生成套图"
+                  : "生成套图"}
+            </button>
           </div>
-          <p className="mt-2 text-[10px] text-[#8a9a9a]">
-            单次生成 1 张，计入单款 20 张上限；模型只改背景，商品结构仍需人工复核。
-          </p>
-        </div>
-
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9e2e0] bg-white px-5 py-4">
-          <div>
-            <div className="text-sm font-medium text-[#1f2a2a]">
-              5 张标准套图
-            </div>
-            <div className="mt-1 text-xs text-[#8a9a9a]">
-              主图 / 卖点图 / 材质图 / 尺码图 / 场景图，全部来自当前合规文案；拖动卡片可调整顺序，顺序会用于长图和导出。重新生成只覆盖这 5 张，不影响你上传的图片。
-            </div>
-          </div>
-          <button
-            className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
-            disabled={!activeGeneration || generating || !activeReady}
-            onClick={generate}
-            type="button"
-          >
-            {generating
-              ? "正在生成 5 张…"
-              : images.some((image) => image.source === "generated")
-                ? "重新生成套图"
-                : "生成套图"}
-          </button>
           {generating ? (
             <div className="w-full pt-1">
               <div className="flex items-center justify-between text-xs text-[#5b6b6b]">
                 <span>
-                  {generateProgress < 45
+                  {generateProgress < 30
                     ? "读取合规文案"
-                    : generateProgress < 75
-                      ? "生成主图与卖点图"
-                      : "拼接尺码图与场景图"}
+                    : generateProgress < 65
+                      ? "生成 5 张标准套图"
+                      : generateProgress < 90
+                        ? "生成 AI 场景背景"
+                        : "合并结果"}
                 </span>
                 <span className="tabular-nums">{generateProgress}%</span>
               </div>

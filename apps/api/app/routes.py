@@ -17,7 +17,8 @@ main.py `app.include_router(router)`，统一前缀 /api/v1；
 【路由地图】
 通用：POST /translate、/translate/batch、/uploads
 产品与图片：GET/POST /products/{id}/images、POST /products/{id}/backgrounds/generate、
-POST /products/{id}/image-set/generate、PATCH /products/{id}/images/order、
+POST /products/{id}/image-set/generate、/image-set/generate-with-background、
+PATCH /products/{id}/images/order、
 GET /products/{id}/long-image.png、GET /products/{id}/images/export
 样衣：POST/GET /products、GET/DELETE /products/{id}、GET /products/{id}/workflow、
 PATCH /products/{id}/active-generation、/attributes、/size-chart、
@@ -56,6 +57,8 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
   并删除本次新文件（套图还会保留旧套图，不会出现“新记录没了、旧图也没了”）。
 - generate_product_background：只写一张背景图，写盘后直接 db.commit() 并返回；
   它没有回滚清理逻辑，commit 失败时已写文件会残留（重试会生成新文件名）。
+- image-set/generate-with-background：先让标准套图独立 commit，再单独 commit 背景；
+  背景失败只回 warning（HTTP 200），已提交的 5 张标准图不受影响。
 - 删除类先 commit 再删文件（数据库为准）；批量生成用独立 Session，主请求只汇总结果。
 
 【分页/排序】列表用固定上限（50/20/100/200）而非游标分页，演示场景足够；
@@ -109,6 +112,8 @@ from app.schemas import (
     GenerationOut,
     ImageOrderUpdate,
     ImageSetRequest,
+    ImageSetWithBackgroundOut,
+    ImageSetWithBackgroundRequest,
     ProductCreate,
     ProductImageOut,
     ProductOut,
@@ -167,6 +172,10 @@ MAX_IMAGE_PIXELS = 40_000_000
 CONTENT_WRITE_ROLES = ("admin", "labeler", "user")
 require_content_editor = require_roles(*CONTENT_WRITE_ROLES)
 require_uploader = require_roles("admin", "labeler", "user")
+
+# 组合接口中“标准套图成功、AI 背景失败”的固定提示。
+# 用常量而不是散落字符串，测试和前端都能按同一句话断言/展示。
+BACKGROUND_FAILED_WARNING = "背景生成失败，已保留标准套图"
 
 
 def _assert_product_access(product: Product | None, user: User | None) -> None:
@@ -383,6 +392,45 @@ async def add_product_image(
     return image
 
 
+def _persist_background_image(
+    db: Session, product_id: str, scene: str, data: bytes
+) -> ProductImage:
+    """把 AI 生成的背景图落盘并插入 product_images，commit 后返回 ORM 行。
+
+    参数:
+        db: 当前请求的 Session；product_id: 样衣 id；
+        scene: 场景 key，只用于生成可读文件名；
+        data: 图像模型返回的图片字节。
+    返回:
+        ProductImage，kind=background、source=ai，sort_order 排在所有现有图片之后。
+    异常:
+        磁盘写入或 commit 失败时向上抛，由调用方决定是否回滚/报错。
+    为什么单独抽出:
+        单独换背景端点与“套图 + 背景”组合端点共用同一套落盘和排序规则，
+        避免两处对 kind/source/sort_order 的约定漂移。
+    """
+    directory = Path(settings.storage_dir) / "backgrounds" / product_id
+    directory.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}.png"
+    target = directory / filename
+    target.write_bytes(data)
+    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    next_order = max((item.sort_order for item in rows), default=-1) + 1
+    image = ProductImage(
+        id=str(uuid4()),
+        product_id=product_id,
+        image_url=f"/media/backgrounds/{product_id}/{filename}",
+        filename=f"ai-background-{scene}.png",
+        kind="background",
+        source="ai",
+        sort_order=next_order,
+    )
+    db.add(image)
+    db.commit()
+    db.refresh(image)
+    return image
+
+
 @router.post(
     "/products/{product_id}/backgrounds/generate",
     response_model=ProductImageOut,
@@ -427,26 +475,7 @@ def generate_product_background(
     except ImageEditError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    directory = Path(settings.storage_dir) / "backgrounds" / product_id
-    directory.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid4().hex}.png"
-    target = directory / filename
-    target.write_bytes(result)
-    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
-    next_order = max((item.sort_order for item in rows), default=-1) + 1
-    image = ProductImage(
-        id=str(uuid4()),
-        product_id=product_id,
-        image_url=f"/media/backgrounds/{product_id}/{filename}",
-        filename=f"ai-background-{payload.scene}.png",
-        kind="background",
-        source="ai",
-        sort_order=next_order,
-    )
-    db.add(image)
-    db.commit()
-    db.refresh(image)
-    return image
+    return _persist_background_image(db, product_id, payload.scene, result)
 
 
 @router.delete("/products/{product_id}/images/{image_id}", status_code=204)
@@ -609,6 +638,90 @@ def generate_image_set(
     for image in created:
         db.refresh(image)
     return created
+
+
+@router.post(
+    "/products/{product_id}/image-set/generate-with-background",
+    response_model=ImageSetWithBackgroundOut,
+)
+def generate_image_set_with_background(
+    product_id: str,
+    payload: ImageSetWithBackgroundRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
+) -> ImageSetWithBackgroundOut:
+    """一次请求生成 5 张标准套图，再补 1 张 AI 背景。
+
+    复用 ``generate_image_set`` 完成全部前置校验（active 版本、文案确认、
+    合规 100 分、20 张上限）和标准套图落盘；随后以“排序最靠前的图片”
+    为原图调用图像模型换背景。两步各自 commit：
+
+    - 标准套图提交成功后才生成背景，因此背景失败不会回滚已生成的 5 张图；
+    - 背景成功时返回 6 张（5 标准 + 1 背景），失败时仍返回 HTTP 200、
+      5 张标准图，并在 warning 写明“背景生成失败，已保留标准套图”。
+
+    参数:
+        product_id: 样衣 id；payload.generation_id: 可选文案版本，必须等于 active；
+        payload.scene: home/commute/resort/studio，默认 home。
+    返回:
+        ImageSetWithBackgroundOut，images 只含本次新建的图，warning 可空。
+    异常:
+        404 样衣/指定文案不存在；409 前置步骤未完成；400 加入背景后会超过 20 张。
+    """
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
+
+    # 先锁样衣行再数容量：否则两个组合请求可能同时通过“还差 1 张”的检查，
+    # 各自加完背景后一起越过 20 张。generate_image_set 内部会对同一行再锁一次，
+    # 同一事务内可重入，不会自锁。
+    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    # 20 张是“套图 + 上传图 + 背景图”的总上限。generated 行会被标准套图整体替换，
+    # 所以先扣掉它们，再按“保留图 + 5 标准 + 1 背景”预检；否则会先成功生成 5 张、
+    # 到背景落库时才超限，留下半套结果。
+    rows = (
+        db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    )
+    replaceable = sum(1 for row in rows if row.source == "generated")
+    kept = len(rows) - replaceable
+    if kept + 6 > 20:
+        raise HTTPException(
+            status_code=400,
+            detail="套图最多 20 张（含 AI 背景），请先删除一些图片",
+        )
+
+    generation_id = payload.generation_id if payload else None
+    scene = payload.scene if payload else "home"
+    created = generate_image_set(
+        product_id=product_id,
+        payload=ImageSetRequest(generation_id=generation_id),
+        db=db,
+        user=user,
+    )
+
+    # 标准套图已经 commit；下面任何 AI 失败都只降级为 warning，不能整批 500。
+    db.refresh(product)
+    images = list(created)
+    warning: str | None = None
+    try:
+        source = (
+            db.query(ProductImage)
+            .filter(ProductImage.product_id == product_id)
+            .order_by(ProductImage.sort_order, ProductImage.created_at)
+            .first()
+        )
+        if not source:
+            raise ImageEditError("没有可用的原图")
+        path = Path(settings.storage_dir) / source.image_url.removeprefix("/media/")
+        if not path.is_file():
+            raise ImageEditError("原图文件不存在")
+        result = generate_background(path.read_bytes(), build_prompt(scene, product))
+        images.append(_persist_background_image(db, product_id, scene, result))
+    except ImageEditError:
+        warning = BACKGROUND_FAILED_WARNING
+
+    return ImageSetWithBackgroundOut(images=images, warning=warning)
 
 
 @router.patch(

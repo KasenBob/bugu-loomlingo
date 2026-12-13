@@ -250,6 +250,26 @@ class ImageSetRequest(BaseModel):
     generation_id: str | None = None
 
 
+class ImageSetWithBackgroundRequest(BaseModel):
+    """“5 张套图 + 1 张 AI 背景”组合请求。
+
+    scene 只开放四种常用场景（默认 home），与单独换背景端点相比刻意不收
+    festival：组合接口是“一次走完第 6 步”的快捷路径，场景越少提示词越稳定。
+    """
+    generation_id: str | None = None
+    scene: Literal["home", "commute", "resort", "studio"] = "home"
+
+
+class ImageSetWithBackgroundOut(BaseModel):
+    """组合生成响应。
+
+    images 只包含本次新建的图片（5 张套图 + 可选的 1 张背景），不含历史上传图；
+    warning 非空表示标准套图已成功、仅 AI 背景失败，客户端应展示提示但保留套图。
+    """
+    images: list[ProductImageOut]
+    warning: str | None = None
+
+
 class BatchGenerateRequest(BaseModel):
     """批量生成请求；force=False 时复用同平台/语言/版本的最新记录，节省模型调用。"""
     force: bool = False
