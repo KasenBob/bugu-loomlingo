@@ -307,7 +307,7 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     返回：PNG bytes。
     回退：先建 1200×4200 大画布，画完按实际高度 crop，省一轮"先测高"；缺图/缺字段
           只画占位，不抛异常。
-    流程：第6步 套图与导出（导出 ZIP 里的 detail-page.png）。
+    流程：第6步 套图与导出（导出 ZIP 里的 long-image.png）。
     """
     content = generation.content or {}
     language = generation.language if generation.language in LABELS else "en"

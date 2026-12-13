@@ -333,7 +333,7 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
 | `attributes.json` | 识别出的 8 个属性 | 对照填写商品属性/类目属性 |
 | `compliance_report.json` | 合规检查结果 | 不上传；上架前自己留档 |
 | `images/main.*` | 原样衣主图 | 商品主图第 1 张 |
-| `images/detail-page.png` | 详情长图 | 商品详情描述区/长图模块 |
+| `images/long-image.png` | 详情长图 | 商品详情描述区/长图模块 |
 | `images/scene.png` | 程序合成的场景图 | 商品副图/场景图位；如平台要求实拍，请替换 |
 | `images/set/*` | 套图（主图/卖点/材质/尺码/场景） | 商品副图，按文件名顺序上传 |
 | `manifest.json` | 本次导出的元数据 | 不上传；技术留档 |
@@ -347,7 +347,7 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
 5. **填描述**：复制 `listing.txt` 的 Description；如平台限制字数，优先保留前三段和尺码提示。
 6. **填尺码表**：优先导入 `size_chart.csv`；不能导入就按 `S/M/L/XL` 逐行填下胸围、上胸围（cm）。
 7. **填属性**：按 `attributes.json` 填品类、杯型、肩带、花边、面料、工艺、风格、卖点。
-8. **传详情长图**：`images/detail-page.png` 放详情区；若平台限制高度，可切成 2–3 段上传。
+8. **传详情长图**：`images/long-image.png` 放详情区；若平台限制高度，可切成 2–3 段上传。
 9. **提交前复核**：成分百分比、原产地、尺码单位、图片授权四项，必须和实物/洗标一致。
 
 ## 三、平台入口（以各平台当前后台为准）
@@ -403,7 +403,7 @@ def _image_set_guide(product: Product) -> str:
 
 1. `images/00-main.*`：原样衣主图，放商品第 1 张。
 2. `images/01-*` ~ `05-*`：套图，按文件名顺序放副图；顺序与系统里拖动后的顺序一致。
-3. `images/detail-page.png`：详情长图，放详情描述区。
+3. `images/long-image.png`：详情长图，放详情描述区。
 4. `manifest.json`：文件清单，不上传。
 
 ## 上传建议
@@ -446,14 +446,14 @@ def build_image_set_export(
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", getattr(image, "filename", path.name))
         files[f"images/{index:02d}-{safe}"] = path.read_bytes()
     if detail_png:
-        files["images/detail-page.png"] = detail_png
+        files["images/long-image.png"] = detail_png
     files["upload-guide.md"] = _image_set_guide(product).encode("utf-8")
     files["README.txt"] = (
         "布谷织译 · 套图素材包\n"
         "========================\n\n"
         "- images/00-main.*：样衣主图\n"
         "- images/01-*：套图（生成图在前，自定义图在后）\n"
-        "- images/detail-page.png：详情长图（如有）\n"
+        "- images/long-image.png：详情长图（如有）\n"
         "- upload-guide.md：各文件上传顺序与平台注意事项\n"
         "- manifest.json：文件清单与来源\n\n"
         "注意：上传图片前请确认你拥有该图片的版权或授权。\n"
@@ -483,7 +483,7 @@ def build_image_set_export(
 
 # 完整包：listing.md/txt、size_chart.csv、attributes.json、
 # compliance_report.json（用规则引擎重算一次，保证报告与当前文案一致）、
-# images/main、images/scene（合成图，失败则跳过）、detail-page.png
+# images/main、images/scene（合成图，失败则跳过）、long-image.png
 # （优先用传入的，避免重复生成）、images/set/*、upload-guide.md、README.txt、
 # manifest.json（记录商品/版本/合规/文件清单，便于排查"包里到底有什么"）。
 def build_export(
@@ -521,10 +521,10 @@ def build_export(
             files["images/scene.png"] = scene
 
     if detail_png:
-        files["images/detail-page.png"] = detail_png
+        files["images/long-image.png"] = detail_png
     else:
         try:
-            files["images/detail-page.png"] = build_detail_page(generation, product)
+            files["images/long-image.png"] = build_detail_page(generation, product)
         except (OSError, ValueError):
             pass
 
@@ -549,7 +549,7 @@ def build_export(
         "- attributes.json：识别出的 8 个结构化属性\n"
         "- images/main.*：原样衣图（如有）\n"
         "- images/scene.png：自动合成的场景图（如有原图）\n"
-        "- images/detail-page.png：图文详情页长图（如有原图）\n"
+        "- images/long-image.png：图文详情页长图（如有原图）\n"
         "- images/set/*：自行上传的套图（如有）\n"
         "- upload-guide.md：每个文件上传到哪个平台字段、按什么顺序传\n"
         "- manifest.json：本次导出的元数据\n\n"

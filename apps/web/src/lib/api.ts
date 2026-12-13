@@ -592,46 +592,6 @@ export async function generateImageSet(
 }
 
 /**
- * 组合生成可选的场景：只开放四种常用场景（不含 festival），
- * 与后端 ImageSetWithBackgroundRequest.scene 保持一致。
- */
-export type ImageSetScene = "home" | "commute" | "resort" | "studio";
-
-/**
- * 一次请求生成 5 张标准套图 + 1 张 AI 场景背景。
- * 后端先提交套图、再单独换背景，因此背景失败仍返回 200：
- * images 只有 5 张、warning 写明失败原因，前端应展示 warning 但保留套图。
- */
-export async function generateImageSetWithBackground(
-  productId: string,
-  generationId: string | undefined,
-  scene: ImageSetScene,
-): Promise<{ images: ProductImage[]; warning: string | null }> {
-  const headers: HeadersInit = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(
-    `${API_BASE}/api/v1/products/${productId}/image-set/generate-with-background`,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ generation_id: generationId, scene }),
-      credentials: "include",
-    },
-  );
-  if (!response.ok) {
-    notifyAuthRequired(response.status);
-    const payload = await response.json().catch(() => null);
-    const message = detailMessage(payload?.detail, `HTTP ${response.status}`);
-    throw new ApiError(`生成套图失败：${message}`, response.status);
-  }
-  return (await response.json()) as {
-    images: ProductImage[];
-    warning: string | null;
-  };
-}
-
-/**
  * “全躯干模特图”批量响应：固定生成 3 张（正面 / 侧身约 35° / 侧身约 65°），
  * 部分失败时 images 可能少于 3 张，warning 永远非空（含失败原因与复核提示）。
  * 注意：不再有顶层 kind/image_url，旧单张响应已下线。
@@ -662,13 +622,6 @@ export function generateModelImage(
       body: JSON.stringify({ generation_id: generationId, prompt }),
     },
   );
-}
-
-/**
- * 套图打包下载地址：交给 <a href> 直接触发浏览器下载，避免把 zip 读进内存。
- */
-export function imageSetExportUrl(productId: string) {
-  return `${API_BASE}/api/v1/products/${productId}/images/export`;
 }
 
 /**

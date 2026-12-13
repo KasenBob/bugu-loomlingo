@@ -103,8 +103,8 @@ def test_export_reflects_corrected_content() -> None:
     assert report["export_allowed"] is True
 
 
-# 保护详情页长图确实被渲染进 ZIP（PNG、体积 >10KB 说明不是空白占位）。
-def test_export_contains_detail_page_png() -> None:
+# 保护详情长图确实被渲染进 ZIP（PNG、体积 >10KB 说明不是空白占位）。
+def test_export_contains_long_image_png() -> None:
     product = Product(
         id="p-detail",
         sku="PN-DETAIL-001",
@@ -135,8 +135,8 @@ def test_export_contains_detail_page_png() -> None:
     data, _ = build_export(generation, product)
     with ZipFile(BytesIO(data)) as archive:
         names = set(archive.namelist())
-        assert "images/detail-page.png" in names
-        png = archive.read("images/detail-page.png")
+        assert "images/long-image.png" in names
+        png = archive.read("images/long-image.png")
         assert png.startswith(b"\x89PNG")
         assert len(png) > 10_000
 

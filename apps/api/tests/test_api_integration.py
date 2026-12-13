@@ -30,7 +30,7 @@ from PIL import Image
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Annotation, Generation, Product, ProductImage
-from app.services.image_edit import MODEL_SHOTS, ImageEditError, ModelShotResult
+from app.services.image_edit import MODEL_SHOTS, ModelShotResult
 
 
 def _png(size: tuple[int, int] = (8, 8), color: str = "white") -> bytes:
@@ -562,7 +562,7 @@ def test_image_set_failure_keeps_previous_set(
         ).exists(), "previous image files must survive a failed regeneration"
 
 
-# ----------------------------------------------------------------- image set + AI 背景
+# ----------------------------------------------------------------- image set
 
 
 def _five_standard_images(png: bytes) -> list[tuple[str, bytes]]:
@@ -572,9 +572,9 @@ def _five_standard_images(png: bytes) -> list[tuple[str, bytes]]:
     ]
 
 
-# 保护组合接口的主契约：一次请求先落 5 张标准套图，再落 1 张 kind=background、
-# source=ai 的背景图，响应里恰好 6 张且没有 warning。
-def test_image_set_with_background_returns_six_images(
+# 保护收敛后的主契约：标准套图端点只落 5 张 kind=main/selling/material/size/scene，
+# 不再生成 background。请求里故意带旧字段 scene，验证 Pydantic 忽略多余字段、不 422。
+def test_image_set_generate_returns_only_five_standard_images(
     client, auth, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client.headers.update(auth["admin"])
@@ -584,178 +584,97 @@ def test_image_set_with_background_returns_six_images(
         "app.routes.build_image_set",
         lambda _generation, _product: _five_standard_images(png),
     )
-    monkeypatch.setattr(
-        "app.routes.generate_background",
-        lambda _source, _prompt: _png(color="blue"),
-    )
 
     response = client.post(
-        f"/api/v1/products/{product_id}/image-set/generate-with-background",
+        f"/api/v1/products/{product_id}/image-set/generate",
         json={"scene": "home"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["warning"] is None
-    assert [item["kind"] for item in body["images"]] == [
+    assert [item["kind"] for item in body] == [
         "main",
         "selling",
         "material",
         "size",
         "scene",
-        "background",
     ]
-    background = body["images"][-1]
-    assert background["source"] == "ai"
-    assert background["sort_order"] == 5
+    assert all(item["source"] == "generated" for item in body)
+    assert all(item["kind"] != "background" for item in body)
 
     with SessionLocal() as db:
         rows = (
             db.query(ProductImage)
-            .filter_by(product_id=product_id)
+            .filter_by(product_id=product_id, source="generated")
             .order_by(ProductImage.sort_order)
             .all()
         )
-        assert len(rows) == 6
-        assert rows[-1].kind == "background"
-        assert Path(get_settings().storage_dir, rows[-1].image_url.removeprefix("/media/")).is_file()
-
-
-# 保护“背景失败不毁套图”：图像模型抛错时仍 HTTP 200、5 张标准图已提交，
-# warning 必须是固定中文提示；整批 500 会把已经生成好的套图挡在前端之外。
-def test_image_set_with_background_failure_keeps_standard_set(
-    client, auth, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client.headers.update(auth["admin"])
-    product_id, _ = _seed_generation(compliance_score=100)
-    png = _png()
-    monkeypatch.setattr(
-        "app.routes.build_image_set",
-        lambda _generation, _product: _five_standard_images(png),
-    )
-
-    def boom(_source: bytes, _prompt: str) -> bytes:
-        raise ImageEditError("生图任务超时")
-
-    monkeypatch.setattr("app.routes.generate_background", boom)
-    response = client.post(
-        f"/api/v1/products/{product_id}/image-set/generate-with-background",
-        json={"scene": "home"},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["warning"] == "背景生成失败，已保留标准套图"
-    assert [item["kind"] for item in body["images"]] == [
-        "main",
-        "selling",
-        "material",
-        "size",
-        "scene",
-    ]
-    with SessionLocal() as db:
-        rows = db.query(ProductImage).filter_by(product_id=product_id).all()
         assert len(rows) == 5
-        assert all(row.source == "generated" for row in rows)
+        assert [row.kind for row in rows] == [
+            "main",
+            "selling",
+            "material",
+            "size",
+            "scene",
+        ]
 
 
-# 保护 scene 透传：请求里的场景必须原样进入 build_prompt；不传时默认 home。
-@pytest.mark.parametrize(
-    ("payload", "expected_scene"),
-    [({}, "home"), ({"scene": "resort"}, "resort")],
-)
-def test_image_set_with_background_passes_scene(
-    client, auth, monkeypatch: pytest.MonkeyPatch, payload: dict, expected_scene: str
-) -> None:
+# 保护下线语义：组合入口已删除，旧客户端再 POST 必须得到 404，而不是 405 或半套结果。
+def test_image_set_with_background_endpoint_is_removed(client, auth) -> None:
     client.headers.update(auth["admin"])
     product_id, _ = _seed_generation(compliance_score=100)
-    png = _png()
-    seen: dict[str, str] = {}
-
-    def fake_build_prompt(scene: str, _product: Product, _extra: str | None = None) -> str:
-        seen["scene"] = scene
-        return f"prompt-{scene}"
-
-    monkeypatch.setattr("app.routes.build_image_set", lambda _g, _p: _five_standard_images(png))
-    monkeypatch.setattr("app.routes.build_prompt", fake_build_prompt)
-    monkeypatch.setattr(
-        "app.routes.generate_background",
-        lambda _source, prompt: png if prompt == f"prompt-{expected_scene}" else b"",
-    )
-
-    response = client.post(
-        f"/api/v1/products/{product_id}/image-set/generate-with-background",
-        json=payload,
-    )
-    assert response.status_code == 200, response.text
-    assert seen["scene"] == expected_scene
-
-
-# 保护 20 张总上限：15 张上传图 + 5 标准 + 1 背景 = 21，必须在生成前 400，
-# 不能先落 5 张套图、到背景时才失败。
-def test_image_set_with_background_rejects_over_twenty_images(
-    client, auth, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client.headers.update(auth["admin"])
-    product_id, _ = _seed_generation(compliance_score=100)
-    with SessionLocal() as db:
-        for index in range(15):
-            db.add(
-                ProductImage(
-                    id=str(uuid4()),
-                    product_id=product_id,
-                    image_url=f"/media/upload-{index}.png",
-                    filename=f"upload-{index}.png",
-                    kind="upload",
-                    source="upload",
-                    sort_order=index,
-                )
-            )
-        db.commit()
-
     response = client.post(
         f"/api/v1/products/{product_id}/image-set/generate-with-background",
         json={"scene": "home"},
     )
-    assert response.status_code == 400, response.text
-    assert "20" in response.json()["detail"]
-    with SessionLocal() as db:
-        assert db.query(ProductImage).filter_by(product_id=product_id).count() == 15
+    assert response.status_code == 404
 
 
-# 边界保护：14 张上传图时 14 + 5 + 1 = 20 恰好允许，证明上限判断没有多扣一张。
-def test_image_set_with_background_allows_exactly_twenty_images(
+# 保护容量边界：标准套图只占 5 张，16 张上传图时 16 + 5 > 20，必须在生成前 400；
+# 15 张时恰好 20，允许生成。组合接口删除后，这条规则不再为背景预留第 6 张。
+def test_image_set_generate_enforces_twenty_image_capacity(
     client, auth, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client.headers.update(auth["admin"])
     product_id, _ = _seed_generation(compliance_score=100)
-    with SessionLocal() as db:
-        for index in range(14):
-            db.add(
-                ProductImage(
-                    id=str(uuid4()),
-                    product_id=product_id,
-                    image_url=f"/media/upload-{index}.png",
-                    filename=f"upload-{index}.png",
-                    kind="upload",
-                    source="upload",
-                    sort_order=index,
-                )
-            )
-        db.commit()
     png = _png()
     monkeypatch.setattr(
         "app.routes.build_image_set",
         lambda _generation, _product: _five_standard_images(png),
     )
-    monkeypatch.setattr(
-        "app.routes.generate_background",
-        lambda _source, _prompt: png,
-    )
+    with SessionLocal() as db:
+        for index in range(16):
+            db.add(
+                ProductImage(
+                    id=str(uuid4()),
+                    product_id=product_id,
+                    image_url=f"/media/capacity-{index}.png",
+                    filename=f"capacity-{index}.png",
+                    kind="upload",
+                    source="upload",
+                    sort_order=index,
+                )
+            )
+        db.commit()
 
-    response = client.post(
-        f"/api/v1/products/{product_id}/image-set/generate-with-background",
-        json={"scene": "home"},
-    )
-    assert response.status_code == 200, response.text
+    blocked = client.post(f"/api/v1/products/{product_id}/image-set/generate")
+    assert blocked.status_code == 400, blocked.text
+    assert "20" in blocked.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=product_id).count() == 16
+
+    with SessionLocal() as db:
+        extra = (
+            db.query(ProductImage)
+            .filter_by(product_id=product_id, source="upload")
+            .order_by(ProductImage.sort_order.desc())
+            .first()
+        )
+        assert extra is not None
+        db.delete(extra)
+        db.commit()
+
+    allowed = client.post(f"/api/v1/products/{product_id}/image-set/generate")
+    assert allowed.status_code == 200, allowed.text
     with SessionLocal() as db:
         assert db.query(ProductImage).filter_by(product_id=product_id).count() == 20
 
@@ -1671,10 +1590,29 @@ def test_batch_generation_and_export_require_previous_steps(client, auth) -> Non
     with zipfile.ZipFile(BytesIO(exported.content)) as archive:
         names = set(archive.namelist())
         assert "upload-guide.md" in names
+        assert "images/long-image.png" in names
         guide = archive.read("upload-guide.md").decode("utf-8")
         assert "TikTok Shop" in guide
         assert "size_chart.csv" in guide
-        assert "images/detail-page.png" in guide
+        assert "images/long-image.png" in guide
+
+
+# 保护套图 ZIP 自带长图：不依赖前端先请求 /long-image.png，导出接口自己拼图并放进
+# images/long-image.png；这样脚本/外部客户端直接导出也有完整素材。
+def test_product_image_export_contains_long_image(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_workflow_product(
+        status="confirmed", generation_score=100, with_images=True
+    )
+    png = _png()
+    (Path(get_settings().storage_dir) / "workflow.png").write_bytes(png)
+
+    response = client.get(f"/api/v1/products/{product_id}/images/export")
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        names = set(archive.namelist())
+        assert "images/long-image.png" in names
+        assert archive.read("images/long-image.png").startswith(b"\x89PNG")
 
 
 # 保护服务端权威：提交合规时忽略客户端伪造的 checks，服务端重算分数入库

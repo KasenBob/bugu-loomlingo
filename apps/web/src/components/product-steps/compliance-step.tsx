@@ -5,15 +5,17 @@
  *
  * 位置：products/[id]/page.tsx 的 step===4 渲染；同时是第 5 步“确认文案”的数据来源。
  * 输入：onRefresh（合规通过后刷新父页面流程）、onBlocked（401/409 等阻断提示）。
- * 输出：把修正后的文案写回 generation，并调用 commitCompliance 推进后端合规状态。
+ * 输出：把修正后的文案写回 generation，并调用 commitCompliance 推进后端合规状态；
+ *       本页不再提供下载/导出按钮，只负责检查与修正，导出统一在第 6 步素材包。
  * 依赖：lib/api 的 checkCompliance / checkComplianceItem / commitCompliance / suggestComplianceFix /
- *       saveGenerationContent / translateText / exportGeneration；lib/selected-generation 记录当前版本。
+ *       saveGenerationContent / translateText；lib/selected-generation 记录当前版本。
  * 阅读顺序：状态与 ref → 加载 effect → 自动合规检查 effect → 规则修正函数 → 导出 → 渲染。
  *
  * 关键设计：
  * - 合规分与 export_allowed 由后端计算，前端只展示；但每条规则的修正会走“只复检本项”来省 token。
  * - 切换文案版本会触发整篇重新检查；修正后则用 skipNextCheck 跳过整篇检查，避免覆盖刚合并的结果。
- * - 修正内容允许中文输入，保存前翻译为目标语言，避免运营被迫写英文。
+ * - 修正内容允许中文输入，保存前翻译为目标语言，避免运营被迫写英文；
+ * - 第 1–5 步不出现下载/导出按钮，合规通过后统一用页面底部“下一步：文案确认”前进。
  */
 
 import Link from "next/link";
@@ -27,7 +29,6 @@ import {
   checkComplianceItem,
   suggestComplianceFix,
   commitCompliance,
-  exportGeneration,
   getProduct,
   listGenerations,
   saveGenerationContent,
@@ -133,7 +134,6 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
   const [savingFix, setSavingFix] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [downloading, setDownloading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [checkProgress, setCheckProgress] = useState(0);
@@ -641,27 +641,6 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
-  // 导出 ZIP：exportGeneration 返回 Blob，
-  // 用临时 <a download> 触发浏览器下载；URL.revokeObjectURL 必须在下发后调用，否则内存泄漏。
-  // 注意不能直接 window.open，因为需要带 Authorization 头。
-  async function downloadExport() {
-    if (!generation || !content) return;
-    setDownloading(true);
-    try {
-      const blob = await exportGeneration(generation.id, content);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `bugu-export-${generation.id.slice(0, 8)}.zip`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "导出失败");
-    } finally {
-      setDownloading(false);
-    }
-  }
-
   if (loading) {
     return (
       <div className="text-[#1f2a2a]">
@@ -708,23 +687,6 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               >
                 {checking ? "检查中…" : "重新检查"}
               </button>
-              {exportAllowed ? (
-                <button
-                  className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c5a4d] disabled:opacity-50"
-                  disabled={downloading}
-                  onClick={downloadExport}
-                  type="button"
-                >
-                  {downloading ? "打包中…" : "下载素材包"}
-                </button>
-              ) : (
-                <span
-                  className="rounded-lg border border-[#d9e2e0] bg-[#f2f5f6] px-3 py-1.5 text-xs font-medium text-[#8a9a9a]"
-                  title="当前文案版本未通过合规检查，导出已锁定"
-                >
-                  导出已锁定
-                </span>
-              )}
             </>
           }
         />
@@ -789,12 +751,12 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                       ? "正在检查…"
                       : "等待检查"
                   : exportAllowed
-                    ? "可以导出"
+                    ? "合规通过"
                     : `还有 ${pending} 项待修正`}
               </h2>
               <p className="mt-2 text-xs leading-6 text-[#5b6b6b]">
                 {exportAllowed
-                  ? "高风险为 0，待修正为 0，可以进入素材导出。"
+                  ? "高风险为 0，待修正为 0，可以进入下一步文案确认。"
                   : "按右侧提示修正后，分数与预览会同步更新。"}
               </p>
               <div className="mt-4 flex items-center justify-center gap-4 border-t border-[#eef2f0] pt-4 text-[10px] text-[#5b6b6b]">
@@ -836,7 +798,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
             <section className="rounded-2xl border border-[#e1e9e6] bg-[#0e1b21] p-6 text-white">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold">导出闸门</h2>
+                  <h2 className="text-sm font-semibold">合规闸门</h2>
                   <p className="mt-1 text-[10px] text-white/60">
                     高风险 {compliance ? highs : "—"} · 待修正 {compliance ? warnings : "—"} · 合规分 {displayScore}
                   </p>
@@ -866,7 +828,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                 </div>
               </div>
               <p className="mt-4 text-[10px] leading-5 text-white/50">
-                导出前需通过全部平台规则；高风险项需人工处理。
+                进入套图前需通过全部平台规则；高风险项需人工处理。
               </p>
             </section>
           </div>

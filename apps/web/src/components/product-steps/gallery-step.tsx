@@ -1,25 +1,25 @@
 "use client";
 
 /**
- * 向导第 6 步：套图生成与编辑（导出前最后一站）
+ * 向导第 6 步：套图生成与素材包导出（全流程唯一的导出入口）
  *
  * 位置：products/[id]/page.tsx 的 step===6 渲染。
  * 输入：onRefresh（生成/导出后刷新父页面流程）、onBlocked（401/409 门禁提示）。
- * 输出：一次生成 5 张标准套图 + 1 张 AI 场景背景（共 6 张），插入/删除/排序图片、
- *       生成长图、下载套图 ZIP 或完整素材包。
- * 依赖：lib/api 的 generateImageSetWithBackground / listProductImages / uploadProductImage /
- *       reorderProductImages / exportGeneration / longImageUrl / imageSetExportUrl。
+ * 输出：一次生成 5 张标准套图，插入/删除/排序图片、生成长图预览、下载完整素材包。
+ *       第 6 步右上角只保留一个“下载素材包”按钮；长图只预览，下载统一走素材包。
+ * 依赖：lib/api 的 generateImageSet / listProductImages / uploadProductImage /
+ *       reorderProductImages / exportGeneration / longImageUrl。
  *
- * 第 6 步只有一个“生成套图”按钮：场景下拉与按钮并排，点一次调用组合接口，
- * 后端先落 5 张标准套图、再换 1 张 AI 背景；背景失败时接口仍 200（warning 提示）。
- * 另有独立的“AI 全躯干模特（实验）”小面板：一次固定追加 3 张
- * （正面全躯干 / 侧身约 35° / 侧身约 65°），不影响主按钮与已有套图。
+ * 第 6 步只有一个“生成 5 张标准套图”按钮，调普通 image-set/generate（不带场景）；
+ * 另有独立的“AI 全躯干模特（3 张，辅图）”面板：固定追加
+ * 正面全躯干 / 侧身约 35° / 侧身约 65°，不影响主按钮与已有套图。
  * 阅读顺序：KIND_LABELS 与工具函数 → generationGate 门禁 → 状态 → 首次加载 → 各类操作 → 拖拽排序 → 渲染。
  *
  * 关键设计：
  * - 门禁 generationGate：文案必须“已确认”且合规分 ≥100，否则所有生成/导出按钮禁用；
- * - 所有需要登录的下载都手动 fetch 带 Authorization，再转 Blob 下载（<a href> 带不上 token）；
- * - 拖拽排序采用“乐观更新 + 失败回滚”，避免每次拖动都等网络。
+ * - 需要登录的下载手动 fetch 带 Authorization，再转 Blob 下载（<a href> 带不上 token）；
+ * - 拖拽排序采用“乐观更新 + 失败回滚”，避免每次拖动都等网络；
+ * - 第 1–5 步不再出现任何下载/导出按钮，避免“导出锁定”状态分散在流程中间。
  */
 
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -30,11 +30,10 @@ import {
   ApiError,
   deleteProductImage,
   exportGeneration,
-  generateImageSetWithBackground,
+  generateImageSet,
   generateModelImage,
   getProduct,
   getToken,
-  imageSetExportUrl,
   listGenerations,
   listProductImages,
   longImageUrl,
@@ -42,7 +41,6 @@ import {
   uploadProductImage,
   type Generation,
   type GenerationContent,
-  type ImageSetScene,
   type Product,
   type ProductImage,
 } from "@/lib/api";
@@ -162,7 +160,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const params = useParams<{ id: string }>();
   const id = params.id;
   const inputRef = useRef<HTMLInputElement>(null);
-  // 图片相关操作的状态：上传/导出/删除/排序/长图/背景各自 busy，
+  // 图片相关操作的状态：上传/删除/排序/生成长图/生成 AI 模特各自 busy，
   // 避免一个按钮的 loading 把整页锁死。
   const [product, setProduct] = useState<Product | null>(null);
   const [images, setImages] = useState<ProductImage[]>([]);
@@ -172,13 +170,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const [generateProgress, setGenerateProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [downloadingSet, setDownloadingSet] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [longing, setLonging] = useState(false);
-  const [bgScene, setBgScene] = useState<ImageSetScene>("home");
   // 实验面板独立状态：和主生成互不阻塞，一个在跑另一个仍可操作。
   const [modelBusy, setModelBusy] = useState(false);
   const [modelProgress, setModelProgress] = useState(0);
@@ -195,7 +191,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       listGenerations(id),
     ]);
     setProduct(nextProduct);
-    setImages(nextImages);
+    // 第 6 步只展示标准套图、AI 模特和用户自定义图；历史 AI 背景不再展示。
+    setImages(nextImages.filter((image) => image.kind !== "background"));
     const preferred =
       nextProduct.active_generation_id ?? getSelectedGenerationId(id);
     const target =
@@ -217,7 +214,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         ]);
         if (!active) return;
         setProduct(nextProduct);
-        setImages(nextImages);
+        setImages(nextImages.filter((image) => image.kind !== "background"));
         const corrected = readCorrected(id);
         const preferred =
           nextProduct.active_generation_id ??
@@ -247,12 +244,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     };
   }, [longPreview]);
 
-  // 生成套图（组合接口，第 6 步唯一的生成按钮）：
-  // - 一次请求 = 5 张标准套图 + 1 张 AI 场景背景，后端先提交套图再换背景；
-  // - 背景失败时接口仍 200，返回 warning + 5 张图，前端展示提示但保留套图；
+  // 生成 5 张标准套图（第 6 步唯一的生成按钮）：
+  // - 调用普通 image-set/generate，不再带 scene、不再生成 AI 背景；
   // - 进度条是估算值：接口不推送进度，用定时器缓慢推进避免“卡在 8%”；
-  // - 成功后只 refresh 一次，直接以服务端返回/列表为准，避免本地拼 6 张出错。
-  // - 401/409（未确认文案、合规未满 100）交给 onBlocked 统一提示。
+  // - 成功后只 refresh 一次，直接以服务端返回/列表为准，避免本地拼错误；
+  // - 409/401（未确认文案、合规未满 100）交给 onBlocked 统一提示。
   async function generate() {
     const active = generation;
     if (!active) {
@@ -271,17 +267,12 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       setGenerateProgress((value) => Math.min(92, value + 4));
     }, 350);
     try {
-      const result = await generateImageSetWithBackground(id, active.id, bgScene);
+      const result = await generateImageSet(id, undefined, active.id);
       await refresh();
       onRefresh?.();
-      if (result.warning) {
-        // 5 张仍在：提示失败原因，不把整次操作判为失败。
-        setNotice(`已生成 5 张标准套图；${result.warning}`);
-      } else {
-        setNotice(
-          `已生成 ${result.images.length} 张图片（含 AI 场景背景）；可以继续插入或删除图片。`,
-        );
-      }
+      setNotice(
+        `已生成 ${result.length} 张标准套图；可以继续插入、删除或排序图片。`,
+      );
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
         onBlocked?.(err.message);
@@ -452,7 +443,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       if (!res.ok) throw await errorFromResponse(res, "生成长图失败");
       const blob = await res.blob();
       setLongPreview(URL.createObjectURL(blob));
-      setNotice("已按当前顺序生成长图，可在下方预览和下载。");
+      setNotice("已按当前顺序生成长图；下载素材包时会一并导出。");
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
         onBlocked?.(err.message);
@@ -463,35 +454,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
   }
 
-  // 下载套图 ZIP：同样手动 fetch → Blob → saveBlob。
-  // 门禁不通过时按钮已禁用，这里再判一次防直接调用。
-  async function downloadSet() {
-    if (downloadingSet) return;
-    if (!generationGate(generation).ready) {
-      setError(generationGate(generation).message);
-      return;
-    }
-    setDownloadingSet(true);
-    setError("");
-    try {
-      const res = await fetch(imageSetExportUrl(id), {
-        headers: authHeaders(),
-        credentials: "include",
-      });
-      if (!res.ok) throw await errorFromResponse(res, "套图导出失败");
-      saveBlob(await res.blob(), `images-${product?.sku ?? id}.zip`);
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
-        onBlocked?.(err.message);
-      }
-      setError(err instanceof Error ? err.message : "下载失败");
-    } finally {
-      setDownloadingSet(false);
-    }
-  }
-
-  // 下载完整素材包：使用合规修正后的正文（corrected），
-  // 保证导出内容与第 4 步看到的最终文案一致。
+  // 下载完整素材包：第 6 步右上角唯一的导出按钮（第 1–5 步不再有下载入口）。
+  // 使用合规修正后的正文（corrected），保证导出内容与第 4 步看到的最终文案一致。
   async function downloadBundle() {
     if (exporting) return;
     const active = generation;
@@ -562,14 +526,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
                 {uploading ? "上传中…" : "添加图片"}
               </button>
               <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={downloadingSet || images.length === 0 || !activeReady}
-                onClick={downloadSet}
-                type="button"
-              >
-                {downloadingSet ? "导出中…" : "导出套图 ZIP"}
-              </button>
-              <button
                 className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-sm font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:opacity-60"
                 disabled={!images.length || longing || !activeReady}
                 onClick={generateLong}
@@ -630,30 +586,13 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9e2e0] bg-white px-5 py-4">
           <div>
             <div className="text-sm font-medium text-[#1f2a2a]">
-              生成套图（5 张标准套图 + 1 张 AI 场景背景）
+              5 张标准套图
             </div>
             <div className="mt-1 max-w-xl text-xs text-[#8a9a9a]">
-              主图 / 卖点图 / 材质图 / 尺码图 / 场景图来自当前合规文案，随后以排序最前的图为原图生成 1 张 AI 背景；一个按钮一次完成，共 6 张。重新生成只覆盖这 5 张标准套图，不影响你上传的图片。
+              主图 / 卖点图 / 材质图 / 尺码图 / 场景图共 5 张，来自当前合规文案；一个按钮一次生成。重新生成只覆盖这 5 张标准套图，不影响你上传的图片。
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {/* 场景下拉放在主按钮旁边：选场景 → 点一次按钮，不再有独立的“生成背景图”入口。 */}
-            <label className="flex items-center gap-1.5 text-xs text-[#5b6b6b]">
-              场景
-              <select
-                className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-2 text-xs text-[#1f2a2a] outline-none focus:border-[#0f6b5c] disabled:opacity-60"
-                disabled={generating || !activeReady}
-                onChange={(event) =>
-                  setBgScene(event.target.value as ImageSetScene)
-                }
-                value={bgScene}
-              >
-                <option value="home">居家</option>
-                <option value="commute">通勤</option>
-                <option value="resort">度假</option>
-                <option value="studio">棚拍</option>
-              </select>
-            </label>
             <button
               className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
               disabled={!activeGeneration || generating || !activeReady}
@@ -663,8 +602,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               {generating
                 ? "正在生成…"
                 : images.some((image) => image.source === "generated")
-                  ? "重新生成套图"
-                  : "生成套图"}
+                  ? "重新生成 5 张标准套图"
+                  : "生成 5 张标准套图"}
             </button>
           </div>
           {generating ? (
@@ -673,11 +612,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
                 <span>
                   {generateProgress < 30
                     ? "读取合规文案"
-                    : generateProgress < 65
+                    : generateProgress < 85
                       ? "生成 5 张标准套图"
-                      : generateProgress < 90
-                        ? "生成 AI 场景背景"
-                        : "合并结果"}
+                      : "整理结果"}
                 </span>
                 <span className="tabular-nums">{generateProgress}%</span>
               </div>
@@ -699,7 +636,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
                 <span className="rounded-full bg-[#f3e2bd] px-2 py-0.5 text-[10px] font-semibold text-[#8a5a16]">
                   实验
                 </span>
-                AI 全躯干模特
+                AI 全躯干模特（3 张，辅图）
               </div>
               <p className="mt-1 max-w-xl text-xs leading-5 text-[#8a9a9a]">
                 以真实上传主图为参考，一次生成正面全躯干 + 侧身约 35° + 侧身约 65° 共 3 张。角度为近似值，需人工挑选；背面需补背面参考图。只追加到列表，不影响上面的套图生成。
@@ -870,16 +807,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               <div>
                 <div className="text-sm font-medium text-[#1f2a2a]">详情长图预览</div>
                 <div className="mt-1 text-xs text-[#8a9a9a]">
-                  按当前图片顺序拼接，可直接下载；不会跳转到独立页面。
+                  按当前图片顺序拼接，可在这里预览；下载统一走右上角“下载素材包”。
                 </div>
               </div>
-              <a
-                className="rounded-lg border border-[#d9e2e0] px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c]"
-                download={`long-image-${product.sku ?? id}.png`}
-                href={longPreview}
-              >
-                下载长图
-              </a>
             </div>
             <div className="mt-4 max-h-[520px] overflow-y-auto rounded-lg border border-[#e1e9e6] bg-[#f4f7f6]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -889,7 +819,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         ) : null}
 
         <div className="mt-8 rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] p-5 text-xs leading-5 text-[#8a5a16]">
-          完整素材包包含：5 张套图、你插入的图片、详情长图、listing、尺码表、合规报告和 manifest。
+          完整素材包包含：5 张标准套图、AI 模特辅图、你插入的图片、详情长图、listing、尺码表、合规报告和 manifest。
         </div>
       </section>
     </div>

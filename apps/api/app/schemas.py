@@ -245,29 +245,14 @@ class ExportRequest(BaseModel):
 
 
 class ImageSetRequest(BaseModel):
-    """生成套图请求；generation_id 指定文案版本，必须等于当前 active 版本。"""
+    """生成套图请求；generation_id 指定文案版本，必须等于当前 active 版本。
+
+    ``content`` 是旧客户端遗留字段，服务端不采用（以 active generation 为准）；
+    不声明 ``scene`` 等背景字段：标准套图只生成 5 张，不再附带 AI 背景。
+    Pydantic 默认忽略多余字段，旧前端继续传 ``scene`` 不会 422。
+    """
     content: dict[str, Any] | None = None
     generation_id: str | None = None
-
-
-class ImageSetWithBackgroundRequest(BaseModel):
-    """“5 张套图 + 1 张 AI 背景”组合请求。
-
-    scene 只开放四种常用场景（默认 home），与单独换背景端点相比刻意不收
-    festival：组合接口是“一次走完第 6 步”的快捷路径，场景越少提示词越稳定。
-    """
-    generation_id: str | None = None
-    scene: Literal["home", "commute", "resort", "studio"] = "home"
-
-
-class ImageSetWithBackgroundOut(BaseModel):
-    """组合生成响应。
-
-    images 只包含本次新建的图片（5 张套图 + 可选的 1 张背景），不含历史上传图；
-    warning 非空表示标准套图已成功、仅 AI 背景失败，客户端应展示提示但保留套图。
-    """
-    images: list[ProductImageOut]
-    warning: str | None = None
 
 
 class ModelImageRequest(BaseModel):

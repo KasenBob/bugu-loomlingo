@@ -72,10 +72,10 @@ pnpm dev
 | GET | `/api/v1/generations/{id}/detail-page.png` | 生成图文详情页长图（1200px 宽，含卖点/材质/尺码/洗护） |
 | GET | `/api/v1/products/{id}/images` | 列出套图（不含主图） |
 | POST | `/api/v1/products/{id}/images` | 上传套图（单张 multipart，最多 20 张） |
-| POST | `/api/v1/products/{id}/image-set/generate` | 按最新合规文案生成 5 张套图（主图/卖点/材质/尺码/场景） |
+| POST | `/api/v1/products/{id}/image-set/generate` | 按最新合规文案生成 5 张标准套图（主图/卖点/材质/尺码/场景），不生成 AI 背景 |
 | DELETE | `/api/v1/products/{id}/images/{image_id}` | 删除套图 |
-| GET | `/api/v1/products/{id}/images/export` | 导出套图 ZIP（主图 + 套图 + 长图 + manifest） |
-| POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图/详情页/套图；可传修正后的 content |
+| GET | `/api/v1/products/{id}/images/export` | 导出套图 ZIP（主图 + 套图 + `images/long-image.png` + manifest） |
+| POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图/`images/long-image.png`/套图；可传修正后的 content |
 | GET | `/api/v1/eval/summary` | 评测汇总：识别/RAG/合规/成本/延迟/模型对比 |
 | GET | `/api/v1/knowledge/search?q=...` | pgvector 知识库检索，返回来源与相似度 |
 | GET | `/api/v1/annotations/queue?status=pending` | 标注队列：样衣 + 标注进度 |
