@@ -30,13 +30,49 @@ from PIL import Image
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Annotation, Generation, Product, ProductImage
-from app.services.image_edit import ImageEditError
+from app.services.image_edit import MODEL_SHOTS, ImageEditError, ModelShotResult
 
 
 def _png(size: tuple[int, int] = (8, 8), color: str = "white") -> bytes:
     buffer = BytesIO()
     Image.new("RGB", size, color).save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def _add_upload_image(product_id: str, data: bytes, sort_order: int = 0) -> Path:
+    """造一张“真实上传图”：文件落盘 + product_images 行，供图片类接口读取。"""
+    filename = f"real-{uuid4().hex}.png"
+    path = Path(get_settings().storage_dir) / filename
+    path.write_bytes(data)
+    with SessionLocal() as db:
+        db.add(
+            ProductImage(
+                id=str(uuid4()),
+                product_id=product_id,
+                image_url=f"/media/{filename}",
+                filename=filename,
+                kind="upload",
+                source="upload",
+                sort_order=sort_order,
+            )
+        )
+        db.commit()
+    return path
+
+
+def _model_results(*failed_keys: str) -> list[ModelShotResult]:
+    """造三张全躯干角度图的生成结果；failed_keys 里的 key 返回可读错误。
+
+    尺寸模拟真实裁切：正面 y0=150 为 1040×1386，两个侧身 y0=170 为 1024×1366。
+    """
+    results: list[ModelShotResult] = []
+    for shot in MODEL_SHOTS:
+        if shot.key in failed_keys:
+            results.append(ModelShotResult(shot, None, "生图任务超时"))
+        else:
+            size = (1040, 1386) if shot.key == "front" else (1024, 1366)
+            results.append(ModelShotResult(shot, _png(size, color="blue"), None))
+    return results
 
 
 def _labels(**overrides: str) -> dict[str, str]:
@@ -761,6 +797,377 @@ def test_standalone_background_endpoint_still_works(
     assert body["source"] == "ai"
     assert body["filename"] == "ai-background-resort.png"
     assert body["sort_order"] == 1
+
+
+# 保护固定三张契约：一次请求返回正面/35°/65° 三张全躯干图，按顺序追加到图库；
+# 原图必须选“用户上传的真实商品图”，不能拿 AI 生成的主图二次生成；
+# 响应必须带 images、review_required=True 和人工复核 warning，旧的单张扁平字段不再返回。
+def test_model_image_generates_three_full_torso_angles(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    with SessionLocal() as db:
+        db.add(
+            ProductImage(
+                id=str(uuid4()),
+                product_id=product_id,
+                image_url="/media/generated-main.png",
+                filename="generated-main.png",
+                kind="main",
+                source="generated",
+                sort_order=0,
+            )
+        )
+        db.commit()
+    upload_png = _png(color="red")
+    _add_upload_image(product_id, upload_png, sort_order=5)
+    seen: dict[str, object] = {}
+
+    def fake_generate(
+        source: bytes, extra: str | None = None, **_kwargs
+    ) -> list[ModelShotResult]:
+        seen.update(source=source, extra=extra)
+        return _model_results()
+
+    monkeypatch.setattr("app.routes.generate_model_images", fake_generate)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate",
+        json={"prompt": "暖光氛围"},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert "kind" not in body  # 旧单张扁平响应已下线
+    assert body["review_required"] is True
+    assert "侧身角度为模型近似值" in body["warning"]
+    assert [image["kind"] for image in body["images"]] == ["model", "model", "model"]
+    assert all(image["source"] == "ai" for image in body["images"])
+    assert [image["filename"] for image in body["images"]] == [
+        "ai-model-front.png",
+        "ai-model-angle35.png",
+        "ai-model-angle65.png",
+    ]
+    assert [image["sort_order"] for image in body["images"]] == [6, 7, 8]
+    assert seen == {"source": upload_png, "extra": "暖光氛围"}
+
+    expected_sizes = [(1040, 1386), (1024, 1366), (1024, 1366)]
+    for image, expected in zip(body["images"], expected_sizes, strict=True):
+        path = Path(get_settings().storage_dir) / image["image_url"].removeprefix("/media/")
+        assert path.is_file()
+        with Image.open(path) as opened:
+            assert opened.size == expected
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=product_id, kind="model").count() == 3
+
+
+# 保护部分失败语义：单张失败不整批 500，成功几张返回几张；
+# warning 要指出失败的是哪张（侧身 35°）以及失败原因，已有图片不动。
+def test_model_image_partial_failure_returns_successes_with_warning(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results("angle35"),
+    )
+
+    # 只传空 body：证明新契约不再要求任何场景/角度入参。
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert len(body["images"]) == 2
+    assert [image["filename"] for image in body["images"]] == [
+        "ai-model-front.png",
+        "ai-model-angle65.png",
+    ]
+    assert "侧身约 35°" in body["warning"]
+    assert "1/3" in body["warning"]
+    assert "侧身角度为模型近似值" in body["warning"]
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=product_id, kind="model").count() == 2
+
+
+# 保护全失败语义：三张都失败时没有可交付图片，返回 502 可读原因，
+# 不写任何 model 行/文件；已有套图不受影响。
+def test_model_image_all_shots_fail_returns_502(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(
+            "front", "angle35", "angle65"
+        ),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate",
+        json={"scene": "studio"},
+    )
+    assert response.status_code == 502, response.text
+    assert "AI 模特图生成失败" in response.json()["detail"]
+    assert "正面全躯干" in response.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=product_id, kind="model").count() == 0
+    model_dir = Path(get_settings().storage_dir) / "models" / product_id
+    assert not model_dir.exists() or not any(model_dir.iterdir())
+
+
+# 保护旧字段兼容：请求体已不声明 scene；旧客户端仍传时 Pydantic 忽略，不能 422。
+def test_model_image_ignores_legacy_scene_field(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate",
+        json={"scene": "home"},
+    )
+    assert response.status_code == 201, response.text
+    assert len(response.json()["images"]) == 3
+
+
+# 保护 +3 预检：18 或 20 张时，剩余容量不足 3 张，必须在调用模型前 400，
+# 不能先生成 2 张再发现第 3 张超限。
+@pytest.mark.parametrize("existing", [18, 20])
+def test_model_image_rejects_when_three_shots_would_exceed(
+    client, auth, existing: int
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    for index in range(existing):
+        _add_upload_image(product_id, _png(), sort_order=index)
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 400, response.text
+    assert "20" in response.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=product_id).count() == existing
+
+
+# 边界保护：17 张 + 3 张恰好 20，证明上限按 +3 预检而不是“>=17 就拒绝”。
+def test_model_image_allows_exactly_twenty_with_three(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    for index in range(17):
+        _add_upload_image(product_id, _png(), sort_order=index)
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=product_id).count() == 20
+
+
+# 保护“只识别一次”：三张图共用同一份 detail_policy，不能每张都调视觉模型。
+# 74d 的白点只算 back_only，摘要里不能出现“正面装饰”。
+def test_model_image_analyzes_details_once_and_returns_policy(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    upload_path = _add_upload_image(product_id, _png(color="white"))
+    analysis = {
+        "front_details": [
+            {"type": "logo", "description": "胸前小标", "location": "鸡心"}
+        ],
+        "back_only_details": [
+            {
+                "type": "rhinestone",
+                "description": "白色点状内衬",
+                "location": "领口内侧后片",
+            }
+        ],
+        "has_front_decoration": False,
+        "has_front_logo": True,
+        "confidence": 0.95,
+        "evidence": "白点只在领口开口内侧，前片无同款装饰",
+        "model": "qwen3.7-plus",
+        "fallback": False,
+    }
+    calls: list[str] = []
+    seen: dict[str, object] = {}
+
+    def fake_analyze(image_url: str) -> dict:
+        calls.append(image_url)
+        return analysis
+
+    def fake_generate(source: bytes, extra: str | None = None, **kwargs) -> list[ModelShotResult]:
+        seen["detail_analysis"] = kwargs.get("detail_analysis")
+        return _model_results()
+
+    monkeypatch.setattr("app.routes.analyze_details_safe", fake_analyze)
+    monkeypatch.setattr("app.routes.generate_model_images", fake_generate)
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert len(calls) == 1
+    assert Path(calls[0]).resolve() == upload_path.resolve()
+    assert seen["detail_analysis"] is analysis
+    assert body["detail_policy"] == {
+        "has_front_decoration": False,
+        "has_front_logo": True,
+        "back_only_types": ["rhinestone"],
+        "confidence": 0.95,
+    }
+    assert "正面装饰需人工比对" not in body["warning"]
+
+
+# 正面真有装饰：warning 必须要求人工比对保留/新增，review_required 保持 true。
+def test_model_image_warns_on_front_decoration(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+    analysis = {
+        "front_details": [
+            {"type": "print", "description": "杯面小碎花", "location": "两个杯面"}
+        ],
+        "back_only_details": [],
+        "has_front_decoration": True,
+        "has_front_logo": False,
+        "confidence": 0.9,
+        "fallback": False,
+    }
+    monkeypatch.setattr(
+        "app.routes.analyze_details_safe", lambda _url: analysis
+    )
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["review_required"] is True
+    assert "正面装饰需人工比对是否保留/是否新增" in body["warning"]
+    assert body["detail_policy"]["has_front_decoration"] is True
+
+
+# 低置信（<0.7）即使没识别出正面装饰，也要提示人工比对，不能静默放过。
+def test_model_image_warns_on_low_detail_confidence(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+    analysis = {
+        "front_details": [],
+        "back_only_details": [{"type": "lace", "description": "后片蕾丝", "location": "后片"}],
+        "has_front_decoration": False,
+        "has_front_logo": False,
+        "confidence": 0.6,
+        "fallback": False,
+    }
+    monkeypatch.setattr(
+        "app.routes.analyze_details_safe", lambda _url: analysis
+    )
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert "正面装饰需人工比对是否保留/是否新增" in body["warning"]
+    assert body["detail_policy"]["confidence"] == 0.6
+
+
+# 识别失败/超时：仍生成 3 张，warning 明确“装饰归属未识别”，不阻断接口。
+def test_model_image_warns_when_detail_detection_falls_back(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+    fallback = {
+        "front_details": [],
+        "back_only_details": [],
+        "has_front_decoration": False,
+        "has_front_logo": False,
+        "confidence": 0.0,
+        "fallback": True,
+        "fallback_reason": "视觉细节识别失败：超时",
+    }
+    monkeypatch.setattr(
+        "app.routes.analyze_details_safe", lambda _url: fallback
+    )
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert len(body["images"]) == 3
+    assert "装饰归属未识别，需人工复核" in body["warning"]
+    assert body["detail_policy"] == {
+        "has_front_decoration": False,
+        "has_front_logo": False,
+        "back_only_types": [],
+        "confidence": 0.0,
+    }
+
+
+# 识别入口本身抛异常（不是返回 fallback）也不能阻断：说明包装层有兜底。
+def test_model_image_survives_analysis_entry_exception(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id, _ = _seed_generation(compliance_score=100)
+    _add_upload_image(product_id, _png(color="white"))
+
+    def boom(_url: str) -> dict:
+        raise RuntimeError("识别入口超时")
+
+    monkeypatch.setattr("app.routes.analyze_details_safe", boom)
+    monkeypatch.setattr(
+        "app.routes.generate_model_images",
+        lambda _source, _extra=None, **_kwargs: _model_results(),
+    )
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert len(body["images"]) == 3
+    assert "装饰归属未识别，需人工复核" in body["warning"]
+    assert body["detail_policy"]["confidence"] == 0.0
 
 
 # 保护老数据兼容：labeler_id 为空的历史标注，第一个提交者自动认领为 owner。

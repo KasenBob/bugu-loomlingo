@@ -632,6 +632,39 @@ export async function generateImageSetWithBackground(
 }
 
 /**
+ * “全躯干模特图”批量响应：固定生成 3 张（正面 / 侧身约 35° / 侧身约 65°），
+ * 部分失败时 images 可能少于 3 张，warning 永远非空（含失败原因与复核提示）。
+ * 注意：不再有顶层 kind/image_url，旧单张响应已下线。
+ */
+export type ModelImage = {
+  images: ProductImage[];
+  warning: string | null;
+  review_required: boolean;
+};
+
+/**
+ * 一次生成固定的 3 张全躯干“AI 模特图”（实验入口，独立于 5+1 主流程）。
+ * 后端按 正面全躯干 → 侧身约 35° → 侧身约 65° 顺序生成，
+ * 只裁掉脸/下巴（正面 y0≈150、侧身 y0≈170），保留双肩/肩带/领口/下摆。
+ * 请求体不再有 scene：t21 起后端固定三角度，这里故意不传。
+ * 失败：无真实主图/容量不足 400，generation 不属于当前样衣 404，
+ * 全部生图失败 502；均转成 ApiError 由页面展示。
+ */
+export function generateModelImage(
+  productId: string,
+  generationId: string | undefined,
+  prompt?: string,
+) {
+  return request<ModelImage>(
+    `/api/v1/products/${productId}/model-image/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ generation_id: generationId, prompt }),
+    },
+  );
+}
+
+/**
  * 套图打包下载地址：交给 <a href> 直接触发浏览器下载，避免把 zip 读进内存。
  */
 export function imageSetExportUrl(productId: string) {

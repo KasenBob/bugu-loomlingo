@@ -270,6 +270,48 @@ class ImageSetWithBackgroundOut(BaseModel):
     warning: str | None = None
 
 
+class ModelImageRequest(BaseModel):
+    """“全躯干 AI 模特图”实验入口参数。
+
+    generation_id 只用于校验文案版本归属（可空），不参与画面生成；
+    prompt 是可选补充描述，限 300 字，避免把整段商品文案塞给绘图模型。
+    不再接收 scene：固定生成正面/约 35°/约 65° 三张，避免用户按旧场景选图；
+    Pydantic 默认忽略多余字段，旧客户端继续传 scene 不会 422，但服务端不使用。
+    """
+    generation_id: str | None = None
+    prompt: str | None = Field(default=None, max_length=300)
+
+
+class ModelDetailPolicy(BaseModel):
+    """本次生图实际采用的“正面装饰/背面内衬”摘要。
+
+    只暴露判断结果，不把模型原始描述、evidence 泄露给前端；
+    back_only_types 是类型 key（如 rhinestone），前端可按需展示中文标签。
+    """
+    has_front_decoration: bool = False
+    has_front_logo: bool = False
+    back_only_types: list[str] = Field(default_factory=list)
+    confidence: float = 0.0
+
+
+class ModelImageOut(BaseModel):
+    """全躯干三角度模特图的响应。
+
+    images 只含本次成功生成的 model 图（可能少于 3 张），按
+    正面→约 35°→约 65° 的顺序排列，不含历史上传图/套图；
+    warning 永远非空：成功时提示侧身角度为近似值、背面/90° 需补参考图，
+    部分失败时追加失败张数与原因；视觉细节识别失败/正面装饰/low confidence
+    时再追加人工复核提示；
+    review_required 永远为 True：模杯走线/网布纹理会被重绘，
+    这些图只能当详情页/氛围图，不能替换真实主图；
+    detail_policy 是本次提示词采用的细节摘要，识别失败时为空默认值。
+    """
+    images: list[ProductImageOut]
+    warning: str
+    review_required: bool = True
+    detail_policy: ModelDetailPolicy = Field(default_factory=ModelDetailPolicy)
+
+
 class BatchGenerateRequest(BaseModel):
     """批量生成请求；force=False 时复用同平台/语言/版本的最新记录，节省模型调用。"""
     force: bool = False

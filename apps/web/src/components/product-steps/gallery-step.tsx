@@ -12,6 +12,8 @@
  *
  * 第 6 步只有一个“生成套图”按钮：场景下拉与按钮并排，点一次调用组合接口，
  * 后端先落 5 张标准套图、再换 1 张 AI 背景；背景失败时接口仍 200（warning 提示）。
+ * 另有独立的“AI 全躯干模特（实验）”小面板：一次固定追加 3 张
+ * （正面全躯干 / 侧身约 35° / 侧身约 65°），不影响主按钮与已有套图。
  * 阅读顺序：KIND_LABELS 与工具函数 → generationGate 门禁 → 状态 → 首次加载 → 各类操作 → 拖拽排序 → 渲染。
  *
  * 关键设计：
@@ -29,6 +31,7 @@ import {
   deleteProductImage,
   exportGeneration,
   generateImageSetWithBackground,
+  generateModelImage,
   getProduct,
   getToken,
   imageSetExportUrl,
@@ -57,7 +60,24 @@ const KIND_LABELS: Record<string, string> = {
   size: "尺码图",
   scene: "场景图",
   background: "AI 场景",
+  model: "AI 模特",
 };
+
+// 三张全躯干模特图靠 filename 区分角度（后端固定 ai-model-{front|angle35|angle65}.png）。
+// 不能用数组下标：部分失败时少一张，下标会错位，把 35° 标成 65°。
+const MODEL_SHOT_LABELS: Record<string, string> = {
+  "ai-model-front.png": "正面",
+  "ai-model-angle35.png": "侧身 35°",
+  "ai-model-angle65.png": "侧身 65°",
+};
+
+/** 图片角标文案：普通图按 kind，全躯干模特按 filename 再细分。 */
+function imageLabel(image: ProductImage) {
+  if (image.kind === "model" && MODEL_SHOT_LABELS[image.filename]) {
+    return MODEL_SHOT_LABELS[image.filename];
+  }
+  return KIND_LABELS[image.kind] ?? image.filename;
+}
 
 // 合规页保存的“修正后正文”通过 sessionStorage 传递：
 // 套图与导出必须使用修正后的内容，而 generation.content 可能还是修正前的旧值。
@@ -159,6 +179,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const [savingOrder, setSavingOrder] = useState(false);
   const [longing, setLonging] = useState(false);
   const [bgScene, setBgScene] = useState<ImageSetScene>("home");
+  // 实验面板独立状态：和主生成互不阻塞，一个在跑另一个仍可操作。
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelProgress, setModelProgress] = useState(0);
   const [longPreview, setLongPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -267,6 +290,57 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     } finally {
       window.clearInterval(timer);
       setGenerating(false);
+    }
+  }
+
+  // “AI 全躯干模特”实验入口：不并入 5+1 主流程，也不替换主“生成套图”按钮。
+  // - 后端以真实上传主图为参考，顺序生成 正面全躯干 → 侧身约 35° → 侧身约 65°，
+  //   固定裁掉脸/下巴（正面 y0≈150、侧身 y0≈170）成 3:4，保留双肩/肩带/领口/下摆；
+  // - 一次请求返回 images 数组，成功几张贴几张（可能 1~3 张），已有套图与排序不动；
+  // - 容量按“当前 + 3”预检：剩余不足 3 张就直接禁用，避免请求到后端才 400；
+  // - 失败（无真实主图 / 满 20 张 / 模型全部失败 502）只影响本次，不清空列表；
+  // - warning 必须展示：侧身角度是近似值、需人工挑，背面要补背面参考图；
+  //   这些图只能当 AI 辅图，不能替代真实主图。
+  async function generateModel() {
+    if (modelBusy) return;
+    if (images.length + 3 > 20) {
+      setError(
+        `单款套图最多 20 张，当前 ${images.length} 张，剩余不足 3 张，请先删除一些图片`,
+      );
+      return;
+    }
+    setModelBusy(true);
+    setModelProgress(6);
+    setError("");
+    setNotice("");
+    // 接口没有真实进度：用慢速定时器模糊推进到 90%，文案按阶段切换。
+    // 速度刻意放慢（约 30 秒），因为三张要顺序生成，推太快会“卡在 90%”。
+    const timer = window.setInterval(() => {
+      setModelProgress((value) => Math.min(90, value + 2));
+    }, 700);
+    try {
+      const result = await generateModelImage(id, generation?.id);
+      if (result.images.length === 0) {
+        setError("生成全躯干模特图失败，请稍后重试");
+        return;
+      }
+      setImages((prev) => [...prev, ...result.images]);
+      // 后端 warning 永远非空：全成功是复核提示，部分失败会追加失败构图与原因。
+      // 图片已成功落库，所以放 notice，不能放 error 把用户吓一跳。
+      setNotice(
+        result.images.length < 3
+          ? `本次成功 ${result.images.length}/3 张。${result.warning}`
+          : (result.warning ??
+            "已生成 3 张全躯干模特图；角度为近似值，请人工挑选并复核。"),
+      );
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
+        onBlocked?.(err.message);
+      }
+      setError(err instanceof Error ? err.message : "生成全躯干模特图失败");
+    } finally {
+      window.clearInterval(timer);
+      setModelBusy(false);
     }
   }
 
@@ -617,6 +691,63 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           ) : null}
         </div>
 
+        {/* 实验入口单独成卡：不抢主按钮的位置，也不改变“生成套图”的调用链。 */}
+        <div className="mb-5 rounded-xl border border-[#e8c98b] bg-[#fbf3e4]/50 px-5 py-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-medium text-[#1f2a2a]">
+                <span className="rounded-full bg-[#f3e2bd] px-2 py-0.5 text-[10px] font-semibold text-[#8a5a16]">
+                  实验
+                </span>
+                AI 全躯干模特
+              </div>
+              <p className="mt-1 max-w-xl text-xs leading-5 text-[#8a9a9a]">
+                以真实上传主图为参考，一次生成正面全躯干 + 侧身约 35° + 侧身约 65° 共 3 张。角度为近似值，需人工挑选；背面需补背面参考图。只追加到列表，不影响上面的套图生成。
+              </p>
+              <p className="mt-1 max-w-xl text-xs leading-5 text-[#8a5a16]">
+                AI 辅图，仅供详情页/氛围图参考，不替代真实主图：商品结构（肩带/领口/下摆）需人工比对；不替换 5 张标准套图。
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                className="rounded-lg border border-[#e8c98b] bg-white px-4 py-2 text-xs font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={modelBusy || images.length + 3 > 20}
+                onClick={generateModel}
+                type="button"
+              >
+                {modelBusy ? "正在生成…" : "生成 3 张全躯干模特图"}
+              </button>
+            </div>
+          </div>
+          {modelBusy ? (
+            <div className="mt-3">
+              <div className="flex items-center justify-between text-xs text-[#8a5a16]">
+                <span>
+                  {modelProgress < 30
+                    ? "生成正面全躯干"
+                    : modelProgress < 55
+                      ? "生成侧身约 35°"
+                      : modelProgress < 85
+                        ? "生成侧身约 65°"
+                        : "合并结果"}
+                </span>
+                <span className="tabular-nums">{modelProgress}%</span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#f3e2bd]">
+                <div
+                  className="h-full rounded-full bg-[#c8912f] transition-all duration-300"
+                  style={{ width: `${modelProgress}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+          {images.length + 3 > 20 ? (
+            <p className="mt-2 text-[11px] text-[#b42318]">
+              当前 {images.length} 张，剩余不足 3 张（单款上限 20 张），删除一些图片后才能继续生成。
+            </p>
+          ) : null}
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {product.image_url ? (
             <div className="overflow-hidden rounded-xl border border-[#d9e2e0] bg-white">
@@ -638,7 +769,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
           ) : null}
 
           {images.map((image, index) => {
-            const label = KIND_LABELS[image.kind] ?? image.filename;
+            const label = imageLabel(image);
             const isGenerated = image.source === "generated" || image.source === "ai";
             return (
               <div

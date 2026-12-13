@@ -18,6 +18,7 @@ main.py `app.include_router(router)`，统一前缀 /api/v1；
 通用：POST /translate、/translate/batch、/uploads
 产品与图片：GET/POST /products/{id}/images、POST /products/{id}/backgrounds/generate、
 POST /products/{id}/image-set/generate、/image-set/generate-with-background、
+POST /products/{id}/model-image/generate（实验：全躯干正面/35°/65°）、
 PATCH /products/{id}/images/order、
 GET /products/{id}/long-image.png、GET /products/{id}/images/export
 样衣：POST/GET /products、GET/DELETE /products/{id}、GET /products/{id}/workflow、
@@ -59,6 +60,8 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
   它没有回滚清理逻辑，commit 失败时已写文件会残留（重试会生成新文件名）。
 - image-set/generate-with-background：先让标准套图独立 commit，再单独 commit 背景；
   背景失败只回 warning（HTTP 200），已提交的 5 张标准图不受影响。
+- model-image/generate：先锁样衣行并按 +3 预检 20 张，再顺序生成/裁切 3 张；
+  单张失败只写 warning，成功几张落盘几张；三张全失败才 502，已有套图不动。
 - 删除类先 commit 再删文件（数据库为准）；批量生成用独立 Session，主请求只汇总结果。
 
 【分页/排序】列表用固定上限（50/20/100/200）而非游标分页，演示场景足够；
@@ -74,6 +77,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
@@ -87,7 +91,6 @@ from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
 from app.models import Annotation, Generation, Product, ProductImage, User
-from app.services.image_edit import ImageEditError, build_prompt, generate_background
 from app.schemas import (
     ActiveGenerationUpdate,
     AnnotationOut,
@@ -114,6 +117,9 @@ from app.schemas import (
     ImageSetRequest,
     ImageSetWithBackgroundOut,
     ImageSetWithBackgroundRequest,
+    ModelDetailPolicy,
+    ModelImageOut,
+    ModelImageRequest,
     ProductCreate,
     ProductImageOut,
     ProductOut,
@@ -144,11 +150,19 @@ from app.services.compliance_llm import (
 from app.services.content import build_listing
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
+from app.services.image_edit import (
+    MODEL_SHOTS,
+    ImageEditError,
+    build_prompt,
+    generate_background,
+    generate_model_images,
+)
 from app.services.image_set import build_image_set
 from app.services.llm import CopyGenerationError, suggest_compliance_fix, translate_text
 from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
+from app.services import visual_detail
 from app.services.workflow import (
     build_product_workflow,
     generation_ready_error,
@@ -431,6 +445,51 @@ def _persist_background_image(
     return image
 
 
+def _persist_model_image(
+    db: Session, product_id: str, shot_key: str, data: bytes
+) -> ProductImage:
+    """把一张裁好的全躯干模特图落盘并插入 product_images。
+
+    参数:
+        db: 当前请求的 Session；product_id: 样衣 id；
+        shot_key: front/angle35/angle65，只用于可读文件名；
+        data: 已裁成 3:4 的 PNG 字节。
+    返回:
+        ProductImage，kind=model、source=ai，sort_order 追加在所有图片之后。
+    异常:
+        写盘或 commit 失败向上抛；本函数负责删掉刚写的文件再抛，避免孤儿文件。
+    为什么单独放 models/ 目录:
+        模特图是“实验产物”，与 backgrounds/ 的换背景图分开存放，
+        清理/迁移时可以按目录区分，不会误删正式套图。
+    """
+    directory = Path(settings.storage_dir) / "models" / product_id
+    directory.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}.png"
+    target = directory / filename
+    target.write_bytes(data)
+    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    next_order = max((item.sort_order for item in rows), default=-1) + 1
+    image = ProductImage(
+        id=str(uuid4()),
+        product_id=product_id,
+        image_url=f"/media/models/{product_id}/{filename}",
+        filename=f"ai-model-{shot_key}.png",
+        kind="model",
+        source="ai",
+        sort_order=next_order,
+    )
+    db.add(image)
+    try:
+        db.commit()
+    except Exception:
+        # 数据库没记住这行，磁盘文件也不能留；回滚后删除再抛给上层。
+        db.rollback()
+        target.unlink(missing_ok=True)
+        raise
+    db.refresh(image)
+    return image
+
+
 @router.post(
     "/products/{product_id}/backgrounds/generate",
     response_model=ProductImageOut,
@@ -476,6 +535,204 @@ def generate_product_background(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return _persist_background_image(db, product_id, payload.scene, result)
+
+
+# 实验入口：不并入 5+1 主流程，也不替换真实主图。
+# t20 结论：正面全躯干可靠；35°/65° 侧身能转但角度不可控，需要多采样人工挑；
+# 90°/背面必须补背面参考图，本次不生成。接口强制 review_required=True。
+MODEL_REVIEW_WARNING = (
+    "侧身角度为模型近似值，可能需多生成一次人工挑选；"
+    "背面/90° 需补背面参考图，本次不生成。"
+)
+MODEL_DETAIL_FALLBACK_WARNING = "装饰归属未识别，需人工复核。"
+MODEL_FRONT_DETAIL_WARNING = "正面装饰需人工比对是否保留/是否新增。"
+
+
+def analyze_details_safe(image_url: str | None) -> dict[str, Any]:
+    """
+    路由层的视觉细节识别入口：包一层模块调用，方便测试替换。
+
+    参数：image_url —— 主图路径/URL。
+    返回：visual_detail.analyze_details_safe 的 dict（失败时 fallback=True）。
+    为什么包一层：单测可以 patch app.routes.analyze_details_safe，
+    也可以在 visual_detail 模块内 patch analyze_details，两种方式都生效。
+    """
+    return visual_detail.analyze_details_safe(image_url)
+
+
+def _detail_policy_summary(analysis: dict[str, Any]) -> ModelDetailPolicy:
+    """
+    把视觉识别的完整结果压缩成响应里的 detail_policy 摘要。
+
+    参数：analysis —— analyze_details_safe 的返回（可能是 fallback）。
+    返回：ModelDetailPolicy，只保留布尔开关、背面类型 key、置信度。
+    回退：字段缺失/类型异常按空值处理，保证生图响应不被识别结果拖垮。
+    """
+    back_only_types = sorted(
+        {
+            str(item.get("type"))
+            for item in analysis.get("back_only_details") or []
+            if isinstance(item, dict) and item.get("type")
+        }
+    )
+    return ModelDetailPolicy(
+        has_front_decoration=bool(analysis.get("has_front_decoration")),
+        has_front_logo=bool(analysis.get("has_front_logo")),
+        back_only_types=back_only_types,
+        confidence=float(analysis.get("confidence") or 0.0),
+    )
+
+
+def _detail_warning(analysis: dict[str, Any]) -> str:
+    """
+    按识别结果追加人工复核提示；识别失败/低置信/正面有装饰时不能静默。
+
+    参数：analysis —— analyze_details_safe 的返回。
+    返回：str，空串表示无需追加；否则是拼在角度 warning 后面的中文提示。
+    """
+    if analysis.get("fallback"):
+        return MODEL_DETAIL_FALLBACK_WARNING
+    confidence = float(analysis.get("confidence") or 0.0)
+    if analysis.get("has_front_decoration") or confidence < 0.7:
+        return MODEL_FRONT_DETAIL_WARNING
+    return ""
+
+
+@router.post(
+    "/products/{product_id}/model-image/generate",
+    response_model=ModelImageOut,
+    status_code=201,
+)
+def generate_product_model_image(
+    product_id: str,
+    payload: ModelImageRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
+) -> ModelImageOut:
+    """一次生成固定 3 张全躯干“AI 模特图”（正面/约 35°/约 65°）。
+
+    参数:
+        product_id: 样衣 id；
+        payload.generation_id: 可选文案版本，只校验归属，不影响画面；
+        payload.prompt: 可选补充描述（最多 300 字），会拼进三张 prompt。
+        请求体不再声明 scene；旧客户端多传的 scene 会被 Pydantic 忽略。
+
+    原图选择:
+        优先用户上传的真实商品图（source=upload），没有上传行时回退到
+        product.image_url；绝不拿 AI 生成的套图当参考，避免二次生成继续漂移。
+
+    视觉细节:
+        生成前只调用一次 analyze_details_safe(主图路径)，把正面装饰/背面内衬
+        结论同时用于三张 prompt；识别失败走 fallback（旧 prompt + warning），
+        绝不阻断生图。三张复用同一份 analysis，不重复调用视觉模型。
+
+    事务与容量:
+        先对样衣行加锁，按“现有图 + 3”预检 20 张上限，再顺序调用图像模型。
+        每张成功图单独落盘并 commit；单张失败只记 warning，不整批 500。
+        三张全失败才返回 502；失败项不写数据库，已有套图与真实主图都不动。
+
+    异常:
+        400 没有真实主图/剩余容量不足 3 张；404 样衣、指定文案或主图文件不存在；
+        502 三张全部失败（含未配置 Key/超时/裁切失败）。
+        视觉细节识别异常不会出现在这里：analyze_details_safe 内部已降级。
+    """
+    product = db.get(Product, product_id)
+    _assert_product_access(product, user)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+
+    if payload and payload.generation_id:
+        generation = db.get(Generation, payload.generation_id)
+        if not generation or generation.product_id != product_id:
+            raise HTTPException(status_code=404, detail="指定的文案不存在")
+
+    extra_prompt = payload.prompt if payload else None
+
+    # 锁样衣行：容量检查与最终插入之间不能有并发请求插队，否则会一起越过 20 张。
+    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    count = (
+        db.query(func.count(ProductImage.id))
+        .filter(ProductImage.product_id == product_id)
+        .scalar()
+        or 0
+    )
+    # 按 +3 预检而不是“生成几张算几张”：宁可 400，也不让第 1、2 张写进去后
+    # 第 3 张才发现超限，留下半批数据。
+    if count + len(MODEL_SHOTS) > 20:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"套图最多 20 张（含 {len(MODEL_SHOTS)} 张 AI 模特图），"
+                "请先删除一些图片"
+            ),
+        )
+
+    rows = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+    source = next((row for row in rows if row.source == "upload"), None)
+    relative = source.image_url.removeprefix("/media/") if source else None
+    if not relative and product.image_url:
+        relative = product.image_url.removeprefix("/media/")
+    if not relative:
+        raise HTTPException(status_code=400, detail="请先上传真实样衣主图")
+    path = Path(settings.storage_dir) / relative
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="真实样衣主图文件不存在")
+
+    # 细节识别放在容量/主图校验之后、生成之前：只调一次，三张 prompt 复用；
+    # 容量不足或没有主图时不该浪费一次视觉模型调用。
+    try:
+        detail_analysis = analyze_details_safe(str(path))
+    except Exception as exc:  # noqa: BLE001 - 识别是增强，任何异常都不能阻断生图
+        logger.warning("视觉细节识别入口异常，按 fallback 继续生成：%s", exc)
+        detail_analysis = {
+            "front_details": [],
+            "back_only_details": [],
+            "has_front_decoration": False,
+            "has_front_logo": False,
+            "confidence": 0.0,
+            "fallback": True,
+            "fallback_reason": str(exc)[:200],
+        }
+    results = generate_model_images(
+        path.read_bytes(), extra_prompt, detail_analysis=detail_analysis
+    )
+    succeeded = [item for item in results if item.data is not None]
+    failed = [item for item in results if item.error is not None]
+    if not succeeded:
+        # 三张全失败：没有可交付的图，直接 502；写库前失败，不会留下半批行。
+        details = "；".join(
+            f"{item.shot.label}：{item.error}" for item in failed
+        )
+        raise HTTPException(status_code=502, detail=f"AI 模特图生成失败：{details}")
+
+    images = [
+        _persist_model_image(db, product_id, item.shot.key, item.data)
+        for item in succeeded
+        if item.data is not None
+    ]
+    # 角度 warning 始终保留；细节识别失败/正面有装饰/低置信时再追加人工复核。
+    detail_warning = _detail_warning(detail_analysis)
+    warning = f"{MODEL_REVIEW_WARNING}{detail_warning}"
+    if failed:
+        # 部分成功仍返回 201：前端展示成功图，同时用 warning 告知哪张失败。
+        details = "；".join(
+            f"{item.shot.label}：{item.error}" for item in failed
+        )
+        warning = (
+            f"部分 AI 模特图生成失败（{len(failed)}/{len(results)}）：{details}。"
+            f"已返回 {len(images)} 张成功图；{MODEL_REVIEW_WARNING}{detail_warning}"
+        )
+    return ModelImageOut(
+        images=[ProductImageOut.model_validate(image) for image in images],
+        warning=warning,
+        review_required=True,
+        detail_policy=_detail_policy_summary(detail_analysis),
+    )
 
 
 @router.delete("/products/{product_id}/images/{image_id}", status_code=204)
