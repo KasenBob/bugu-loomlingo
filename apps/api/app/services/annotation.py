@@ -38,21 +38,76 @@ ANNOTATION_FIELDS: list[dict[str, Any]] = [
 ]
 FIELD_KEYS = [field["key"] for field in ANNOTATION_FIELDS]
 
+# 女裤字段：8 项结构与文胸对齐（都是 1 个品类 + 7 个事实/卖点），
+# 但部位/工艺含义完全不同。单独一份定义，避免把 cup/strap/lace
+# 这类文胸字段带进女裤的识别、确认、标注和文案。
+WOMEN_PANTY_FIELDS: list[dict[str, Any]] = [
+    {"key": "category", "label": "品类", "options": ["女裤", "其他"]},
+    {"key": "waist_type", "label": "腰型", "options": ["高腰", "中腰", "低腰", "其他"]},
+    {"key": "fit", "label": "版型", "options": ["三角裤", "平角裤", "丁字裤", "修身", "直筒", "阔腿", "锥形", "其他"]},
+    {"key": "fabric", "label": "面料", "options": ["棉/氨纶", "锦纶/氨纶", "莫代尔", "蕾丝/网纱", "西装面料", "牛仔", "其他"]},
+    {"key": "craft", "label": "工艺", "options": ["无痕裁剪", "包边", "压线", "蕾丝拼接", "口袋", "其他"]},
+    {"key": "style", "label": "风格", "options": ["通勤", "休闲", "运动", "度假", "其他"]},
+    {"key": "gusset", "label": "内裆", "options": ["纯棉裆", "棉裆", "网眼裆", "无痕裆", "其他"]},
+    {"key": "selling_points", "label": "卖点", "options": ["不勒", "透气", "无痕", "垂感", "舒适", "百搭"]},
+]
+
+# 品类 → 字段集。未知/空值一律按文胸处理，兼容未迁移的老数据。
+FIELDS_BY_GARMENT: dict[str, list[dict[str, Any]]] = {
+    "bra": ANNOTATION_FIELDS,
+    "women_panty": WOMEN_PANTY_FIELDS,
+}
+
+
+def fields_for(garment_type: str | None) -> list[dict[str, Any]]:
+    """按品类返回字段定义；未知品类回退文胸。
+
+    参数:
+        garment_type: ``products.garment_type``，可为 None（老数据）。
+    返回:
+        list[dict]：含 key/label/options 的字段定义。
+    """
+    return FIELDS_BY_GARMENT.get(garment_type or "bra", ANNOTATION_FIELDS)
+
+
+# 女裤文案禁用词：识别/人工误填的文胸词一旦进入 title/bullets 就会
+# 让平台判错类目，所以内容服务在模型返回后用它做最后一道拦截。
+BRA_TERMS = (
+    "文胸", "内衣", "杯型", "罩杯", "肩带", "聚拢", "无钢圈", "钢圈",
+    "下胸围", "上胸围", "bra", "cup", "underwire", "push-up", "strap", "bust",
+)
+
+
+def contains_bra_terms(text: str) -> bool:
+    """判断文本是否含文胸专属词（大小写不敏感）。
+
+    参数:
+        text: 待检查文案。
+    返回:
+        bool：命中任一 ``BRA_TERMS`` 即 True。
+    """
+    lowered = text.lower()
+    return any(term.lower() in lowered for term in BRA_TERMS)
+
 
 # 只保留 8 个已知字段、去掉首尾空白、丢弃空值：
 # 存库前先干净，进度计算和"是否可提交"才可信。
-def normalize_labels(labels: dict[str, str] | None) -> dict[str, str]:
+def normalize_labels(
+    labels: dict[str, str] | None, garment_type: str = "bra"
+) -> dict[str, str]:
     """
-    把用户提交的标注清洗成 8 个已知字段。
+    把用户提交的标注清洗成对应品类的 8 个已知字段。
 
-    参数：labels —— {key: value} 原始输入，可为 None。
-    返回：dict，仅保留 FIELD_KEYS 中的键，值去首尾空白，空值丢弃。
+    参数：labels —— {key: value} 原始输入，可为 None；
+          garment_type —— bra/women_panty，决定保留哪些 key。
+    返回：dict，仅保留该品类字段，值去首尾空白，空值丢弃。
     回退：不抛异常，未知键直接忽略（防止旧前端多传字段）。
     流程：第2步 属性确认（存库前统一清洗）。
     """
     source = labels or {}
     result: dict[str, str] = {}
-    for key in FIELD_KEYS:
+    keys = [field["key"] for field in fields_for(garment_type)]
+    for key in keys:
         value = source.get(key)
         if isinstance(value, str):
             value = value.strip()
@@ -63,32 +118,38 @@ def normalize_labels(labels: dict[str, str] | None) -> dict[str, str]:
 
 # 已填字段数（0~8），前端进度条直接用；
 # 基于归一化结果计算，所以"填了空格"不算完成。
-def progress(labels: dict[str, str] | None) -> int:
+def progress(labels: dict[str, str] | None, garment_type: str = "bra") -> int:
     """
     已填字段数，前端进度条直接用。
 
-    参数：labels —— 标注输入。
+    参数：labels —— 标注输入；garment_type —— 决定字段集。
     返回：int，0~8。
     回退：基于 normalize_labels 计算，填了空格不算完成。
     流程：第2步 属性确认。
     """
-    normalized = normalize_labels(labels)
-    return sum(1 for key in FIELD_KEYS if normalized.get(key))
+    normalized = normalize_labels(labels, garment_type)
+    return sum(1 for field in fields_for(garment_type) if normalized.get(field["key"]))
 
 
 # 返回缺失字段的中文标签（如 ["杯型", "面料"]）而不是 key，
 # 路由层可以直接拼成用户能读的报错，不用再查一次映射。
-def validate_for_submit(labels: dict[str, str] | None) -> list[str]:
+def validate_for_submit(
+    labels: dict[str, str] | None, garment_type: str = "bra"
+) -> list[str]:
     """
     检查是否 8 个字段都填了，返回缺失项的中文标签。
 
-    参数：labels —— 标注输入。
+    参数：labels —— 标注输入；garment_type —— 决定字段集。
     返回：list[str]，如 ["杯型", "面料"]；全部填齐返回 []。
     回退：不抛异常，路由层直接把标签拼进 422 提示。
     流程：第2步 属性确认（提交前校验）。
     """
-    normalized = normalize_labels(labels)
-    return [field["label"] for field in ANNOTATION_FIELDS if not normalized.get(field["key"])]
+    normalized = normalize_labels(labels, garment_type)
+    return [
+        field["label"]
+        for field in fields_for(garment_type)
+        if not normalized.get(field["key"])
+    ]
 
 
 # 语义化权限异常：路由层捕获后返回 403 中文提示，
@@ -140,7 +201,7 @@ def upsert_annotation(
         raise AnnotationPermissionError("只能修改自己标注的样本")
 
     annotation.labeler = annotation.labeler or user.display_name
-    annotation.labels = normalize_labels(labels)
+    annotation.labels = normalize_labels(labels, product.garment_type)
     annotation.notes = notes
     db.commit()
     db.refresh(annotation)
@@ -173,6 +234,7 @@ def submitted_jsonl(db: Session) -> str:
             "sku": product.sku,
             "title": product.title,
             "image_url": product.image_url,
+            "garment_type": product.garment_type,
             "labels": annotation.labels,
             "labeler": annotation.labeler,
             "reviewer": annotation.reviewer,

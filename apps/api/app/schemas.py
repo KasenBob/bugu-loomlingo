@@ -26,6 +26,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# 品类枚举：文胸是历史默认值，女裤是新增分支。写成 Literal 让 FastAPI
+# 在进入业务前就把非法值变成 422，也作为前后端契约。
+GarmentType = Literal["bra", "women_panty"]
+
 
 class HealthResponse(BaseModel):
     """健康检查响应：status 为 ok/degraded，version 用于确认部署版本。"""
@@ -53,6 +57,8 @@ class ProductCreate(BaseModel):
     sku: str | None = Field(default=None, max_length=64)
     title: str = Field(default="未命名样衣", min_length=1, max_length=200)
     image_url: str | None = Field(default=None, max_length=500)
+    # 不传时按文胸处理，老前端/老脚本无需改动。
+    garment_type: GarmentType = "bra"
 
 
 class ProductOut(BaseModel):
@@ -69,6 +75,8 @@ class ProductOut(BaseModel):
     image_url: str | None
     status: str
     attributes: dict[str, Any]
+    # 老库行在 ORM 层可能还是 None，响应统一按 bra 兜底。
+    garment_type: GarmentType = "bra"
     owner_id: str | None = None
     active_generation_id: str | None = None
     created_at: datetime
@@ -134,10 +142,17 @@ class ProductImageOut(BaseModel):
 
 
 class SizeChartRow(BaseModel):
-    """尺码表一行：size 必填，其余为各部位尺寸文本（允许空字符串，表示该部位不展示）。"""
+    """尺码表一行：size 必填，部位列按品类二选一。
+
+    文胸用 underbust/bust，女裤用 waist/hip；四个列都声明为可选，
+    是为了让同一个请求模型兼容两种品类。真正的“必须哪两列”由路由按
+    product.garment_type 校验并规范化，避免把无关列写进 attributes。
+    """
     size: str = Field(min_length=1, max_length=20)
-    underbust: str = Field(min_length=1, max_length=40)
-    bust: str = Field(min_length=1, max_length=40)
+    underbust: str | None = Field(default=None, min_length=1, max_length=40)
+    bust: str | None = Field(default=None, min_length=1, max_length=40)
+    waist: str | None = Field(default=None, min_length=1, max_length=40)
+    hip: str | None = Field(default=None, min_length=1, max_length=40)
 
 
 class SizeChartUpdate(BaseModel):
@@ -256,11 +271,12 @@ class ImageSetRequest(BaseModel):
 
 
 class ModelImageRequest(BaseModel):
-    """“全躯干 AI 模特图”实验入口参数。
+    """“AI 模特图”生成参数；构图按商品 garment_type 分支。
 
-    generation_id 只用于校验文案版本归属（可空），不参与画面生成；
-    prompt 是可选补充描述，限 300 字，避免把整段商品文案塞给绘图模型。
-    不再接收 scene：固定生成正面/约 35°/约 65° 三张，避免用户按旧场景选图；
+    文胸生成全躯干三角度；女裤/男裤生成腰胯到大腿中部的下半身三角度
+    （画面无头/脸/颈/肩）。generation_id 只用于校验文案版本归属（可空），
+    不参与画面生成；prompt 是可选补充描述，限 300 字，避免把整段商品文案
+    塞给绘图模型。不再接收 scene：角度固定，避免用户按旧场景选图；
     Pydantic 默认忽略多余字段，旧客户端继续传 scene 不会 422，但服务端不使用。
     """
     generation_id: str | None = None
@@ -280,21 +296,35 @@ class ModelDetailPolicy(BaseModel):
 
 
 class ModelImageOut(BaseModel):
-    """全躯干三角度模特图的响应。
+    """AI 模特图响应；文胸为全躯干，裤装为腰胯/大腿构图。
 
     images 只含本次成功生成的 model 图（可能少于 3 张），按
     正面→约 35°→约 65° 的顺序排列，不含历史上传图/套图；
-    warning 永远非空：成功时提示侧身角度为近似值、背面/90° 需补参考图，
+    warning 永远非空：成功时提示侧身角度为近似值/裤装腰胯构图需人工复核，
     部分失败时追加失败张数与原因；视觉细节识别失败/正面装饰/low confidence
     时再追加人工复核提示；
-    review_required 永远为 True：模杯走线/网布纹理会被重绘，
-    这些图只能当详情页/氛围图，不能替换真实主图；
+    review_required 永远为 True：文胸模杯走线、裤装腰头/裆部/侧缝/logo
+    可能被重绘，这些图只能当详情页/氛围图，不能替换真实主图；
     detail_policy 是本次提示词采用的细节摘要，识别失败时为空默认值。
     """
     images: list[ProductImageOut]
     warning: str
     review_required: bool = True
     detail_policy: ModelDetailPolicy = Field(default_factory=ModelDetailPolicy)
+
+
+class CompositeImageOut(BaseModel):
+    """商品保真合成图的响应。
+
+    image 是本次新落盘的 model/source=ai 行；warning 永远非空：
+    基础提示“实验合成，商品结构需人工复核；高腰/侧拼款可能失真”；
+    applicable=False 表示该款被判定为高腰/侧拼等不适合 2D 合成的版型，
+    仍返回示意结果，但前端必须按“仅供示意”展示，不能当正式主图。
+    """
+    image: ProductImageOut
+    warning: str
+    review_required: bool = True
+    applicable: bool = True
 
 
 class BatchGenerateRequest(BaseModel):

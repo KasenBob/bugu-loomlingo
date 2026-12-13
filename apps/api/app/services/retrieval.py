@@ -35,6 +35,23 @@ FIELDS = (
     "selling_points",
 )
 
+# 女裤的 8 个字段名不同；用文胸字段拼查询串会漏掉腰型/版型/内裆，
+# 检索不到女裤尺码与工艺知识。
+WOMEN_FIELDS = (
+    "category",
+    "waist_type",
+    "fit",
+    "fabric",
+    "craft",
+    "style",
+    "gusset",
+    "selling_points",
+)
+
+# 这两条是文胸专属尺码知识；女裤召回后必须过滤，否则 Sources 会显示
+# “下胸围/罩杯”，合规建议也可能被带偏。
+BRA_ONLY_SIZE_CODES = {"KN-SIZE-003", "KN-SIZE-007"}
+
 
 # 查询串 = 标题 + SKU + 8 个属性值。不额外拼"内衣"这类通用词：
 # 那会让所有商品都召回同一批块，等于没有检索。
@@ -50,7 +67,12 @@ def _product_query(product: Product) -> str:
     parts: list[str] = [product.title, product.sku]
     attributes = product.attributes or {}
     items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
-    for key in FIELDS:
+    fields = (
+        WOMEN_FIELDS
+        if getattr(product, "garment_type", "bra") == "women_panty"
+        else FIELDS
+    )
+    for key in fields:
         item = items.get(key) if isinstance(items, dict) else None
         if not isinstance(item, dict):
             continue
@@ -123,7 +145,10 @@ def retrieve_for_product(
     """
     query = _product_query(product)
     started = time.perf_counter()
-    results = search_knowledge(query, limit=limit, db=db)
+    is_women = getattr(product, "garment_type", "bra") == "women_panty"
+    results = search_knowledge(query, limit=limit + 2 if is_women else limit, db=db)
+    if is_women:
+        results = [item for item in results if item["code"] not in BRA_ONLY_SIZE_CODES][:limit]
     latency_ms = int((time.perf_counter() - started) * 1000)
     return results, {
         "query": query,

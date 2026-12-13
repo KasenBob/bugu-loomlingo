@@ -217,3 +217,74 @@ def test_generate_model_images_falls_back_to_base_prompt(
     for shot, prompt in zip(image_edit.MODEL_SHOTS, prompts, strict=True):
         assert prompt == image_edit.build_model_prompt(shot.angle)
         assert "细节约束" not in prompt
+
+
+def test_women_panty_uses_lower_body_shots_and_prompt() -> None:
+    """女裤模特图：三张腰胯/大腿构图，prompt 明确不要头颈肩。
+
+    为什么单独断言：文胸 prompt 的“双肩/肩带/领口/下摆”如果漏进女裤，
+    模型会把裤装拍成上装，或为了露肩带而带上脖子/下巴。
+    """
+    shots = image_edit.model_shots_for("women_panty")
+    assert [shot.key for shot in shots] == ["front", "angle35", "angle65"]
+    assert [shot.label for shot in shots] == ["正面腰胯", "侧身约 35°", "侧身约 65°"]
+    assert all(shot.crop_top == 0 for shot in shots)
+
+    prompt = image_edit.build_model_prompt(0, garment_type="women_panty")
+    assert "腰胯" in prompt and "大腿中部" in prompt
+    assert "腰头" in prompt and "裆部" in prompt and "侧缝" in prompt
+    assert "不要出现头部" in prompt and "脖子" in prompt
+    assert "肩带" not in prompt and "领口" not in prompt
+    assert "别出现脸" not in prompt
+
+
+def test_men_panty_prompt_reserves_male_model_wording() -> None:
+    """男裤复用下半身配方，但模特称谓切男模；本轮不要求跑通。"""
+    prompt = image_edit.build_model_prompt(35, garment_type="men_panty")
+    assert "男模" in prompt
+    assert "腰胯" in prompt and "大腿中部" in prompt
+
+
+def test_compose_model_image_returns_three_by_four_png() -> None:
+    """纯 Pillow 合成：黑底商品贴到灰底模特图，仍输出 3:4 PNG。
+
+    用几何图形而不是真实照片，避免测试依赖 evidence 文件；真实 4733/4734
+    的观感结论在 docs/女裤-商品保真合成接入.md 中记录。
+    """
+    source = Image.new("RGB", (1200, 1200), "white")
+    ImageDraw.Draw(source).rectangle((250, 300, 950, 900), fill=(20, 20, 20))
+    base = Image.new("RGB", (768, 1024), (210, 210, 210))
+    ImageDraw.Draw(base).polygon(
+        [(230, 330), (538, 330), (560, 760), (208, 760)], fill=(20, 20, 20)
+    )
+
+    data = image_edit.compose_model_image(_encoded(source), _encoded(base))
+
+    assert data.startswith(b"\x89PNG")
+    with Image.open(BytesIO(data)) as output:
+        assert output.size == (768, 1024)
+
+
+def test_main_row_band_drops_thin_top_and_bottom_tails() -> None:
+    """窄的顶部挂绳/底部阴影行不能进入主行带，否则会被拉成翅膀/垂片。"""
+    rows = {y: (100, 400) for y in range(50, 150)}
+    rows[0] = (290, 310)   # 顶部细挂绳
+    rows[200] = (290, 310)  # 底部细阴影
+
+    band = image_edit._main_row_band(rows, ratio=0.2)
+
+    assert min(band) == 50 and max(band) == 149
+    assert all(left == 100 and right == 400 for left, right in band.values())
+
+
+def test_rows_of_main_run_ignores_detached_side_string() -> None:
+    """底图腰侧挂绳是独立窄 run，不能算进腰头左右端点。"""
+    mask = Image.new("L", (200, 200), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle((40, 50, 160, 150), fill=255)
+    draw.rectangle((5, 50, 8, 150), fill=255)  # 左侧独立细挂绳
+
+    rows = image_edit._rows_of_main_run(mask, (0, 0, 200, 200))
+
+    assert rows
+    assert all(left >= 35 for left, _right in rows.values())

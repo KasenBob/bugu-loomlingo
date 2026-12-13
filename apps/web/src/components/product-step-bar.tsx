@@ -14,7 +14,7 @@
  *     否则会出现“明明能点却是灰色”的短暂错位。
  */
 
-import type { WorkflowStep } from "@/lib/api";
+import { garmentLabel, type GarmentType, type WorkflowStep } from "@/lib/api";
 
 /**
  * 六步进度条的 props。
@@ -27,6 +27,8 @@ type Props = {
   steps: WorkflowStep[];
   activeStep: number;
   maxStep: number;
+  /** 品类标签；不传时按文胸显示，老页面无需同步改调用。 */
+  garmentType?: GarmentType;
   onSelect: (step: number) => void;
 };
 
@@ -42,12 +44,21 @@ const STATUS_LABEL: Record<string, string> = {
  * 步骤状态完全来自后端 steps；点击某步只是“请求跳转”，
  * 真正能否进入由父页面按 maxStep 与 workflow 再判断。
  */
-export function ProductStepBar({ steps, activeStep, maxStep, onSelect }: Props) {
+export function ProductStepBar({
+  steps,
+  activeStep,
+  maxStep,
+  garmentType = "bra",
+  onSelect,
+}: Props) {
   return (
     <div className="rounded-2xl border border-[#e1e9e6] bg-white px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] font-semibold tracking-[0.18em] text-[#c8912f]">
+        <p className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.18em] text-[#c8912f]">
           样衣流程
+          <span className="rounded-full border border-[#d9c9a3] bg-[#fbf7ec] px-2 py-0.5 text-[9px] font-medium tracking-normal text-[#8a5a16]">
+            {garmentLabel(garmentType)}
+          </span>
         </p>
         <p className="text-[11px] text-[#8a9a9a]">
           第 {activeStep} 步 / 共 {steps.length} 步

@@ -19,6 +19,7 @@ main.py `app.include_router(router)`，统一前缀 /api/v1；
 产品与图片：GET/POST /products/{id}/images、POST /products/{id}/backgrounds/generate、
 POST /products/{id}/image-set/generate、
 POST /products/{id}/model-image/generate（实验：全躯干正面/35°/65°）、
+POST /products/{id}/model-image/composite（实验：女裤真实平铺+AI 底图保真合成）、
 PATCH /products/{id}/images/order、
 GET /products/{id}/long-image.png、GET /products/{id}/images/export
 样衣：POST/GET /products、GET/DELETE /products/{id}、GET /products/{id}/workflow、
@@ -60,6 +61,8 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
   它没有回滚清理逻辑，commit 失败时已写文件会残留（重试会生成新文件名）。
 - model-image/generate：先锁样衣行并按 +3 预检 20 张，再顺序生成/裁切 3 张；
   单张失败只写 warning，成功几张落盘几张；三张全失败才 502，已有套图不动。
+- model-image/composite：先锁样衣行按 +1 预检 20 张，纯 Pillow 合成成功后才
+  落盘 + commit；合成失败 502 不写库，已有套图/长图链路都不受影响。
 - 删除类先 commit 再删文件（数据库为准）；批量生成用独立 Session，主请求只汇总结果。
 
 【分页/排序】列表用固定上限（50/20/100/200）而非游标分页，演示场景足够；
@@ -70,7 +73,6 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from io import BytesIO
@@ -79,6 +81,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse
 from PIL import Image
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -107,6 +110,7 @@ from app.schemas import (
     ComplianceFixSuggestion,
     ComplianceFixSuggestionRequest,
     ComplianceOut,
+    CompositeImageOut,
     ContentUpdate,
     ExportRequest,
     GenerateRequest,
@@ -128,8 +132,8 @@ from app.schemas import (
     UploadOut,
 )
 from app.services.annotation import (
-    ANNOTATION_FIELDS,
     AnnotationPermissionError,
+    fields_for,
     normalize_labels,
     progress,
     submitted_jsonl,
@@ -138,27 +142,32 @@ from app.services.annotation import (
 )
 from app.services.compliance_llm import (
     RULE_SPECS,
-    RULES_VERSION,
     assess_compliance,
     assess_single,
     score_checks,
 )
-from app.services.content import build_listing
+from app.services.content import (
+    DEFAULT_SIZE_CHART,
+    DEFAULT_WOMEN_SIZE_CHART,
+    build_listing,
+)
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
 from app.services.image_edit import (
-    MODEL_SHOTS,
+    CompositeImageError,
     ImageEditError,
     build_prompt,
+    compose_model_image,
     generate_background,
     generate_model_images,
+    model_shots_for,
 )
 from app.services.image_set import build_image_set
 from app.services.llm import CopyGenerationError, suggest_compliance_fix, translate_text
 from app.services.long_image import build_ordered_long_image
 from app.services.recognition import recognize
-from app.services.retrieval import retrieve_for_product, search_knowledge
 from app.services import visual_detail
+from app.services.retrieval import retrieve_for_product, search_knowledge
 from app.services.workflow import (
     build_product_workflow,
     generation_ready_error,
@@ -166,6 +175,47 @@ from app.services.workflow import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _size_chart_columns(garment_type: str) -> tuple[str, str]:
+    """返回该品类尺码表需要的两个量体列：女裤腰围/臀围，其余文胸。"""
+    return ("waist", "hip") if garment_type == "women_panty" else ("underbust", "bust")
+
+
+def _has_complete_size_chart(product: Product) -> bool:
+    """判断 Product.attributes 里是否已有至少一行完整尺码表。
+
+    只要求“尺码 + 当前品类两列”齐全；半张表（如只有尺码没腰围）视为没有，
+    由调用方补默认表，避免生成内容时悄悄回落默认值造成前后不一致。
+    """
+    attrs = product.attributes if isinstance(product.attributes, dict) else {}
+    rows = attrs.get("size_chart")
+    if not isinstance(rows, list):
+        return False
+    keys = ("size", *_size_chart_columns(getattr(product, "garment_type", "bra")))
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if all(str(row.get(key, "")).strip() for key in keys):
+            return True
+    return False
+
+
+def _ensure_size_chart(product: Product) -> bool:
+    """没有合法尺码表时写入该品类默认表；已有用户数据绝不覆盖。
+
+    返回是否写入了默认表，调用方负责 commit。确认属性与生成内容前都调用，
+    保证“第 2 步看到的表 / 生成内容 / 长图 / CSV”读的是同一份持久化数据。
+    """
+    if _has_complete_size_chart(product):
+        return False
+    garment_type = getattr(product, "garment_type", "bra")
+    default = DEFAULT_WOMEN_SIZE_CHART if garment_type == "women_panty" else DEFAULT_SIZE_CHART
+    attrs = dict(product.attributes or {})
+    attrs["size_chart"] = [dict(row) for row in default]
+    product.attributes = attrs
+    return True
+
 
 router = APIRouter(prefix="/api/v1")
 settings = get_settings()
@@ -536,6 +586,10 @@ MODEL_REVIEW_WARNING = (
     "侧身角度为模型近似值，可能需多生成一次人工挑选；"
     "背面/90° 需补背面参考图，本次不生成。"
 )
+MODEL_LOWER_REVIEW_WARNING = (
+    "裤装为腰胯/大腿中部构图（画面无头/脸/颈/肩），"
+    "请人工复核腰头、裆部、侧缝、花边/logo 是否保留、是否被重绘。"
+)
 MODEL_DETAIL_FALLBACK_WARNING = "装饰归属未识别，需人工复核。"
 MODEL_FRONT_DETAIL_WARNING = "正面装饰需人工比对是否保留/是否新增。"
 
@@ -590,6 +644,38 @@ def _detail_warning(analysis: dict[str, Any]) -> str:
     return ""
 
 
+def _composite_warning(product: Product) -> tuple[str, bool]:
+    """判断女裤是否属于“高腰/侧拼”等 2D 合成高风险版型。
+
+    参数：product —— 已确认归属的样衣。
+    返回：(warning, applicable)；
+        applicable=False 表示暂不支持合成，路由直接返回 422，不生成、不写库、不占容量。
+    为什么从标题+属性一起判断：
+        老数据/手工建款不一定填齐 attributes.items，标题里常直接写“高腰”；
+        两侧都看，避免漏标后静默把失真图当正式图。
+    """
+    attributes = product.attributes if isinstance(product.attributes, dict) else {}
+    items = attributes.get("items")
+    values = items.values() if isinstance(items, dict) else []
+    evidence = " ".join(
+        [product.title or "", *(str(value) for value in values if value)]
+    )
+    risky = any(
+        term in evidence for term in ("高腰", "侧拼", "拼接", "塑形", "收腹", "束腰")
+    )
+    if risky:
+        message = (
+            "该款可能不适用合成（高腰/侧拼等版型），仅供示意；"
+            "实验合成，商品结构需人工复核，不能替换真实主图。"
+        )
+        return message, False
+    message = (
+        "实验合成，商品结构需人工复核；高腰/侧拼款可能失真，"
+        "只能作为详情页/氛围图，不能替换真实主图。"
+    )
+    return message, True
+
+
 @router.post(
     "/products/{product_id}/model-image/generate",
     response_model=ModelImageOut,
@@ -601,7 +687,10 @@ def generate_product_model_image(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> ModelImageOut:
-    """一次生成固定 3 张全躯干“AI 模特图”（正面/约 35°/约 65°）。
+    """一次生成固定 3 张“AI 模特图”（正面/约 35°/约 65°）。
+
+    文胸为全躯干构图；女裤/男裤为腰胯到大腿中部的下半身构图，
+    画面内不出现头/脸/颈/肩。品类由 product.garment_type 决定。
 
     参数:
         product_id: 样衣 id；
@@ -650,11 +739,12 @@ def generate_product_model_image(
     )
     # 按 +3 预检而不是“生成几张算几张”：宁可 400，也不让第 1、2 张写进去后
     # 第 3 张才发现超限，留下半批数据。
-    if count + len(MODEL_SHOTS) > 20:
+    shots = model_shots_for(product.garment_type)
+    if count + len(shots) > 20:
         raise HTTPException(
             status_code=400,
             detail=(
-                f"套图最多 20 张（含 {len(MODEL_SHOTS)} 张 AI 模特图），"
+                f"套图最多 20 张（含 {len(shots)} 张 AI 模特图），"
                 "请先删除一些图片"
             ),
         )
@@ -691,7 +781,10 @@ def generate_product_model_image(
             "fallback_reason": str(exc)[:200],
         }
     results = generate_model_images(
-        path.read_bytes(), extra_prompt, detail_analysis=detail_analysis
+        path.read_bytes(),
+        extra_prompt,
+        detail_analysis=detail_analysis,
+        garment_type=product.garment_type,
     )
     succeeded = [item for item in results if item.data is not None]
     failed = [item for item in results if item.error is not None]
@@ -709,7 +802,12 @@ def generate_product_model_image(
     ]
     # 角度 warning 始终保留；细节识别失败/正面有装饰/低置信时再追加人工复核。
     detail_warning = _detail_warning(detail_analysis)
-    warning = f"{MODEL_REVIEW_WARNING}{detail_warning}"
+    base_warning = (
+        MODEL_LOWER_REVIEW_WARNING
+        if product.garment_type in {"women_panty", "men_panty"}
+        else MODEL_REVIEW_WARNING
+    )
+    warning = f"{base_warning}{detail_warning}"
     if failed:
         # 部分成功仍返回 201：前端展示成功图，同时用 warning 告知哪张失败。
         details = "；".join(
@@ -717,13 +815,156 @@ def generate_product_model_image(
         )
         warning = (
             f"部分 AI 模特图生成失败（{len(failed)}/{len(results)}）：{details}。"
-            f"已返回 {len(images)} 张成功图；{MODEL_REVIEW_WARNING}{detail_warning}"
+            f"已返回 {len(images)} 张成功图；{base_warning}{detail_warning}"
         )
     return ModelImageOut(
         images=[ProductImageOut.model_validate(image) for image in images],
         warning=warning,
         review_required=True,
         detail_policy=_detail_policy_summary(detail_analysis),
+    )
+
+
+@router.post(
+    "/products/{product_id}/model-image/composite",
+    response_model=CompositeImageOut,
+    status_code=201,
+)
+def composite_product_model_image(
+    product_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
+) -> CompositeImageOut | JSONResponse:
+    """把真实平铺商品合成到 AI 正面模特底图上（实验性，仅女裤）。
+
+    与 model-image/generate 的区别：
+        不走图像大模型重新画商品，而是把用户上传的真实平铺图抠出来，
+        按 AI 底图的穿着区域做圆柱投影后贴回去；商品纹理/颜色/结构更保真，
+        但 2D 贴图无法还原高腰/侧拼的立体包裹，只能当实验示意。
+
+    参数:
+        product_id: 样衣 id；请求体为空，不需要 prompt/generation_id。
+
+    底图/商品源:
+        底图必须已有一张 kind=model、source=ai、文件名含 front 的正面图；
+        商品源优先 source=upload 的真实平铺图，没有时回退 product.image_url。
+        两者都只读文件，不会拿 AI 套图当商品源。
+
+    事务与容量:
+        先锁样衣行，按“现有图 + 1”预检 20 张；合成成功后才落盘并 commit。
+        合成失败/文件缺失在写库前返回，不会留下半张记录或孤儿文件。
+
+    返回:
+        CompositeImageOut：image 为 kind=model/source=ai 的新行；
+        warning 永远非空；applicable=False 表示高腰/侧拼等高风险版型。
+
+    异常:
+        400 非女裤、容量不足、没有真实平铺图/正面底图；
+        404 样衣或底图文件不存在；502 抠图/定位/变换失败（中文原因）。
+    """
+    product = db.get(Product, product_id)
+    _assert_product_access(product, user)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    if product.garment_type != "women_panty":
+        raise HTTPException(
+            status_code=400,
+            detail="商品保真合成目前只支持女裤（women_panty）",
+        )
+
+    # 高腰/侧拼等复杂版型不做“失败图落库”：2D 贴图无法还原立体包裹，
+    # 生成出来只会是一块腰腹/大腿贴片。这里在锁行、容量、读文件、合成之前
+    # 直接 422 早退，保证不写 ProductImage、不占 20 张容量、不产生孤儿文件。
+    warning, applicable = _composite_warning(product)
+    if not applicable:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": (
+                    "该款为高腰/侧拼等复杂版型，暂不支持保真合成；"
+                    "请使用 AI 下半身模特或真实模特图。"
+                ),
+                "applicable": False,
+                "code": "composite_unsupported",
+            },
+        )
+
+    # 锁样衣行：容量判断和最终插入必须串行，否则并发请求会一起越过 20 张。
+    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    count = (
+        db.query(func.count(ProductImage.id))
+        .filter(ProductImage.product_id == product_id)
+        .scalar()
+        or 0
+    )
+    if count + 1 > 20:
+        raise HTTPException(
+            status_code=400,
+            detail="套图最多 20 张（含 1 张合成图），请先删除一些图片",
+        )
+
+    rows = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+    # 取最新一张正面 AI 底图；侧身图不能当合成底图，否则贴图区域会错位。
+    base_row = next(
+        (
+            row
+            for row in reversed(rows)
+            if row.kind == "model"
+            and row.source == "ai"
+            and "front" in (row.filename or "")
+        ),
+        None,
+    )
+    if not base_row:
+        raise HTTPException(
+            status_code=400,
+            detail="请先生成一张正面 AI 模特图，再使用商品保真合成",
+        )
+    base_path = Path(settings.storage_dir) / base_row.image_url.removeprefix("/media/")
+    if not base_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="AI 正面底图文件不存在，请重新生成模特图",
+        )
+
+    source_row = next((row for row in rows if row.source == "upload"), None)
+    relative = source_row.image_url.removeprefix("/media/") if source_row else None
+    if not relative and product.image_url:
+        relative = product.image_url.removeprefix("/media/")
+    if not relative:
+        raise HTTPException(status_code=400, detail="请先上传真实平铺商品图")
+    source_path = Path(settings.storage_dir) / relative
+    if not source_path.is_file():
+        raise HTTPException(status_code=404, detail="真实平铺商品图文件不存在")
+
+    try:
+        data = compose_model_image(source_path.read_bytes(), base_path.read_bytes())
+    except CompositeImageError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:  # 合成失败统一给可读 502，不泄堆栈
+        logger.exception("商品保真合成失败")
+        raise HTTPException(
+            status_code=502,
+            detail="商品保真合成失败，请换一张纯色底正面平铺图或重新生成底图",
+        ) from exc
+
+    try:
+        image = _persist_model_image(db, product_id, "composite", data)
+    except Exception as exc:  # 落盘/commit 失败对前端仍是可读 502
+        logger.exception("商品保真合成图保存失败")
+        raise HTTPException(
+            status_code=502, detail="合成图保存失败，请稍后重试"
+        ) from exc
+    return CompositeImageOut(
+        image=ProductImageOut.model_validate(image),
+        warning=warning,
+        review_required=True,
+        applicable=applicable,
     )
 
 
@@ -1008,6 +1249,7 @@ def create_product(
         title=payload.title,
         image_url=payload.image_url,
         attributes={},
+        garment_type=payload.garment_type,
         status="draft",
         owner_id=user.id if user.role == "user" else None,
     )
@@ -1121,7 +1363,7 @@ def update_product_attribute(
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
-    allowed = {field["key"] for field in ANNOTATION_FIELDS}
+    allowed = {field["key"] for field in fields_for(product.garment_type)}
     if payload.key not in allowed:
         raise HTTPException(status_code=400, detail="不支持的属性字段")
     if payload.value is None and not payload.confirm:
@@ -1183,8 +1425,38 @@ def update_size_chart(
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
+    # 只存当前品类真正需要的两列，避免文胸商品里混入 waist/hip 或反之。
+    # 客户端把四种列都传上来时，明确报 422 而不是静默丢弃，
+    # 否则前端会以为“传了但没生效”。
+    if product.garment_type == "women_panty":
+        needed = ("waist", "hip")
+        extra = ("underbust", "bust")
+    else:
+        needed = ("underbust", "bust")
+        extra = ("waist", "hip")
+    rows: list[dict[str, str]] = []
+    for row in payload.rows:
+        data = row.model_dump()
+        if any(data.get(key) for key in extra):
+            raise HTTPException(
+                status_code=422,
+                detail=f"当前品类尺码表不支持 {extra[0]}/{extra[1]} 列",
+            )
+        missing = [key for key in needed if not (data.get(key) or "").strip()]
+        if missing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"尺码行缺少 {missing[0]}（{needed[0]}/{needed[1]} 必填）",
+            )
+        rows.append(
+            {
+                "size": data["size"].strip(),
+                needed[0]: data[needed[0]].strip(),
+                needed[1]: data[needed[1]].strip(),
+            }
+        )
     attrs = dict(product.attributes or {})
-    attrs["size_chart"] = [row.model_dump() for row in payload.rows]
+    attrs["size_chart"] = rows
     product.attributes = attrs
     db.commit()
     db.refresh(product)
@@ -1210,7 +1482,7 @@ def confirm_product_attributes(
 
     attrs = product.attributes or {}
     items = attrs.get("items", {}) if isinstance(attrs, dict) else {}
-    required = [field["key"] for field in ANNOTATION_FIELDS]
+    required = [field["key"] for field in fields_for(product.garment_type)]
     missing = [key for key in required if key not in items]
     if missing:
         raise HTTPException(
@@ -1228,6 +1500,7 @@ def confirm_product_attributes(
             detail=f"还有 {len(pending)} 个低置信度属性待确认",
         )
 
+    _ensure_size_chart(product)
     product.status = "confirmed"
     db.commit()
     db.refresh(product)
@@ -1294,7 +1567,7 @@ def recognize_product(
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
-    product.attributes = recognize(product.image_url)
+    product.attributes = recognize(product.image_url, product.garment_type)
     product.status = "recognized"
     db.commit()
     db.refresh(product)
@@ -1319,6 +1592,9 @@ def _create_generation(
     reason = generation_ready_error(product)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
+    # 老商品/绕过前端的脚本可能没有 size_chart；生成前补默认表并落库，
+    # 避免 content 回退默认值、而第 2 步展示另一套数字。
+    _ensure_size_chart(product)
     attributes = product.attributes or {}
     if not isinstance(attributes, dict) or "items" not in attributes:
         raise HTTPException(status_code=409, detail="请先完成识别，再生成内容")
@@ -1846,9 +2122,15 @@ def knowledge_search(q: str, limit: int = 4, db: Session = Depends(get_db)) -> d
 
 # ==================== 标注 / 复核 ====================
 @router.get("/annotations/fields")
-def annotation_fields(_: User = Depends(get_current_user)) -> dict:
-    """返回标注字段定义（前端动态渲染表单，登录即可读）。"""
-    return {"fields": ANNOTATION_FIELDS}
+def annotation_fields(
+    garment_type: str = "bra",
+    _: User = Depends(get_current_user),
+) -> dict:
+    """返回标注字段定义（前端动态渲染表单，登录即可读）。
+
+    garment_type 决定返回文胸还是女裤字段；不传默认 bra，保持旧前端行为。
+    """
+    return {"fields": fields_for(garment_type)}
 
 
 @router.get("/annotations/stats", response_model=AnnotationStats)
@@ -1935,7 +2217,9 @@ def annotation_queue(
                 "annotation": AnnotationOut.model_validate(annotation)
                 if annotation
                 else None,
-                "progress": progress(annotation.labels) if annotation else 0,
+                "progress": progress(annotation.labels, product.garment_type)
+                if annotation
+                else 0,
             }
         )
     return items
@@ -1997,7 +2281,9 @@ def get_annotation(
     return {
         "product": ProductOut.model_validate(product),
         "annotation": AnnotationOut.model_validate(annotation) if annotation else None,
-        "progress": progress(annotation.labels) if annotation else 0,
+        "progress": progress(annotation.labels, product.garment_type)
+        if annotation
+        else 0,
     }
 
 
@@ -2076,7 +2362,7 @@ def submit_annotation(
         if annotation.status in {"submitted", "reviewed"}:
             raise HTTPException(status_code=409, detail="该样本已提交，无需重复提交")
         if payload.labels:
-            annotation.labels = normalize_labels(payload.labels)
+            annotation.labels = normalize_labels(payload.labels, product.garment_type)
         if payload.notes is not None:
             annotation.notes = payload.notes
         if annotation.labeler_id is None:
@@ -2088,14 +2374,14 @@ def submit_annotation(
         annotation = Annotation(
             id=str(uuid4()),
             product_id=product.id,
-            labels=normalize_labels(payload.labels),
+            labels=normalize_labels(payload.labels, product.garment_type),
             notes=payload.notes,
             labeler=user.display_name,
             labeler_id=user.id,
         )
         db.add(annotation)
 
-    missing = validate_for_submit(annotation.labels)
+    missing = validate_for_submit(annotation.labels, product.garment_type)
     if missing:
         db.rollback()
         raise HTTPException(
@@ -2103,7 +2389,7 @@ def submit_annotation(
             detail=f"还有 {len(missing)} 项未标注：{'、'.join(missing)}",
         )
 
-    annotation.labels = normalize_labels(annotation.labels)
+    annotation.labels = normalize_labels(annotation.labels, product.garment_type)
     annotation.status = "submitted"
     annotation.reviewer = None
     annotation.reviewer_id = None

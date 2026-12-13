@@ -72,14 +72,54 @@ export type AttributeValue = {
 };
 
 /**
- * 尺码表的一行（内部统一用下胸围/胸围表示，展示时再补单位）。
- *  * 关键字段：size 尺码、underbust 下胸围、bust 胸围。
+ * 尺码表的一行。两种品类共用同一个类型，但“必须填哪两列”由页面按
+ * Product.garment_type 决定：
+ * - 文胸（bra）：size/underbust/bust；
+ * - 女裤（women_panty）：size/waist/hip。
+ * 四个部位列都声明为可选，避免为两种品类各建一套类型；
+ * 保存前的必填校验在 recognize-attributes-step 里按品类执行。
  */
 export type SizeChartRow = {
   size: string;
-  underbust: string;
-  bust: string;
+  underbust?: string;
+  bust?: string;
+  waist?: string;
+  hip?: string;
 };
+
+/**
+ * 品类：文胸是历史默认值，女裤是新增分支。
+ * 与后端 GarmentType = Literal["bra", "women_panty"] 一一对应，
+ * 不要写中文值传给接口。
+ */
+export type GarmentType = "bra" | "women_panty";
+
+/** 品类下拉的展示顺序与中文名；新增品类时只改这里。 */
+export const GARMENT_OPTIONS: { value: GarmentType; label: string }[] = [
+  { value: "bra", label: "文胸" },
+  { value: "women_panty", label: "女裤" },
+];
+
+/** 把后端/旧数据可能缺失的 garment_type 兜底成 bra。 */
+export function garmentLabel(value?: GarmentType | string | null): string {
+  return value === "women_panty" ? "女裤" : "文胸";
+}
+
+/**
+ * AI 模特取景形态：文胸看上半身，女裤看下半身腰胯/腿部。
+ * 男裤（men_underwear）本期后端还不支持，但先在这里预留映射，
+ * 后续只需把该品类接进上传/接口，模特文案会自动切到男模。
+ */
+export type ModelPresentation = "upper_body" | "lower_body_women" | "lower_body_men";
+
+/** 按品类决定模特取景；未知品类一律按文胸上半身，避免把女裤文案套到老数据上。 */
+export function modelPresentationFor(
+  value?: GarmentType | string | null,
+): ModelPresentation {
+  if (value === "women_panty") return "lower_body_women";
+  if (value === "men_underwear") return "lower_body_men";
+  return "upper_body";
+}
 
 /**
  * mock=true 表示当前是离线/示例模型结果；fallback_reason 说明降级原因，
@@ -106,6 +146,8 @@ export type Product = {
   image_url: string | null;
   status: "draft" | "recognized" | "confirmed" | "annotated" | string;
   attributes: Recognition | Record<string, never>;
+  /** 品类；老数据/老响应没有该字段时页面按 bra 兜底。 */
+  garment_type?: GarmentType;
   active_generation_id?: string | null;
   created_at: string;
 };
@@ -119,11 +161,72 @@ export const ATTRIBUTE_LABELS: Record<string, string> = {
   cup: "杯型",
   strap: "肩带",
   lace: "花边",
+  waist_type: "腰型",
+  fit: "版型",
+  gusset: "裆部",
   fabric: "面料",
   craft: "工艺",
   style: "风格",
   selling_points: "卖点",
 };
+
+/** 单个属性的定义：key 用于接口，label/options 用于表单展示。 */
+export type AttributeField = {
+  key: string;
+  label: string;
+  options: string[];
+};
+
+/**
+ * 两种品类的 8 个属性字段。这是“后端字段契约”的前端镜像：
+ * - 文胸：品类/杯型/肩带/花边/面料/工艺/风格/卖点；
+ * - 女裤：品类/腰型/版型/面料/工艺/风格/裆部/卖点（没有 cup/strap/lace）。
+ *
+ * 正常情况下字段与候选值应优先用 GET /annotations/fields?garment_type=...
+ * 的返回值；这里的定义用于两处兜底：
+ * 1) 后端还没升级/请求失败时，页面仍能按品类展示正确字段；
+ * 2) 保证展示顺序稳定（后端字段顺序变化不影响页面）。
+ * options 只在后端字段缺失时使用，避免和标注规范长期分叉。
+ */
+export const ATTRIBUTE_FIELDS_BY_GARMENT: Record<GarmentType, AttributeField[]> = {
+  bra: [
+    { key: "category", label: "品类", options: ["文胸", "内裤", "套装", "背心", "其他"] },
+    { key: "cup", label: "杯型", options: ["1/2 杯", "3/4 杯", "全罩杯", "无钢圈", "其他"] },
+    { key: "strap", label: "肩带", options: ["固定", "可拆卸", "交叉", "无肩带", "其他"] },
+    { key: "lace", label: "花边", options: ["无痕冰丝", "蕾丝", "网纱", "光面", "其他"] },
+    { key: "fabric", label: "面料", options: ["锦纶/氨纶", "棉/氨纶", "莫代尔", "蕾丝/网纱", "其他"] },
+    { key: "craft", label: "工艺", options: ["果冻条", "无钢圈", "无感标签", "果冻条+无钢圈", "其他"] },
+    { key: "style", label: "风格", options: ["通勤", "少女", "运动", "性感", "无痕", "其他"] },
+    { key: "selling_points", label: "卖点", options: ["聚拢", "不勒", "透气", "无痕", "防滑", "舒适"] },
+  ],
+  women_panty: [
+    { key: "category", label: "品类", options: ["女裤", "其他"] },
+    { key: "waist_type", label: "腰型", options: ["高腰", "中腰", "低腰", "其他"] },
+    { key: "fit", label: "版型", options: ["修身", "直筒", "阔腿", "锥形", "其他"] },
+    { key: "fabric", label: "面料", options: ["棉/氨纶", "锦纶/氨纶", "莫代尔", "西装面料", "牛仔", "其他"] },
+    { key: "craft", label: "工艺", options: ["无痕裁剪", "包边", "压线", "口袋", "其他"] },
+    { key: "style", label: "风格", options: ["通勤", "休闲", "运动", "度假", "其他"] },
+    { key: "gusset", label: "裆部", options: ["纯棉裆", "网眼裆", "无痕裆", "其他"] },
+    { key: "selling_points", label: "卖点", options: ["不勒", "透气", "无痕", "垂感", "舒适", "百搭"] },
+  ],
+};
+
+/**
+ * 合并“后端下发的字段”和本地兜底定义：
+ * - 字段集合与顺序以本地定义为准（页面布局稳定）；
+ * - label 用本地的中文名（与任务文案一致，如“裆部”）；
+ * - options 优先用后端返回值，后端没下发该字段时才用本地候选。
+ */
+export function resolveAttributeFields(
+  garmentType: GarmentType,
+  remote: AnnotationField[] = [],
+): AttributeField[] {
+  const remoteByKey = new Map(remote.map((field) => [field.key, field]));
+  return ATTRIBUTE_FIELDS_BY_GARMENT[garmentType].map((field) => ({
+    ...field,
+    options: remoteByKey.get(field.key)?.options ?? field.options,
+  }));
+}
 
 // 401 统一广播自定义事件，由 components/auth-required-notice.tsx 监听。
 // 这样 API 层不需要 import React/路由，也不会在登录页重复弹提示。
@@ -213,7 +316,12 @@ export function uploadImage(file: File) {
 /**
  * 创建样衣任务：title 来自文件名，image_url 是 uploadImage 的返回值。
  */
-export function createProduct(input: { title: string; image_url: string }) {
+export function createProduct(input: {
+  title: string;
+  image_url: string;
+  /** 不传时后端按 bra 处理；女裤必须显式传 women_panty。 */
+  garment_type?: GarmentType;
+}) {
   return request<Product>("/api/v1/products", {
     method: "POST",
     body: JSON.stringify(input),
@@ -429,7 +537,8 @@ export type GenerationContent = {
   bullets: string[];
   description: string;
   keywords: string[];
-  size_chart: { size: string; underbust: string; bust: string }[];
+  /** 文胸行是 underbust/bust，女裤行是 waist/hip；不要写死列名。 */
+  size_chart: { size: string; underbust?: string; bust?: string; waist?: string; hip?: string }[];
   fabric: string;
   care: string;
   scores: VariantScores;
@@ -621,6 +730,39 @@ export function generateModelImage(
       method: "POST",
       body: JSON.stringify({ generation_id: generationId, prompt }),
     },
+  );
+}
+
+/**
+ * 商品保真合成响应（实验，仅女裤）：
+ * - image 是本次新落盘的一张 kind=model/source=ai；
+ * - warning 永远非空（含“不能替代真实主图”的复核提示）；
+ * - applicable=false 表示后端判定为高腰/侧拼等 2D 合成高风险版型，
+ *   仍会返回一张示意结果，但页面必须按“仅供示意”展示。
+ */
+export type CompositeModelImage = {
+  image: ProductImage;
+  warning: string;
+  review_required: boolean;
+  applicable: boolean;
+};
+
+/**
+ * 女裤“商品保真合成”（实验入口，和“生成 3 张全躯干模特图”并列的第二入口）。
+ *
+ * 与 model-image/generate 的区别：不走图像大模型重画商品，而是把真实平铺图
+ * 抠出来后按 AI 正面底图的穿着区域做圆柱投影贴回，商品纹理/结构更保真；
+ * 但 2D 贴图无法还原高腰/侧拼的立体包裹，只适合简单平铺正面款。
+ *
+ * 请求体为空：后端会自己找最新一张 kind=model/source=ai 且文件名含 front 的
+ * 正面底图，以及 source=upload 的真实平铺图。因此必须先生成过 3 张模特图。
+ * 失败：400 非女裤/容量不足/缺底图或平铺图，404 文件不存在，502 合成失败；
+ * 均转成 ApiError 由页面展示，后端在写库前失败，不会留下半张记录。
+ */
+export function compositeModelImage(productId: string) {
+  return request<CompositeModelImage>(
+    `/api/v1/products/${productId}/model-image/composite`,
+    { method: "POST" },
   );
 }
 
@@ -897,8 +1039,12 @@ export type AnnotationStats = {
 /**
  * 8 属性的可选值由后端下发，前端不硬编码枚举（改标注规范只需改后端）。
  */
-export function getAnnotationFields() {
-  return request<{ fields: AnnotationField[] }>("/api/v1/annotations/fields");
+export function getAnnotationFields(garmentType: GarmentType = "bra") {
+  // 品类用查询参数而不是路径，保持老接口地址不变；
+  // 后端不传时默认文胸，显式传 women_panty 才返回女裤字段。
+  return request<{ fields: AnnotationField[] }>(
+    `/api/v1/annotations/fields?garment_type=${encodeURIComponent(garmentType)}`,
+  );
 }
 
 /**

@@ -674,6 +674,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
 
       <section className="mx-auto max-w-6xl px-6 py-10">
         <ProductNav
+          garmentType={product.garment_type ?? "bra"}
           title={product.title}
           sku={product.sku}
           status={product.status}

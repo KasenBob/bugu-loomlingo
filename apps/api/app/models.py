@@ -60,6 +60,12 @@ class Product(Base):
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
     attributes: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # 品类：bra=文胸（历史数据/默认），women_panty=女裤。
+    # 属性字段、尺码列、文案模板、套图模板都按这个值分支；
+    # server_default 让老库 ALTER 后已有行自动是 bra。
+    garment_type: Mapped[str] = mapped_column(
+        String(32), default="bra", server_default="bra"
+    )
     owner_id: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )

@@ -15,6 +15,10 @@
         保留双肩、两条肩带、领口和下摆。侧身约 35°/65° 能转但角度不可控，
         背面/90° 需补背面参考图；商品细节会被重绘，产物只能当详情页/氛围图，
         不能替换真实主图。
+【商品保真合成】t36/t37 实验：不重新生成商品，而是把真实平铺图抠图后，
+        按 AI 正面底图的穿着区域做逐行圆柱投影贴回（纯 Pillow MESH）。
+        只适合低/中腰、正面、结构简单的丁字/三角裤；高腰/侧拼无法用 2D
+        贴图还原立体包裹，必须降级为“仅供示意”，不能替换真实主图。
 【六步位置】第 6 步「套图与导出」的可选增强：没有拍摄场景时补一张
         场景图/模特图，失败也不影响其余五张套图。
 """
@@ -23,6 +27,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import time
 import urllib.error
 import urllib.request
@@ -30,7 +35,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
 
 from app.config import get_settings
 from app.services.visual_detail import build_model_detail_prompt
@@ -63,6 +68,12 @@ MODEL_REFERENCE_HEIGHT = 1536
 MODEL_NEGATIVE_PROMPT = (
     "face, eyes, nose, mouth, portrait, close-up of head, cropped head"
 )
+# 女裤/男裤是“腰胯到大腿中部”的下半身构图，头颈肩本来就不该出现；
+# 负向词把上半身、断颈、断头也一起压掉，比只压五官更贴合裤装取景。
+MODEL_LOWER_NEGATIVE_PROMPT = (
+    "head, face, hair, neck, shoulders, upper body, portrait, "
+    "close-up of head, cropped neck, amputated head, full body"
+)
 
 
 @dataclass(frozen=True)
@@ -88,6 +99,27 @@ MODEL_SHOTS: tuple[ModelShot, ...] = (
     ModelShot("angle65", "侧身约 65°", 65, MODEL_CROP_TOP_ANGLE),
 )
 
+# 裤装只拍腰腹到大腿中部，不裁顶（crop_top=0）：
+# 腰头就在画面上沿，任何固定顶边裁切都会把腰头切掉；
+# “不出现头/颈”交给 prompt + 负向词，成品再由人工复核。
+MODEL_SHOTS_LOWER: tuple[ModelShot, ...] = (
+    ModelShot("front", "正面腰胯", 0, 0),
+    ModelShot("angle35", "侧身约 35°", 35, 0),
+    ModelShot("angle65", "侧身约 65°", 65, 0),
+)
+
+
+def model_shots_for(garment_type: str = "bra") -> tuple[ModelShot, ...]:
+    """按品类返回三角度配方：文胸=全躯干，裤装=腰胯/大腿。
+
+    参数：garment_type —— bra / women_panty / men_panty（男裤先复用下半身配方）。
+    返回：tuple[ModelShot, ...]，顺序固定正面→35°→65°。
+    回退：未知品类按文胸处理，避免老数据/脏值导致接口不可用。
+    """
+    if garment_type in {"women_panty", "men_panty"}:
+        return MODEL_SHOTS_LOWER
+    return MODEL_SHOTS
+
 
 @dataclass(frozen=True)
 class ModelShotResult:
@@ -95,6 +127,551 @@ class ModelShotResult:
     shot: ModelShot
     data: bytes | None
     error: str | None
+
+
+# 合成专用异常：和 AI 生图分开，路由层同样转 502，但提示词不同。
+# 为什么单独一个类：合成失败通常是“抠图/定位失败”，不是上游模型/网络问题，
+# 路由层要能给出可操作的提示（换一张平铺图/重新生成底图），而不是笼统的“生成失败”。
+class CompositeImageError(RuntimeError):
+    """商品保真合成失败（抠图/定位/尺寸异常）时抛出；路由层转 502。"""
+
+
+def _border_color(image: Image.Image) -> tuple[int, int, int]:
+    """取图片四边像素的中位数作为背景色估计。
+
+    为什么不用左上角单点：平铺图常有阴影/渐变，单点可能是脏点；
+    四边中位数对白底、浅灰底都稳定，且不依赖商品颜色。
+    """
+    width, height = image.size
+    pixels = image.load()
+    samples: list[tuple[int, int, int]] = []
+    step = max(1, min(width, height) // 40)
+    for x in range(0, width, step):
+        samples.append(pixels[x, 0])
+        samples.append(pixels[x, height - 1])
+    for y in range(0, height, step):
+        samples.append(pixels[0, y])
+        samples.append(pixels[width - 1, y])
+    return tuple(
+        int(sorted(sample[channel] for sample in samples)[len(samples) // 2])
+        for channel in range(3)
+    )
+
+
+def _rows_of(mask: Image.Image, box: tuple[int, int, int, int]) -> dict[int, tuple[int, int]]:
+    """逐行找掩码的最左/最右像素，返回 {y: (x0, x1)}。
+
+    用 1px 高的 crop + getbbox 代替逐像素扫描，Pillow 的 C 实现比 Python
+    双层循环快一个数量级；宽/窄行由 min_width 过滤，避免噪点把行宽带偏。
+    """
+    left, top, right, bottom = box
+    rows: dict[int, tuple[int, int]] = {}
+    for y in range(top, bottom):
+        row_box = mask.crop((left, y, right, y + 1)).getbbox()
+        if row_box and row_box[2] - row_box[0] >= 4:
+            rows[y] = (left + row_box[0], left + row_box[2] - 1)
+    return rows
+
+
+def _rows_of_main_run(
+    mask: Image.Image, box: tuple[int, int, int, int]
+) -> dict[int, tuple[int, int]]:
+    """逐行只取“商品主体 run”的左右界，忽略与主体分离的细挂绳。
+
+    与 _rows_of 的 min/max 不同：底图模特腰侧可能自带一根细挂绳/侧边线，
+    min/max 会把它算进腰头端点，贴图后变成翅膀。这里先按行找连通 run，
+    合并 3px 内小缝，再丢掉宽度不到本行最大 run 15% 的细 run。
+    商品左右两片蕾丝通常都 >15%，会被保留；1–2cm 的挂绳会被丢掉。
+    """
+    left, top, right, bottom = box
+    rows: dict[int, tuple[int, int]] = {}
+    for y in range(top, bottom):
+        runs: list[tuple[int, int]] = []
+        start: int | None = None
+        for x in range(left, right):
+            if mask.getpixel((x, y)) > 0:
+                if start is None:
+                    start = x
+            elif start is not None:
+                runs.append((start, x - 1))
+                start = None
+        if start is not None:
+            runs.append((start, right - 1))
+        if not runs:
+            continue
+        merged: list[tuple[int, int]] = []
+        for run_left, run_right in runs:
+            if merged and run_left - merged[-1][1] <= 3:
+                merged[-1] = (merged[-1][0], run_right)
+            else:
+                merged.append((run_left, run_right))
+        max_width = max(r - l for l, r in merged)
+        kept = [(l, r) for l, r in merged if r - l >= max(4, max_width * 0.15)]
+        if kept:
+            rows[y] = (kept[0][0], kept[-1][1])
+    return rows
+
+
+def _smooth_rows(
+    rows: dict[int, tuple[int, int]], window: int = 7
+) -> dict[int, tuple[int, int]]:
+    """对逐行左右边界做中值平滑，去掉单行噪点/镂空造成的锯齿。"""
+    ordered = sorted(rows)
+    smoothed: dict[int, tuple[int, int]] = {}
+    half = window // 2
+    for index, y in enumerate(ordered):
+        segment = [rows[key] for key in ordered[max(0, index - half) : index + half + 1]]
+        smoothed[y] = (
+            int(sorted(item[0] for item in segment)[len(segment) // 2]),
+            int(sorted(item[1] for item in segment)[len(segment) // 2]),
+        )
+    return smoothed
+
+
+def _main_row_band(
+    rows: dict[int, tuple[int, int]], ratio: float = 0.12
+) -> dict[int, tuple[int, int]]:
+    """只保留商品主体的连续行带，切掉顶部/底部细长残片。
+
+    为什么需要：平铺图边缘的挂绳、衣架夹、阴影会把 alpha 拉出一两条
+    很窄的“竖线”；如果直接按 bbox 做行映射，这些细线会被拉成翅膀/垂片。
+    做法：以最大行宽为基准，保留宽度 >= ratio 倍的行，再取这些行的
+    最小/最大 y 作为主带；主带内即使有镂空行也保留，避免蕾丝断行。
+    """
+    if not rows:
+        return {}
+    max_width = max(right - left for left, right in rows.values())
+    if max_width <= 0:
+        return {}
+    keep = [
+        y
+        for y, (left, right) in rows.items()
+        if right - left >= max_width * ratio
+    ]
+    if not keep:
+        return rows
+    top, bottom = min(keep), max(keep)
+    return {y: rows[y] for y in rows if top <= y <= bottom}
+
+
+def _body_spans(base: Image.Image) -> dict[int, tuple[int, int]]:
+    """逐行找“身体主体”的左右边界，用于把商品裁进身体剪影。
+
+    为什么不用整张图的前景 bbox：手臂/背景阴影可能和躯干同色，bbox 会把
+    手臂也算进去，腰头就会被拉到手臂外侧形成“翅膀”。这里每行只取
+    包含画面中心的连续前景段（躯干/腿），手臂在两侧通常是独立段，会被排除。
+    """
+    image = base.convert("RGB")
+    background = _border_color(image)
+    difference = ImageChops.difference(
+        image, Image.new("RGB", image.size, background)
+    ).convert("L")
+    body = difference.point(lambda value: 255 if value > 18 else 0)
+    width, height = body.size
+    pixels = body.load()
+    spans: dict[int, tuple[int, int]] = {}
+    center = width // 2
+    for y in range(height):
+        runs: list[tuple[int, int]] = []
+        start: int | None = None
+        for x in range(width):
+            if pixels[x, y] > 0:
+                if start is None:
+                    start = x
+            elif start is not None:
+                runs.append((start, x - 1))
+                start = None
+        if start is not None:
+            runs.append((start, width - 1))
+        if not runs:
+            continue
+        # 皮肤高光/蕾丝网眼会在身体内部造成 1–2px 的“背景色”缝；
+        # 先合并小缝，否则“包含中心的连续段”会缩成一条窄缝，反而把商品裁窄。
+        merged: list[tuple[int, int]] = []
+        for left, right in runs:
+            if merged and left - merged[-1][1] <= 6:
+                merged[-1] = (merged[-1][0], right)
+            else:
+                merged.append((left, right))
+        runs = merged
+        # 优先取包含中心的段；中心落在镂空处时取最长段。
+        chosen = max(runs, key=lambda item: item[1] - item[0])
+        for left, right in runs:
+            if left <= center <= right:
+                chosen = (left, right)
+                break
+        if chosen[1] - chosen[0] >= width * 0.05:
+            spans[y] = chosen
+    return spans
+
+
+def _clamp_target_rows(
+    rows: dict[int, tuple[int, int]],
+    base: Image.Image,
+) -> dict[int, tuple[int, int]]:
+    """把目标行宽裁进身体剪影，并限制在胯宽范围内。
+
+    两层约束：
+    1. 身体剪影：每行只允许落在躯干/腿的连续段内（留 3px 羽化余量）；
+    2. 胯宽：以商品最宽行作为胯宽，所有行左右端点不得超过它 5%。
+    这样即使底图定位把阴影/手臂算进 mask，也不会再出现腰头外翘的翅膀。
+    """
+    body = _body_spans(base)
+    clamped: dict[int, tuple[int, int]] = {}
+    for y, (left, right) in rows.items():
+        span = body.get(y)
+        if span:
+            # 向身体内部再让 2%：腰头端点经常正好压在手臂/胯部阴影上，
+            # 不让这一步会在腰头两侧留下一个“小翅膀”状蕾丝角。
+            inset = int((span[1] - span[0]) * 0.02)
+            left = max(left, span[0] + inset)
+            right = min(right, span[1] - inset)
+        if right - left >= 4:
+            clamped[y] = (left, right)
+    if not clamped:
+        return rows
+    hip_y = max(clamped, key=lambda key: clamped[key][1] - clamped[key][0])
+    hip_left, hip_right = clamped[hip_y]
+    hip_center = (hip_left + hip_right) / 2
+    hip_half = max(1.0, (hip_right - hip_left) / 2 * 0.97)
+    return {
+        y: (
+            max(left, int(hip_center - hip_half)),
+            min(right, int(hip_center + hip_half)),
+        )
+        for y, (left, right) in clamped.items()
+    }
+
+
+def _largest_component(
+    mask: Image.Image, seed: tuple[int, int]
+) -> Image.Image:
+    """从种子点做 4 邻域泛洪，只保留与种子相连的掩码区域。
+
+    为什么不用“最大连通域”：Pillow 没有现成实现，数连通域要写 BFS；
+    合成场景里商品一定在画面中部，从商品中心附近取种子更简单、更稳。
+    """
+    component = mask.copy()
+    ImageDraw.floodfill(component, seed, 128, thresh=0)
+    return component.point(lambda value: 255 if value == 128 else 0)
+
+
+def _seed_from_bbox(
+    mask: Image.Image, box: tuple[int, int, int, int]
+) -> tuple[int, int] | None:
+    """在掩码 bbox 的中间行找一个真实前景像素作为泛洪种子。
+
+    中间行可能被镂空/分割成多段，所以从中间向两侧扫描第一个前景点，
+    而不是直接取 bbox 中心（蕾丝/网纱中心经常是透的）。
+    """
+    left, top, right, bottom = box
+    middle = (top + bottom) // 2
+    row = mask.crop((left, middle, right, middle + 1))
+    row_box = row.getbbox()
+    if not row_box:
+        return None
+    x0, x1 = left + row_box[0], left + row_box[2] - 1
+    center = (x0 + x1) // 2
+    pixels = mask.load()
+    for offset in range(max(1, (x1 - x0) // 2) + 1):
+        for x in (center - offset, center + offset):
+            if left <= x <= right and pixels[x, middle] > 0:
+                return x, middle
+    return None
+
+
+def _cutout_product(image: Image.Image) -> tuple[Image.Image, Image.Image]:
+    """把白底/浅色底的平铺商品抠成 RGBA（RGB + 软 alpha）。
+
+    参数：image —— 用户上传的真实平铺图（RGB）。
+    返回：(rgb, alpha)；alpha 是 L 模式，0 表示背景，255 表示商品主体。
+    异常：商品与背景几乎同色、找不到主体时抛 CompositeImageError。
+    为什么用“与背景色的亮度差”而不是固定白底：
+        上传图可能是浅灰/米白底，固定 255 会把整张图判成商品；
+        先估四边背景色，再做差，能适配不同影棚底色。
+    """
+    source = image.convert("RGB")
+    background = _border_color(source)
+    difference = ImageChops.difference(
+        source, Image.new("RGB", source.size, background)
+    ).convert("L")
+    # 10 以下视为背景噪声（JPEG 压缩/布面细毛），再线性放大到 0–255；
+    # 商品边缘保留软过渡，合成时用 alpha 羽化，不会出现硬白边。
+    alpha = difference.point(lambda value: 0 if value < 10 else min(255, (value - 10) * 6))
+    alpha = alpha.filter(ImageFilter.MedianFilter(3))
+    binary = alpha.point(lambda value: 255 if value > 36 else 0)
+    box = binary.getbbox()
+    if not box:
+        raise CompositeImageError("无法从商品图中抠出主体，请换一张纯色底的正面平铺图")
+    # 主体面积太小说明只抠到阴影/Logo 碎片；太大说明背景和商品同色。
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    if area < source.width * source.height * 0.01:
+        raise CompositeImageError("商品主体太小，请上传完整的正面平铺图")
+    seed = _seed_from_bbox(binary, box)
+    if seed is None:
+        raise CompositeImageError("商品主体定位失败，请换一张纯色底的正面平铺图")
+    component = _largest_component(binary, seed)
+    alpha = ImageChops.multiply(alpha, component)
+    return source, alpha
+
+
+def _target_region(
+    base: Image.Image, product_color: tuple[int, int, int]
+) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """在 AI 底图里找“当前穿着的商品区域”，返回掩码和 bbox。
+
+    参数：base —— 已裁成 3:4 的 AI 模特底图；product_color —— 真实商品主色。
+    返回：(mask, bbox)；mask 为 L 模式，bbox 为 (left, top, right, bottom)。
+    异常：定位不到/区域异常时抛 CompositeImageError。
+    为什么同时排除“背景色”：
+        浅色商品（如橄榄绿）和灰色影棚背景的 RGB 距离可能很小，
+        只按商品色匹配会把整块背景选中；先减掉四边背景色，再按商品色匹配，
+        能把“商品 vs 背景”分开。
+    """
+    image = base.convert("RGB")
+    width, height = image.size
+    background = _border_color(image)
+    background_diff = ImageChops.difference(
+        image, Image.new("RGB", image.size, background)
+    ).convert("L")
+    product_diff = ImageChops.difference(
+        image, Image.new("RGB", image.size, product_color)
+    ).convert("L")
+    # 商品色距离 < 58 且明显不是背景（与背景差 > 18）。
+    # 58 是 4733 黑蕾丝/4734 浅橄榄两组真实图的折中；再小会漏掉高光，
+    # 再大会把皮肤/阴影并进来。
+    close = product_diff.point(lambda value: 255 if value < 58 else 0)
+    # 深色商品额外排除“暖色皮肤阴影”：黑色布料 R≈G≈B，皮肤/手臂阴影
+    # 通常 R 明显大于 B；不加这一步，腰侧阴影会被当成商品，贴图后变成翅膀。
+    if max(product_color) < 120:
+        red, _green, blue = image.split()
+        neutral = ImageChops.difference(red, blue).point(
+            lambda value: 255 if value < 14 else 0
+        )
+        close = ImageChops.multiply(close, neutral)
+    not_background = background_diff.point(lambda value: 255 if value > 18 else 0)
+    mask = ImageChops.multiply(close, not_background)
+    mask = mask.filter(ImageFilter.MedianFilter(5))
+    # 只在下半身 ROI 找：上 15% 是腰腹/背景，下 22% 是大腿/背景；
+    # 左右各留 6% 防止手臂/背景边缘被当成商品。
+    mask.paste(0, (0, 0, width, int(height * 0.15)))
+    mask.paste(0, (0, int(height * 0.70), width, height))
+    mask.paste(0, (0, 0, int(width * 0.06), height))
+    mask.paste(0, (int(width * 0.94), 0, width, height))
+    box = mask.getbbox()
+    if not box:
+        raise CompositeImageError("底图中未找到商品区域，请先重新生成一张正面模特图")
+    seed = _seed_from_bbox(mask, box)
+    if seed is None:
+        raise CompositeImageError("底图商品区域定位失败，请重新生成正面模特图")
+    mask = _largest_component(mask, seed)
+    # 先腐蚀再膨胀（形态学开运算），去掉底图自带的细挂绳/侧边细线。
+    # 这些细线若留在 mask 里，会被当成腰头端点拉成“翅膀”；
+    # 5px 核只吃掉 1–2px 细线，不会伤到 3cm 以上的蕾丝/腿围花边。
+    mask = mask.filter(ImageFilter.MinFilter(15)).filter(ImageFilter.MaxFilter(15))
+    box = mask.getbbox()
+    if not box:
+        raise CompositeImageError("底图商品区域定位失败，请重新生成正面模特图")
+    region_area = (box[2] - box[0]) * (box[3] - box[1])
+    if region_area < width * height * 0.02:
+        raise CompositeImageError("底图商品区域过小，无法合成")
+    if (box[2] - box[0]) > width * 0.9 and (box[3] - box[1]) > height * 0.55:
+        raise CompositeImageError("底图商品区域异常（可能把背景当成商品），请重新生成正面模特图")
+    # 边缘羽化 1.2px，避免贴图边缘出现硬切线。
+    return mask.filter(ImageFilter.GaussianBlur(1.2)), box
+
+
+def _warp_product(
+    rgb: Image.Image,
+    alpha: Image.Image,
+    target_rows: dict[int, tuple[int, int]],
+    source_rows: dict[int, tuple[int, int]],
+    size: tuple[int, int],
+) -> Image.Image:
+    """把平铺商品按目标行宽做圆柱投影，返回与底图同尺寸的 RGBA 图层。
+
+    几何：平面图逐行线性拉伸会显得侧翼过宽；用 arcsin 把目标行的 u∈[-1,1]
+    映射到源行的 s=arcsin(u)/(π/2)，中心展宽、两侧压缩，近似布料绕体。
+    实现：Pillow MESH 把每个小四边形贴到目标四边形，避免 Python 逐像素循环。
+    """
+    target_ys = sorted(target_rows)
+    source_ys = sorted(source_rows)
+    if not target_ys or not source_ys:
+        raise CompositeImageError("商品行宽数据为空，无法合成")
+    target_top, target_bottom = target_ys[0], target_ys[-1]
+    source_top, source_bottom = source_ys[0], source_ys[-1]
+
+    def source_row_for(target_y: int) -> tuple[int, int]:
+        # 垂直方向线性映射：底图腰头到裆部的行区间，对应平铺图商品的行区间。
+        ratio = (target_y - target_top) / max(1, target_bottom - target_top)
+        source_y = round(source_top + ratio * (source_bottom - source_top))
+        source_y = min(max(source_y, source_top), source_bottom)
+        # 平铺图可能有断行（腰带/镂空），取最近的有效行，避免空洞。
+        nearest = min(source_ys, key=lambda value: abs(value - source_y))
+        return source_rows[nearest]
+
+    def source_x(
+        target_x: int,
+        target_left: int,
+        target_right: int,
+        source_left: int,
+        source_right: int,
+    ) -> int:
+        # 目标行内归一化 u，再 arcsin 映射到源行：中心展宽、两侧压缩。
+        target_center = (target_left + target_right) / 2
+        target_half = max(1.0, (target_right - target_left) / 2)
+        source_center = (source_left + source_right) / 2
+        source_half = max(1.0, (source_right - source_left) / 2)
+        u = max(-1.0, min(1.0, (target_x - target_center) / target_half))
+        return round(source_center + math.asin(u) / (math.pi / 2) * source_half)
+
+    mesh: list[
+        tuple[
+            tuple[int, int, int, int],
+            tuple[int, int, int, int, int, int, int, int],
+        ]
+    ] = []
+    columns = 16
+    step = max(1, len(target_ys) // 48)
+    for index in range(0, len(target_ys) - 1, step):
+        top_y = target_ys[index]
+        bottom_y = target_ys[min(index + step, len(target_ys) - 1)]
+        if bottom_y <= top_y:
+            continue
+        top_left, top_right = target_rows[top_y]
+        bottom_left, bottom_right = target_rows[bottom_y]
+        source_top_row = source_row_for(top_y)
+        source_bottom_row = source_row_for(bottom_y)
+        ratio_top = (top_y - target_top) / max(1, target_bottom - target_top)
+        ratio_bottom = (bottom_y - target_top) / max(1, target_bottom - target_top)
+        source_top_y = round(source_top + ratio_top * (source_bottom - source_top))
+        source_bottom_y = round(source_top + ratio_bottom * (source_bottom - source_top))
+        for column in range(columns):
+            top_x0 = top_left + (top_right - top_left) * column / columns
+            top_x1 = top_left + (top_right - top_left) * (column + 1) / columns
+            bottom_x0 = bottom_left + (bottom_right - bottom_left) * column / columns
+            bottom_x1 = bottom_left + (bottom_right - bottom_left) * (column + 1) / columns
+            source_top_x0 = source_x(int(top_x0), top_left, top_right, *source_top_row)
+            source_top_x1 = source_x(int(top_x1), top_left, top_right, *source_top_row)
+            source_bottom_x0 = source_x(
+                int(bottom_x0), bottom_left, bottom_right, *source_bottom_row
+            )
+            source_bottom_x1 = source_x(
+                int(bottom_x1), bottom_left, bottom_right, *source_bottom_row
+            )
+            # 高腰/侧拼款经身体剪影裁剪后，个别行可能只剩 1–2px；
+            # MESH 的零宽四边形会让 Pillow 除零，直接跳过这一格。
+            if (
+                int(top_x1) <= int(top_x0)
+                or int(bottom_x1) <= int(bottom_x0)
+                or source_top_x1 <= source_top_x0
+                or source_bottom_x1 <= source_bottom_x0
+            ):
+                continue
+            # quad 顺序：左上、左下、右下、右上（Pillow MESH 约定）。
+            mesh.append(
+                (
+                    (int(top_x0), top_y, int(top_x1), bottom_y),
+                    (
+                        source_top_x0,
+                        source_top_y,
+                        source_bottom_x0,
+                        source_bottom_y,
+                        source_bottom_x1,
+                        source_bottom_y,
+                        source_top_x1,
+                        source_top_y,
+                    ),
+                )
+            )
+    rgba = rgb.convert("RGBA")
+    rgba.putalpha(alpha)
+    try:
+        return rgba.transform(
+            size, Image.Transform.MESH, mesh, resample=Image.Resampling.BILINEAR
+        )
+    except (ValueError, TypeError) as exc:
+        raise CompositeImageError(f"商品贴合变换失败：{exc}") from exc
+
+
+def compose_model_image(
+    product_image: bytes,
+    model_image: bytes,
+    *,
+    output_size: tuple[int, int] = (768, 1024),
+) -> bytes:
+    """把真实平铺商品合成到 AI 模特底图上，输出 3:4 PNG。
+
+    参数：
+        product_image —— 用户上传的真实平铺图字节；
+        model_image —— 已生成的 AI 模特正面图字节（腰胯构图）；
+        output_size —— 输出尺寸，默认 768×1024（3:4）。
+    返回：PNG bytes。
+    异常：CompositeImageError（抠图/定位/变换/编码失败），路由层转 502；
+         本函数不写数据库、不写文件，成功返回字节后才由路由落盘。
+    说明：
+        这是 t36 原型的工程化收敛：只服务“正面平铺 + 低/中腰/丁字类简单款”，
+        高腰/侧拼款仍可产出，但版型会失真，路由层必须标“仅供示意”。
+    """
+    try:
+        source = Image.open(BytesIO(product_image))
+        base = Image.open(BytesIO(model_image))
+    except Exception as exc:  # Pillow 的异常类型很多，统一转可读错误
+        raise CompositeImageError("商品图或底图无法读取，请重新上传/生成") from exc
+    try:
+        rgb, alpha = _cutout_product(source)
+        # 底图统一裁成 3:4；先裁再定位，保证目标行宽和最终输出坐标系一致。
+        base = ImageOps.fit(base.convert("RGB"), output_size, method=Image.Resampling.LANCZOS)
+        product_color = tuple(
+            int(value)
+            for value in ImageStat.Stat(rgb, alpha.point(lambda v: 255 if v > 128 else 0)).median
+        )
+        target_mask, target_box = _target_region(base, product_color)
+        source_box = alpha.getbbox()
+        if not source_box:
+            raise CompositeImageError("商品主体为空，无法合成")
+        # 平铺图切掉顶部挂绳/底部阴影形成的细行，只保留商品主体行带；
+        # 目标区域先按行宽去掉腰头上方的阴影/翅膀，再裁进身体剪影和胯宽。
+        source_rows = _main_row_band(_rows_of(alpha, source_box), ratio=0.02)
+        # 平铺图最底部常带一小截挂绳/包装线；直接映射会成为裆下垂片。
+        # 只裁掉 bbox 底部 4%（约 30px），保留裆布本体。
+        source_bottom_cut = source_box[3] - int((source_box[3] - source_box[1]) * 0.04)
+        source_rows = {y: row for y, row in source_rows.items() if y <= source_bottom_cut}
+        target_rows = _main_row_band(
+            _smooth_rows(_rows_of_main_run(target_mask, target_box), window=51),
+            ratio=0.20,
+        )
+        target_rows = _clamp_target_rows(target_rows, base)
+        # 腰头最上沿/裆底最下沿各让 2–3%：底图偶尔自带细挂绳或包装线，
+        # 它们与主体相连、形态学开运算不一定能吃干净；让掉最边缘几行
+        # 只会少 1–2cm 花边，不会破坏腰头/腿围结构。
+        if target_rows:
+            top_trim = min(target_rows) + int(base.height * 0.025)
+            bottom_trim = max(target_rows) - int(base.height * 0.03)
+            target_rows = {
+                y: row
+                for y, row in target_rows.items()
+                if top_trim <= y <= bottom_trim
+            }
+        if len(source_rows) < 8 or len(target_rows) < 8:
+            raise CompositeImageError("商品或底图行宽数据不足，无法合成")
+        layer = _warp_product(rgb, alpha, target_rows, source_rows, output_size)
+        layer_alpha = ImageChops.multiply(layer.getchannel("A"), target_mask)
+        # 贴图完成后再做一次开运算：腰头端点可能被源图尖角拉出一个
+        # 横向“小翅膀”，它和主体只连一条细颈，21px 核可以剪掉；
+        # 商品主体/蕾丝大面不会被剪断。
+        layer_alpha = layer_alpha.filter(ImageFilter.MinFilter(21)).filter(
+            ImageFilter.MaxFilter(21)
+        )
+        layer.putalpha(layer_alpha)
+        output = Image.alpha_composite(base.convert("RGBA"), layer).convert("RGB")
+        buffer = BytesIO()
+        output.save(buffer, format="PNG", optimize=True)
+        return buffer.getvalue()
+    except CompositeImageError:
+        raise
+    except Exception as exc:  # 合成失败不能把 500 抛给前端
+        raise CompositeImageError(f"商品合成失败：{type(exc).__name__}") from exc
 
 
 # 生图专用异常：路由层据此返回 502 + 中文提示，
@@ -224,21 +801,63 @@ def build_prompt(scene: str, product: Any, extra: str | None = None) -> str:
     return instruction
 
 
-def build_model_prompt(angle: int, extra: str | None = None) -> str:
+def _build_lower_body_prompt(angle: int, extra: str | None, garment_type: str) -> str:
+    """女裤/男裤的腰胯构图提示词。
+
+    和文胸全躯干不同：裤装不需要肩膀、肩带、领口，反而必须把
+    腰头、裆部、侧缝、口袋、花边/logo 完整留在画面里；头颈肩一律不出现，
+    从源头上避免“断颈/半张脸”。
     """
-    拼“全躯干 AI 模特图”的提示词：先约束商品保真，再要求双肩/肩带/领口/下摆完整。
+    is_men = garment_type == "men_panty"
+    model_word = "男模" if is_men else "女模"
+    if angle <= 0:
+        pose = "模特正面站立，双手自然放在腰侧或插兜，重心均匀。"
+    elif angle < 50:
+        pose = (
+            f"模特身体绕垂直轴旋转约 {angle} 度侧身（四分之三侧身），"
+            "一条腿微微向前，胯部自然放松。"
+        )
+    else:
+        pose = (
+            f"模特身体绕垂直轴旋转约 {angle} 度侧身，接近侧面但不要完全转到 90 度，"
+            "腰头与侧缝保持完整可见。"
+        )
+    base = (
+        "只使用参考图里的真实商品，把它穿在真人" + model_word + "的腰胯与大腿上，"
+        "生成 3:4 竖版电商“腰胯到大腿中部”裤装模特图。\n"
+        "商品保真：保持参考图裤子的款式、颜色、腰头、裆部、侧缝、口袋、"
+        "花边/蕾丝、可辨认的 logo/纹理不变；不得改款、改色、改纹理、加装饰。\n"
+        "取景（最重要）：画面上边缘从腰头上方 5–10 cm 开始，下边缘到大腿中部；"
+        "画面里只出现腰、腹、胯、大腿和自然垂下的手/前臂；"
+        "绝对不要出现头部、脸、下巴、脖子、肩膀、上臂，不要断颈/断头/半张脸，"
+        "不要拍到膝盖以下。\n"
+        f"{pose}\n"
+        "浅灰色无缝摄影棚背景，柔和均匀棚拍光；不要文字、水印、边框。"
+    )
+    if extra:
+        base += f"\n额外要求：{extra.strip()[:300]}"
+    return base
+
+
+def build_model_prompt(
+    angle: int, extra: str | None = None, garment_type: str = "bra"
+) -> str:
+    """
+    拼“AI 模特图”的提示词：文胸=全躯干，女裤/男裤=腰胯到大腿中部。
 
     参数：
         angle —— 0=正面；35/65=绕垂直轴的近似侧身角度；
-        extra —— 运营补充描述（可空，最多截 300 字）。
+        extra —— 运营补充描述（可空，最多截 300 字）；
+        garment_type —— bra/women_panty/men_panty；裤装走下半身构图。
     返回：
-        str，中文提示词；三张共用同一套取景约束，只有姿态句不同。
+        str，中文提示词；同一品类三张共用取景约束，只有姿态句不同。
     说明：
-        t20 原型验证：删掉“肩膀/肩带出画”的旧约束后，正面全躯干可一次成型；
-        45° 同一 prompt 会随机转出约 35°/65°，所以接口固定 35/65 两档，
-        并在 warning 里明确“角度为近似值，需人工挑选”。
-        prompt 只能提高“头在画外”的概率，真正的去脸保证在 crop_model_image。
+        文胸沿用 t20 原型：正面全躯干可靠，35°/65° 为近似角度。
+        裤装按 t30 需求只保留腰腹到大腿中部，画面内不出现头/脸/颈/肩；
+        prompt 负责构图，最终仍需人工复核腰头、裆部、侧缝和花边/logo。
     """
+    if garment_type in {"women_panty", "men_panty"}:
+        return _build_lower_body_prompt(angle, extra, garment_type)
     if angle <= 0:
         pose = "模特正面站立，肩膀自然放松，两侧手臂自然垂在身侧。"
     elif angle < 50:
@@ -416,6 +1035,7 @@ def _model_prompt(
     shot: ModelShot,
     extra_prompt: str | None,
     detail_analysis: dict[str, Any] | None,
+    garment_type: str = "bra",
 ) -> str:
     """
     拼单张模特图的完整 prompt：构图/姿态 + 视觉识别出的正面/背面细节约束。
@@ -430,7 +1050,7 @@ def _model_prompt(
         detail_analysis 为 None/fallback → 返回旧的 build_model_prompt 结果，
         保持“识别失败不阻断生成”的契约。
     """
-    base = build_model_prompt(shot.angle, extra_prompt)
+    base = build_model_prompt(shot.angle, extra_prompt, garment_type)
     if not detail_analysis or detail_analysis.get("fallback"):
         return base
     # 复用 visual_detail 的统一话术：front_details 保留、back_only 禁止进正面、
@@ -445,6 +1065,7 @@ def generate_model_images(
     extra_prompt: str | None = None,
     *,
     detail_analysis: dict[str, Any] | None = None,
+    garment_type: str = "bra",
 ) -> list[ModelShotResult]:
     """
     一次顺序生成固定三张“全躯干三角度”模特图，单张失败不影响其余两张。
@@ -465,13 +1086,19 @@ def generate_model_images(
         路由才能先落盘成功项，再用 warning 告诉前端哪张失败及原因。
     """
     results: list[ModelShotResult] = []
-    for shot in MODEL_SHOTS:
+    shots = model_shots_for(garment_type)
+    negative_prompt = (
+        MODEL_LOWER_NEGATIVE_PROMPT
+        if garment_type in {"women_panty", "men_panty"}
+        else MODEL_NEGATIVE_PROMPT
+    )
+    for shot in shots:
         try:
             raw = _generate_raw(
                 image_bytes,
-                _model_prompt(shot, extra_prompt, detail_analysis),
+                _model_prompt(shot, extra_prompt, detail_analysis, garment_type),
                 size=MODEL_SIZE,
-                negative_prompt=MODEL_NEGATIVE_PROMPT,
+                negative_prompt=negative_prompt,
                 max_side=1280,
             )
             results.append(

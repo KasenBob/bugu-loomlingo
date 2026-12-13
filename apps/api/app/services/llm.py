@@ -92,6 +92,25 @@ def _facts(product: Product) -> dict[str, Any]:
             return item.get("value", default)
         return default
 
+    if getattr(product, "garment_type", "bra") == "women_panty":
+        # 女裤只给 8 个女裤字段；不传 cup/strap/lace，避免模型把
+        # “没有给的事实”当成可自由发挥的空间，编出文胸卖点。
+        return {
+            "sku": product.sku,
+            "title": product.title,
+            "category": value("category"),
+            "waist_type": value("waist_type"),
+            "fit": value("fit"),
+            "fabric": value("fabric"),
+            "craft": value("craft"),
+            "style": value("style"),
+            "gusset": value("gusset"),
+            "selling_points": value("selling_points", []),
+            "size_chart": attributes.get("size_chart", [])
+            if isinstance(attributes, dict)
+            else [],
+        }
+
     return {
         "sku": product.sku,
         "title": product.title,
@@ -132,6 +151,17 @@ def _prompt(
     流程：第3步 生成内容。
     """
     facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
+    is_women = getattr(product, "garment_type", "bra") == "women_panty"
+    role = (
+        "你是普宁女裤产业带的出海文案编辑"
+        if is_women
+        else "你是普宁内衣产业带的出海文案编辑"
+    )
+    extra_rule = (
+        "\n7. 这是女裤：不得出现文胸术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、bra、cup、underwire）。"
+        if is_women
+        else ""
+    )
     source_lines = (
         "\n".join(
             f"- {item.get('code', '')} {item.get('title', '')}：{item.get('note', '')}"
@@ -139,7 +169,7 @@ def _prompt(
         )
         or "- 无"
     )
-    return f"""你是普宁内衣产业带的出海文案编辑。请根据商品事实和知识库，写一套 {LANGUAGE_NAMES.get(language, "English")} 商品文案。
+    return f"""{role}。请根据商品事实和知识库，写一套 {LANGUAGE_NAMES.get(language, "English")} 商品文案。
 
 【商品事实】
 {facts}
@@ -159,7 +189,7 @@ def _prompt(
 3. 不得写绝对化用语：Best Seller、No.1、Top 1、100%、顶级、最。
 4. 稳健版不得写 Last chance、30% off、限时、秒杀；促销版可以写，但必须真实可证明。
 5. 英文/印尼语/泰语文案里不得出现中文；中文原版必须用中文。
-6. 只输出 JSON，不要 markdown，不要解释。
+6. 只输出 JSON，不要 markdown，不要解释。{extra_rule}
 
 【输出格式】
 {{
@@ -492,8 +522,13 @@ def suggest_compliance_fix(
     settings = get_settings()
     facts = _facts(product)
     content = generation.content or {}
+    size_hint = (
+        "亚洲尺码，购买前请测量腰围和臀围，并按尺码表选择。"
+        if getattr(product, "garment_type", "bra") == "women_panty"
+        else "亚洲尺码，购买前请测量下胸围和上胸围，并按尺码表选择。"
+    )
     fallback_text = {
-        "SIZE_CHART": "亚洲尺码，购买前请测量下胸围和上胸围，并按尺码表选择。",
+        "SIZE_CHART": size_hint,
         "ORIGIN": "中国广东普宁制造。",
         "CLAIM_EFFICACY": "舒适承托，日常穿着不勒不闷。",
         "ABSOLUTE": "普宁工厂直供，品质稳定。",
@@ -515,9 +550,14 @@ def suggest_compliance_fix(
         if is_composition
         else '{"text":"只针对这一条规则的中文修正文案，20-80字"}'
     )
+    size_parts = (
+        "腰围、臀围"
+        if getattr(product, "garment_type", "bra") == "women_panty"
+        else "下胸围、上胸围"
+    )
     rule_scope = {
         "ORIGIN": "只写原产地/制造商，例如“中国广东普宁制造。”；禁止提成分、尺码、功效、图片或其他规则。",
-        "SIZE_CHART": "只写尺码测量方法或亚洲码换算；禁止提原产地、成分、功效或其他规则。",
+        "SIZE_CHART": f"只写{size_parts}的测量方法或亚洲码换算；禁止提原产地、成分、功效或其他规则，也不要使用另一品类的量体词。",
         "COMPOSITION": "只写纤维名称、百分比和洗护；禁止提原产地、尺码、功效或其他规则。",
         "CLAIM_EFFICACY": "只改写功效表述为舒适/支撑等非医疗说法；禁止提原产地、成分、尺码或其他规则。",
         "ABSOLUTE": "只改写绝对化用语；禁止提原产地、成分、尺码或其他规则。",

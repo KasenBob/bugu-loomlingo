@@ -30,7 +30,7 @@ import httpx
 from PIL import Image
 
 from app.config import get_settings
-from app.services.annotation import ANNOTATION_FIELDS, FIELD_KEYS
+from app.services.annotation import ANNOTATION_FIELDS, FIELD_KEYS, fields_for  # noqa: F401 - 兼容旧测试/调用方
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +47,35 @@ MOCK_ITEMS: dict[str, dict[str, Any]] = {
     "selling_points": {"value": ["聚拢", "不勒", "透气", "无痕"], "confidence": 0.90, "evidence": "结构化卖点"},
 }
 
+# 女裤演示结果：字段与女裤 8 项完全一致，绝不能混入 cup/strap/lace，
+# 否则确认页会拿文胸字段去校验女裤商品。
+MOCK_ITEMS_WOMEN = {
+    "category": {"value": "女裤", "confidence": 0.98, "evidence": "裤装轮廓"},
+    "waist_type": {"value": "高腰", "confidence": 0.93, "evidence": "腰头位置"},
+    "fit": {"value": "直筒", "confidence": 0.90, "evidence": "裤腿线条"},
+    "fabric": {"value": "棉/氨纶", "confidence": 0.84, "evidence": "面料纹理"},
+    "craft": {"value": "压线", "confidence": 0.86, "evidence": "裤身缝线"},
+    "style": {"value": "通勤", "confidence": 0.89, "evidence": "整体版型"},
+    "gusset": {"value": "纯棉裆", "confidence": 0.80, "evidence": "内裆结构"},
+    "selling_points": {"value": ["不勒", "透气", "垂感", "舒适"], "confidence": 0.88, "evidence": "结构化卖点"},
+}
+
 # 识别提示词、人工确认下拉框、标注服务共用同一套选项（来自 annotation.py），
 # 避免三处枚举漂移导致"识别出标注页选不中的值"。
 FIELD_OPTIONS: dict[str, list[str]] = {
     field["key"]: list(field["options"]) for field in ANNOTATION_FIELDS
 }
+FIELD_OPTIONS_BY_GARMENT: dict[str, dict[str, list[str]]] = {
+    "bra": FIELD_OPTIONS,
+    "women_panty": {
+        field["key"]: list(field["options"]) for field in fields_for("women_panty")
+    },
+}
+
+
+def _field_options(garment_type: str) -> dict[str, list[str]]:
+    """取某品类的字段选项；未知品类回退文胸，兼容老数据。"""
+    return FIELD_OPTIONS_BY_GARMENT.get(garment_type or "bra", FIELD_OPTIONS)
 
 # 系统提示词只做角色约束；真正的字段规则放在用户提示 _build_prompt 里，
 # 因为规则会随业务调整，拆开后改规则不用动系统人设。
@@ -70,19 +94,53 @@ class RecognitionError(RuntimeError):
 # 每条规则都对应一次真实误判：杯型写成"聚拢"、肩带没看到挂钩就写可拆卸、
 # 没有洗标却编面料……枚举 + evidence 要求让模型只能用图上证据说话，
 # 也为第 2 步人工复核留下可核对的理由。
-def _build_prompt() -> str:
+def _build_prompt(garment_type: str = "bra") -> str:
     """
-    拼 Qwen-VL 的识别提示词：8 个字段 + 可选值 + 10 条判定规则。
+    拼 Qwen-VL 的识别提示词：字段 + 可选值 + 品类判定规则。
 
-    参数：无（规则常量写死在模块里，便于评审改动）。
+    参数：garment_type —— bra/women_panty，决定字段枚举与规则。
     返回：str，要求模型只输出约定 JSON，并在 evidence 里给图中依据。
-    回退：纯字符串拼装，不抛异常。
+    回退：纯字符串拼装，不抛异常；未知品类按文胸处理。
     流程：第1步 上传并识别。
     """
+    fields = fields_for(garment_type)
     field_lines = "\n".join(
-        f'- "{key}": 可选值 {"/".join(FIELD_OPTIONS[key])}'
-        for key in FIELD_KEYS
+        f'- "{field["key"]}": 可选值 {"/".join(field["options"])}'
+        for field in fields
     )
+    if garment_type == "women_panty":
+        return f"""请从这张女裤平铺图/商品图中抽取 8 个属性，输出 JSON。
+
+字段与可选值：
+{field_lines}
+
+输出格式（每个字段都必须有 value / confidence / evidence）：
+{{
+  "category": {{"value": "女裤", "confidence": 0.95, "evidence": "裤装轮廓"}},
+  "waist_type": {{"value": "高腰", "confidence": 0.9, "evidence": "腰头位置"}},
+  "fit": {{"value": "直筒", "confidence": 0.85, "evidence": "裤腿线条"}},
+  "fabric": {{"value": "棉/氨纶", "confidence": 0.8, "evidence": "洗标/纹理"}},
+  "craft": {{"value": "压线", "confidence": 0.8, "evidence": "裤身缝线"}},
+  "style": {{"value": "通勤", "confidence": 0.8, "evidence": "整体版型"}},
+  "gusset": {{"value": "纯棉裆", "confidence": 0.8, "evidence": "内裆结构"}},
+  "selling_points": {{"value": ["不勒", "透气", "垂感"], "confidence": 0.8, "evidence": "结构化卖点"}}
+}}
+
+参考样例（只学判定方式，不要照抄值）：
+- 黑色蕾丝丁字裤、细腰头在肚脐以上：waist_type=高腰，fit=丁字裤，fabric=蕾丝/网纱，craft=蕾丝拼接，style=通勤，gusset=棉裆，selling_points=[透气,无痕]。
+- 浅绿高腰三角裤、棉质腰头：waist_type=高腰，fit=三角裤，fabric=棉/氨纶，craft=无痕裁剪，gusset=棉裆，selling_points=[舒适,透气]。
+
+规则：
+1. value 必须从对应字段的可选值里选；先按版型/腰头/材质特征匹配最接近的值，确实没有对应项才选“其他”，不要猜。
+2. confidence 是 0–1 的小数；看不清就给 0.5–0.6。
+3. evidence 用 6–12 个字说明图中依据，必须来自图片本身。
+4. selling_points.value 是数组，选 1–4 个，每个都要有可见结构支撑。
+5. 这是女裤，不是文胸：禁止出现杯型、罩杯、肩带、聚拢、钢圈、下胸围、上胸围等词。
+6. 腰型看腰头位置：高腰/中腰/低腰；拿不准填“其他”。
+7. 版型：内裤看三角裤/平角裤/丁字裤，外裤看修身/直筒/阔腿/锥形；不要用“杯型/罩杯”描述。
+8. 面料只根据洗标或明确可见的成分文字；看不出纤维名称/比例时填“其他”。
+9. 内裆只描述可见结构：纯棉裆/网眼裆/无痕裆；不要写医疗或抗菌功效。
+10. 只输出 JSON。"""
     return f"""请从这张内衣平铺图/商品图中抽取 8 个属性，输出 JSON。
 
 字段与可选值：
@@ -100,8 +158,12 @@ def _build_prompt() -> str:
   "selling_points": {{"value": ["聚拢", "不勒"], "confidence": 0.8, "evidence": "结构化卖点"}}
 }}
 
+参考样例（只学判定方式，不要照抄值）：
+- 黑色蕾丝丁字裤、细腰头在肚脐以上：waist_type=高腰，fit=丁字裤，fabric=蕾丝/网纱，craft=蕾丝拼接，style=通勤，gusset=棉裆，selling_points=[透气,无痕]。
+- 浅绿高腰三角裤、棉质腰头：waist_type=高腰，fit=三角裤，fabric=棉/氨纶，craft=无痕裁剪，gusset=棉裆，selling_points=[舒适,透气]。
+
 规则：
-1. value 必须从对应字段的可选值里选；拿不准就选“其他”，不要猜。
+1. value 必须从对应字段的可选值里选；先按版型/腰头/材质特征匹配最接近的值，确实没有对应项才选“其他”，不要猜。
 2. confidence 是 0–1 的小数；看不清就给 0.5–0.6。
 3. evidence 用 6–12 个字说明图中依据，必须来自图片本身。
 4. selling_points.value 是数组，选 1–4 个，每个都要有可见结构支撑。
@@ -217,13 +279,16 @@ def _parse_json(content: str) -> dict[str, Any]:
 # - confidence 缺失或非数字按 0.5（"不确定"），并夹在 0~1；
 # - evidence 截断 80 字，避免长文本撑爆 attributes 字段；
 # - selling_points 统一中英文逗号切分，最多 4 个且必须来自选项。
-def _normalize_items(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _normalize_items(
+    payload: dict[str, Any], garment_type: str = "bra"
+) -> dict[str, dict[str, Any]]:
     """
-    把模型输出对齐成 8 个字段：可选值校验、置信度夹取、证据截断。
+    把模型输出对齐成对应品类的 8 个字段：可选值校验、置信度夹取、证据截断。
 
-    参数：payload —— 模型 JSON（items/attributes 或缺省平铺）。
+    参数：payload —— 模型 JSON（items/attributes 或缺省平铺）；
+          garment_type —— bra/women_panty，决定字段与选项。
     返回：dict[str, dict]：value/confidence/evidence（卖点最多 4 条）。
-    回退：取值不在 FIELD_OPTIONS 时归为"其他"并降置信度；confidence 夹到 0~1；
+    回退：取值不在选项时归为"其他"并降置信度；confidence 夹到 0~1；
           evidence 截到 80 字，避免脏数据进标注。
     流程：第1步 上传并识别 → 第2步 属性确认（同一套 8 字段）。
     """
@@ -231,8 +296,11 @@ def _normalize_items(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     if not isinstance(source, dict):
         raise RecognitionError("模型输出缺少属性对象")
 
+    options_by_key = _field_options(garment_type)
+    fields = fields_for(garment_type)
     items: dict[str, dict[str, Any]] = {}
-    for key in FIELD_KEYS:
+    for field in fields:
+        key = field["key"]
         raw = source.get(key)
         if isinstance(raw, str):
             raw = {"value": raw}
@@ -240,7 +308,7 @@ def _normalize_items(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raw = {}
 
         value = raw.get("value")
-        options = FIELD_OPTIONS[key]
+        options = options_by_key[key]
         if key == "selling_points":
             if isinstance(value, str):
                 value = [part.strip() for part in value.replace("，", ",").split(",")]
@@ -310,18 +378,20 @@ def _result(
 
 # 演示结果标记 mock=True 且保留 fallback_reason，前端据此显示"演示数据"
 # 横幅；latency 写死 1200ms 只是为了让界面上的耗时展示不突兀。
-def _mock_result(image_url: str | None) -> dict[str, Any]:
+def _mock_result(image_url: str | None, garment_type: str = "bra") -> dict[str, Any]:
     """
-    返回内置的演示识别结果（固定 8 项、置信度 0.932）。
+    返回内置的演示识别结果（固定 8 项；文胸/女裤各一套）。
 
-    参数：image_url —— 原图地址，原样回填。
+    参数：image_url —— 原图地址，原样回填；
+          garment_type —— 决定返回文胸还是女裤的演示字段。
     返回：dict，结构同 _result，model="mock-v0"、mock=True。
     回退：纯常量，不访问网络；用于未配 Key 或识别失败时兜底。
     流程：第1步 上传并识别。
     """
+    items = MOCK_ITEMS_WOMEN if garment_type == "women_panty" else MOCK_ITEMS
     return _result(
         image_url=image_url,
-        items=copy.deepcopy(MOCK_ITEMS),
+        items=copy.deepcopy(items),
         model="mock-v0",
         mock=True,
         latency_ms=1200,
@@ -332,11 +402,13 @@ def _mock_result(image_url: str | None) -> dict[str, Any]:
 # 真正的 Qwen-VL 调用：temperature=0.1 让抽取尽量确定；
 # 两次尝试之间追加一句"上一次输出不是合法 JSON"，用同一会话之外的提示纠偏，
 # 比直接失败重试更容易一次成功；仍失败就抛 RecognitionError 交给上层回退。
-def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
+def recognize_with_qwen(
+    image_url: str | None, garment_type: str = "bra"
+) -> dict[str, Any]:
     """
     调用 Qwen-VL 做真实识别，失败重试一次后抛错。
 
-    参数：image_url —— 样衣图片地址。
+    参数：image_url —— 样衣图片地址；garment_type —— 品类，决定提示词与字段。
     返回：dict，识别结果（含 model/usage/latency）。
     回退：未配置 DASHSCOPE_API_KEY 抛 RecognitionError；qwen3 系列显式关闭
           enable_thinking 以省 token；第一次失败后第二次在提示词里追加"只输出 JSON"；
@@ -361,7 +433,7 @@ def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
                 "role": "user",
                 "content": [
                     {"type": "image_url", "image_url": {"url": data_url}},
-                    {"type": "text", "text": _build_prompt()},
+                    {"type": "text", "text": _build_prompt(garment_type)},
                 ],
             },
         ],
@@ -385,7 +457,7 @@ def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
             response.raise_for_status()
             payload = response.json()
             content = _extract_message_content(payload)
-            items = _normalize_items(_parse_json(content))
+            items = _normalize_items(_parse_json(content), garment_type)
             return _result(
                 image_url=image_url,
                 items=items,
@@ -399,7 +471,8 @@ def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
             logger.warning("Qwen-VL attempt %s failed: %s", attempt + 1, exc)
             if attempt == 0:
                 body["messages"][1]["content"][1]["text"] = (
-                    _build_prompt() + "\n\n上一次输出不是合法 JSON。只输出 JSON 对象。"
+                    _build_prompt(garment_type)
+                    + "\n\n上一次输出不是合法 JSON。只输出 JSON 对象。"
                 )
 
     raise RecognitionError(f"Qwen-VL 调用失败：{last_error}") from last_error
@@ -407,11 +480,11 @@ def recognize_with_qwen(image_url: str | None) -> dict[str, Any]:
 
 # 对外唯一入口：vision_mode=qwen 且调用成功才用真模型，任何异常都退到 mock。
 # 回退原因只留 300 字：足够排查，又不会把整段堆栈写进数据库。
-def recognize(image_url: str | None) -> dict[str, Any]:
+def recognize(image_url: str | None, garment_type: str = "bra") -> dict[str, Any]:
     """
     识别总入口：配了 Qwen 就走真实识别，否则或失败时回落 mock。
 
-    参数：image_url —— 样衣图片地址。
+    参数：image_url —— 样衣图片地址；garment_type —— bra/women_panty。
     返回：dict，识别结果；回落时多带 fallback_reason 字段。
     回退：vision_mode 不是 qwen 直接用 mock；Qwen 任何异常都记 warning 后返回 mock，
           保证演示环境没 Key 也能走完六步（前端会显示"演示数据"横幅）。
@@ -420,10 +493,10 @@ def recognize(image_url: str | None) -> dict[str, Any]:
     settings = get_settings()
     if settings.vision_mode.strip().lower() == "qwen":
         try:
-            return recognize_with_qwen(image_url)
+            return recognize_with_qwen(image_url, garment_type)
         except Exception as exc:  # noqa: BLE001 - demo must keep running
             logger.warning("Qwen-VL failed, falling back to mock: %s", exc)
-            result = _mock_result(image_url)
+            result = _mock_result(image_url, garment_type)
             result["fallback_reason"] = str(exc)[:300]
             return result
-    return _mock_result(image_url)
+    return _mock_result(image_url, garment_type)

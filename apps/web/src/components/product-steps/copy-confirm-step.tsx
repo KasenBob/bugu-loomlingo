@@ -28,6 +28,7 @@ import {
   type Generation,
   type GenerationContent,
 } from "@/lib/api";
+import { sizeChartText, sizeChartTitle } from "@/lib/size-chart";
 
 /**
  * 向导第 5 步的 props（受控组件：数据由父页面传入，本组件不自己拉取）。
@@ -68,7 +69,7 @@ const FIELD_LABELS: Record<FieldKey, string> = {
 
 // 把后端的结构化 content 归一化成展示文本：
 // - bullets/keywords 是数组，需 join 成可读字符串；
-// - size_chart 是对象数组，拼成“尺码 下胸围 / 胸围”的多行文本。
+// - size_chart 是对象数组，文胸/女裤字段不同，交给 sizeChartText 统一拼行。
 // 这里不做任何业务判断，只负责“缺字段给空值”，避免渲染时 undefined。
 function textOf(content: GenerationContent) {
   return {
@@ -76,9 +77,7 @@ function textOf(content: GenerationContent) {
     bullets: Array.isArray(content.bullets) ? content.bullets : [],
     description: content.description ?? "",
     keywords: Array.isArray(content.keywords) ? content.keywords.join("、") : "",
-    size: (content.size_chart ?? [])
-      .map((row) => `${row.size} ${row.underbust} / ${row.bust}`)
-      .join("\n"),
+    size: sizeChartText(content.size_chart),
     fabric: content.fabric ?? "",
     care: content.care ?? "",
   };
@@ -352,7 +351,9 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
               {field("keywords", original.keywords)}
             </div>
             <div>
-              <p className="mb-1 text-xs font-medium text-[#8a9a9a]">尺码表</p>
+              <p className="mb-1 text-xs font-medium text-[#8a9a9a]">
+                {sizeChartTitle(generation.content.size_chart)}
+              </p>
               {field("size", original.size)}
             </div>
             <div>
@@ -388,7 +389,9 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
               {field("keywords", current.keywords)}
             </div>
             <div>
-              <p className="mb-1 text-xs font-medium text-[#8a9a9a]">尺码表</p>
+              <p className="mb-1 text-xs font-medium text-[#8a9a9a]">
+                {sizeChartTitle(generation.content.size_chart)}
+              </p>
               {field("size", current.size)}
             </div>
             <div>

@@ -4,7 +4,7 @@
 都不应误报。fixture 是内存里的 ``Generation``，只填 content 片段。
 """
 
-from app.models import Generation
+from app.models import Generation, Product
 from app.services.compliance import check_listing
 
 
@@ -39,6 +39,24 @@ def test_size_rule_accepts_local_measurement_terms() -> None:
         result = check_listing(_generation(text, language))
         size = next(item for item in result["checks"] if item["rule_id"] == "SIZE_CHART")
         assert size["level"] == "pass", (language, size)
+
+
+def test_women_size_warning_suggestion_uses_waist_hip() -> None:
+    """女裤尺码建议不能出现下胸围/上胸围，必须用腰围/臀围（P1-4）。"""
+    product = Product(
+        id="p-women-size",
+        sku="WP-SIZE",
+        title="女裤",
+        garment_type="women_panty",
+        attributes={},
+    )
+    generation = _generation("Soft brief for everyday wear.", "en")
+    generation.product = product
+    result = check_listing(generation)
+    size = next(item for item in result["checks"] if item["rule_id"] == "SIZE_CHART")
+    assert size["level"] == "warn"
+    assert "waist" in size["suggestion"].lower()
+    assert "underbust" not in size["suggestion"].lower()
 
 
 # 保护原产地规则的翻译兼容：把“中国制造”翻成 en/id/th 后仍应通过。

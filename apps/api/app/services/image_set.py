@@ -29,7 +29,6 @@ from app.services.detail_page import (
     LINE,
     MUTED,
     PAD,
-    SIZE_HEADERS,
     SOFT,
     W,
     _attr,
@@ -40,6 +39,7 @@ from app.services.detail_page import (
     _pill,
     _text,
     _wrap,
+    size_headers_for,
 )
 
 # 五类图的标题四语字典：既画在图上，也用于导出说明与前端缩略图标签。
@@ -263,7 +263,10 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
     """
     language = _lang(generation)
     labels = KIND_LABELS[language]
-    page = LABELS[language]
+    garment_type = getattr(product, "garment_type", "bra") or "bra"
+    page = dict(LABELS[language])
+    if garment_type == "women_panty":
+        page["lace_label"] = {"zh": "内裆", "en": "Gusset", "id": "Gusset", "th": "เป้า"}[language]
     canvas, draw = _frame(language)
     h1 = _font(36, language, bold=True)
     body = _font(24, language)
@@ -271,32 +274,62 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
 
     draw.text((PAD, 132), labels["material"], font=h1, fill=GREEN)
     content = generation.content or {}
-    notes = {
-        "zh": [
-            "柔软有弹性，贴身穿不闷；适合日常与轻运动。",
-            "没有硬钢圈，压力分散在整圈下围。",
-            "边缘平整，穿紧身衣不易显痕。",
-        ],
-        "en": [
-            "Soft, stretchy hand-feel; breathable for daily wear.",
-            "No hard underwire; pressure spread across the underband.",
-            "Smooth edge sits flat under fitted clothing.",
-        ],
-        "id": [
-            "Lembut dan elastis; nyaman dipakai sehari-hari.",
-            "Tanpa kawat keras; tekanan tersebar di underband.",
-            "Tepi halus, tidak mudah terlihat di pakaian ketat.",
-        ],
-        "th": [
-            "เนื้อผ้านุ่มยืดหยุ่น ระบายอากาศ ใส่สบายทุกวัน",
-            "ไม่มีโครงเหล็กแข็ง แรงกดกระจายทั่วฐานบรา",
-            "ขอบเรียบแนบเนื้อ ไม่เห็นรอยใต้เสื้อรัดรูป",
-        ],
-    }[language]
+    if garment_type == "women_panty":
+        notes = {
+            "zh": [
+                "面料挺括有垂感，久坐不易皱；通勤日常都合适。",
+                "腰头不卷边，坐下不勒腹，裤型保持利落。",
+                "内裆亲肤透气，贴身穿也安心。",
+            ],
+            "en": [
+                "Structured fabric with a clean drape; resists creasing through the day.",
+                "Waistband will not roll or dig in when you sit.",
+                "Skin-friendly, breathable gusset for all-day comfort.",
+            ],
+            "id": [
+                "Bahan berstruktur dengan jatuh indah; tidak mudah kusut seharian.",
+                "Pinggang tidak melipat dan tidak menekan saat duduk.",
+                "Gusset nyaman dan bernapas untuk pemakaian seharian.",
+            ],
+            "th": [
+                "ผ้าโครงสวยทิ้งตัว ไม่ยับง่ายแม้ใส่ทั้งวัน",
+                "เอวไม่พับ ไม่รัดท้องเวลานั่ง",
+                "เป้าใส่สบาย ระบายอากาศ ใส่ได้ทั้งวัน",
+            ],
+        }[language]
+    else:
+        notes = {
+            "zh": [
+                "柔软有弹性，贴身穿不闷；适合日常与轻运动。",
+                "没有硬钢圈，压力分散在整圈下围。",
+                "边缘平整，穿紧身衣不易显痕。",
+            ],
+            "en": [
+                "Soft, stretchy hand-feel; breathable for daily wear.",
+                "No hard underwire; pressure spread across the underband.",
+                "Smooth edge sits flat under fitted clothing.",
+            ],
+            "id": [
+                "Lembut dan elastis; nyaman dipakai sehari-hari.",
+                "Tanpa kawat keras; tekanan tersebar di underband.",
+                "Tepi halus, tidak mudah terlihat di pakaian ketat.",
+            ],
+            "th": [
+                "เนื้อผ้านุ่มยืดหยุ่น ระบายอากาศ ใส่สบายทุกวัน",
+                "ไม่มีโครงเหล็กแข็ง แรงกดกระจายทั่วฐานบรา",
+                "ขอบเรียบแนบเนื้อ ไม่เห็นรอยใต้เสื้อรัดรูป",
+            ],
+        }[language]
     facts = [
         (page["fabric_label"], _text(content.get("fabric")) or _attr(product, "fabric")),
         (page["craft_label"], _localized(_attr(product, "craft"), language)),
-        (page["lace_label"], _localized(_attr(product, "lace"), language)),
+        (
+            page["lace_label"],
+            _localized(
+                _attr(product, "gusset" if garment_type == "women_panty" else "lace"),
+                language,
+            ),
+        ),
     ]
     y = 206
     for index, (label, value) in enumerate(facts):
@@ -322,7 +355,16 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
     """
     language = _lang(generation)
     labels = KIND_LABELS[language]
-    page = LABELS[language]
+    garment_type = getattr(product, "garment_type", "bra") or "bra"
+    page = dict(LABELS[language])
+    if garment_type == "women_panty":
+        page["lace_label"] = {"zh": "内裆", "en": "Gusset", "id": "Gusset", "th": "เป้า"}[language]
+        page["size_note"] = {
+            "zh": "腰围 / 臀围（cm）",
+            "en": "Waist / Hip (cm)",
+            "id": "Pinggang / Pinggul (cm)",
+            "th": "รอบเอว / สะโพก (ซม.)",
+        }[language]
     canvas, draw = _frame(language)
     h1 = _font(36, language, bold=True)
     small = _font(19, language)
@@ -331,7 +373,7 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
     draw.text((PAD, 132), labels["size"], font=h1, fill=GREEN)
     draw.text((PAD, 190), page["size_note"], font=small, fill=MUTED)
     rows = [row for row in ((generation.content or {}).get("size_chart") or []) if isinstance(row, dict)]
-    headers = SIZE_HEADERS.get(language, SIZE_HEADERS["en"])
+    headers = size_headers_for(language, garment_type)
     top = 250
     row_h = 86
     draw.rounded_rectangle((PAD, top, W - PAD, top + row_h * (len(rows) + 1)), radius=16, fill=CARD)
@@ -343,14 +385,27 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
         y = top + index * row_h
         if index % 2 == 0:
             draw.rectangle((PAD, y, W - PAD, y + row_h), fill=SOFT)
-        for value, x in zip([row.get("size", ""), row.get("underbust", ""), row.get("bust", "")], col_x):
+        columns = (
+            ("size", "waist", "hip")
+            if garment_type == "women_panty"
+            else ("size", "underbust", "bust")
+        )
+        for value, x in zip([row.get(key, "") for key in columns], col_x):
             draw.text((x, y + 26), _text(value), font=body, fill=INK)
-    note = {
-        "zh": "请按实际下胸围与上胸围选择；亚洲尺码与欧美尺码不同。",
-        "en": "Measure your underbust and bust; Asian sizing differs from EU/US sizing.",
-        "id": "Ukur underbust dan bust; ukuran Asia berbeda dari EU/US.",
-        "th": "วัดรอบใต้หน้าอกและรอบอก; ขนาดเอเชียแตกต่างจาก EU/US",
-    }.get(language, "Measure your underbust and bust.")
+    if garment_type == "women_panty":
+        note = {
+            "zh": "请按实际腰围与臀围选择；亚洲尺码与欧美尺码不同。",
+            "en": "Measure your waist and hip; Asian sizing differs from EU/US sizing.",
+            "id": "Ukur pinggang dan pinggul; ukuran Asia berbeda dari EU/US.",
+            "th": "วัดรอบเอวและสะโพก; ขนาดเอเชียแตกต่างจาก EU/US",
+        }[language]
+    else:
+        note = {
+            "zh": "请按实际下胸围与上胸围选择；亚洲尺码与欧美尺码不同。",
+            "en": "Measure your underbust and bust; Asian sizing differs from EU/US sizing.",
+            "id": "Ukur underbust dan bust; ukuran Asia berbeda dari EU/US.",
+            "th": "วัดรอบใต้หน้าอกและรอบอก; ขนาดเอเชียแตกต่างจาก EU/US",
+        }.get(language, "Measure your underbust and bust.")
     draw.text((PAD, top + row_h * (len(rows) + 1) + 34), note, font=small, fill=MUTED)
     _footer(draw, product, language)
     return _png(canvas)
@@ -388,7 +443,15 @@ def build_scene_card(generation: Generation, product: Product) -> bytes:
     draw.text((PAD, band_top + 60), labels["scene"], font=_font(22, language, bold=True), fill=GOLD)
     title_lines = _wrap(draw, _title(generation), _font(52, language, bold=True), W - PAD * 2, language)
     _draw_lines(draw, title_lines[:2], PAD, band_top + 108, _font(52, language, bold=True), CARD, 64)
-    tagline = {"zh": "无钢圈 · 透气 · 日常通勤", "en": "WIRELESS · BREATHABLE · EVERYDAY", "id": "TANPA KAWAT · BERNAPAS · HARIAN", "th": "WIRELESS · BREATHABLE · EVERYDAY"}.get(language, "WIRELESS · BREATHABLE · EVERYDAY")
+    if getattr(product, "garment_type", "bra") == "women_panty":
+        tagline = {
+            "zh": "高腰 · 垂感 · 日常通勤",
+            "en": "HIGH WAIST · CLEAN DRAPE · EVERYDAY",
+            "id": "PINGGANG TINGGI · JATUH INDAH · HARIAN",
+            "th": "เอวสูง · ทรงทิ้งตัว · ใส่ทุกวัน",
+        }.get(language, "HIGH WAIST · CLEAN DRAPE · EVERYDAY")
+    else:
+        tagline = {"zh": "无钢圈 · 透气 · 日常通勤", "en": "WIRELESS · BREATHABLE · EVERYDAY", "id": "TANPA KAWAT · BERNAPAS · HARIAN", "th": "WIRELESS · BREATHABLE · EVERYDAY"}.get(language, "WIRELESS · BREATHABLE · EVERYDAY")
     draw.text((PAD, band_top + 300), tagline, font=_font(24, language), fill=(207, 224, 218))
     draw.text((PAD, band_top + 372), f"SKU {product.sku}", font=_font(16, language), fill=(150, 174, 168))
     return _png(canvas)

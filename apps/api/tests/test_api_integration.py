@@ -30,7 +30,12 @@ from PIL import Image
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Annotation, Generation, Product, ProductImage
-from app.services.image_edit import MODEL_SHOTS, ModelShotResult
+from app.services.image_edit import (
+    MODEL_SHOTS,
+    MODEL_SHOTS_LOWER,
+    CompositeImageError,
+    ModelShotResult,
+)
 
 
 def _png(size: tuple[int, int] = (8, 8), color: str = "white") -> bytes:
@@ -60,17 +65,61 @@ def _add_upload_image(product_id: str, data: bytes, sort_order: int = 0) -> Path
     return path
 
 
-def _model_results(*failed_keys: str) -> list[ModelShotResult]:
-    """造三张全躯干角度图的生成结果；failed_keys 里的 key 返回可读错误。
+def _add_model_image(
+    product_id: str,
+    filename: str = "ai-model-front.png",
+    color: str = "gray",
+    size: tuple[int, int] = (768, 1024),
+) -> Path:
+    """造一张 AI 正面底图：文件落盘 + kind=model/source=ai 行，供合成接口读取。"""
+    path = Path(get_settings().storage_dir) / f"base-{uuid4().hex}.png"
+    path.write_bytes(_png(size, color=color))
+    with SessionLocal() as db:
+        db.add(
+            ProductImage(
+                id=str(uuid4()),
+                product_id=product_id,
+                image_url=f"/media/{path.name}",
+                filename=filename,
+                kind="model",
+                source="ai",
+                sort_order=1,
+            )
+        )
+        db.commit()
+    return path
 
-    尺寸模拟真实裁切：正面 y0=150 为 1040×1386，两个侧身 y0=170 为 1024×1366。
+
+def _create_women_panty(client, title: str = "低腰蕾丝女裤") -> str:
+    response = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"WP-{uuid4().hex[:8]}",
+            "title": title,
+            "garment_type": "women_panty",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def _model_results(
+    *failed_keys: str, shots=MODEL_SHOTS
+) -> list[ModelShotResult]:
+    """造三张角度图的生成结果；failed_keys 里的 key 返回可读错误。
+
+    默认模拟文胸全躯干裁切：正面 1040×1386，侧身 1024×1366；
+    女裤传入 shots=MODEL_SHOTS_LOWER 时统一 1152×1536（不裁顶）。
     """
     results: list[ModelShotResult] = []
-    for shot in MODEL_SHOTS:
+    for shot in shots:
         if shot.key in failed_keys:
             results.append(ModelShotResult(shot, None, "生图任务超时"))
         else:
-            size = (1040, 1386) if shot.key == "front" else (1024, 1366)
+            if shots is MODEL_SHOTS_LOWER:
+                size = (1152, 1536)
+            else:
+                size = (1040, 1386) if shot.key == "front" else (1024, 1366)
             results.append(ModelShotResult(shot, _png(size, color="blue"), None))
     return results
 
@@ -1917,3 +1966,172 @@ def test_reviewer_can_still_read_content(client, auth) -> None:
     )
     assert response.status_code == 200, response.text
     assert response.json()["steps"]
+
+
+# 保护女裤 AI 模特契约：不再 400/隐藏入口，而是走“腰胯到大腿中部”三角度；
+# 三张文件名与顺序保持不变，前端不用为品类换一套渲染逻辑。
+def test_model_image_supports_women_panty_lower_body(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"WP-{uuid4().hex[:8]}",
+            "title": "高腰直筒女裤",
+            "garment_type": "women_panty",
+        },
+    )
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+    _add_upload_image(product_id, _png(color="white"))
+    seen: dict[str, object] = {}
+
+    def fake_generate(source, extra=None, *, garment_type="bra", **_kwargs):
+        seen.update(source=source, extra=extra, garment_type=garment_type)
+        return _model_results(shots=MODEL_SHOTS_LOWER)
+
+    monkeypatch.setattr("app.routes.generate_model_images", fake_generate)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert [image["filename"] for image in body["images"]] == [
+        "ai-model-front.png",
+        "ai-model-angle35.png",
+        "ai-model-angle65.png",
+    ]
+    assert "腰胯" in body["warning"] and "人工复核" in body["warning"]
+    assert seen["garment_type"] == "women_panty"
+    for image in body["images"]:
+        path = Path(get_settings().storage_dir) / image["image_url"].removeprefix("/media/")
+        with Image.open(path) as opened:
+            assert opened.size == (1152, 1536)
+
+
+# 商品保真合成是实验入口：成功只新增 1 张 kind=model/source=ai，warning 必须
+# 明确“实验/人工复核”，且不能动 5 张标准套图。这里 mock 合成算法，只锁路由契约。
+def test_composite_model_image_persists_one_shot(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client, title="低腰蕾丝女裤")
+    _add_upload_image(product_id, _png((1200, 1200), color="white"))
+    _add_model_image(product_id)
+    seen: dict[str, bytes] = {}
+
+    def fake_compose(source: bytes, base: bytes) -> bytes:
+        seen.update(source=source, base=base)
+        return _png((768, 1024), color="pink")
+
+    monkeypatch.setattr("app.routes.compose_model_image", fake_compose)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/composite", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["image"]["filename"] == "ai-model-composite.png"
+    assert body["image"]["kind"] == "model"
+    assert body["image"]["source"] == "ai"
+    assert body["applicable"] is True
+    assert "实验合成" in body["warning"] and "人工复核" in body["warning"]
+    assert seen["source"] and seen["base"]
+    with SessionLocal() as db:
+        rows = db.query(ProductImage).filter_by(product_id=product_id).all()
+        assert len(rows) == 3  # 上传图 + 正面底图 + 本次合成图
+        assert sum(row.filename == "ai-model-composite.png" for row in rows) == 1
+
+
+def test_composite_model_image_rejects_non_women_panty(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product = _create_product(client)
+    _add_upload_image(product["id"], _png())
+    _add_model_image(product["id"])
+    response = client.post(
+        f"/api/v1/products/{product['id']}/model-image/composite", json={}
+    )
+    assert response.status_code == 400
+    assert "只支持女裤" in response.json()["detail"]
+
+
+def test_composite_model_image_enforces_capacity(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client)
+    for index in range(19):
+        _add_upload_image(product_id, _png(), sort_order=index)
+    _add_model_image(product_id)  # 共 20 张
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/composite", json={}
+    )
+    assert response.status_code == 400
+    assert "20" in response.json()["detail"]
+
+
+def test_composite_model_image_failure_does_not_write(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client)
+    _add_upload_image(product_id, _png((1200, 1200), color="white"))
+    _add_model_image(product_id)
+
+    def fail_compose(_source: bytes, _base: bytes) -> bytes:
+        raise CompositeImageError("无法从商品图中抠出主体")
+
+    monkeypatch.setattr("app.routes.compose_model_image", fail_compose)
+    with SessionLocal() as db:
+        before = db.query(ProductImage).filter_by(product_id=product_id).count()
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/composite", json={}
+    )
+    assert response.status_code == 502
+    assert "抠出主体" in response.json()["detail"]
+    with SessionLocal() as db:
+        after = db.query(ProductImage).filter_by(product_id=product_id).count()
+        assert after == before
+        assert (
+            db.query(ProductImage)
+            .filter_by(product_id=product_id, filename="ai-model-composite.png")
+            .count()
+            == 0
+        )
+
+
+def test_composite_model_image_rejects_high_waist_without_writing(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """高腰/侧拼合成不可用时必须 422 早退：不生成、不写库、不占容量。
+
+    t39 验收发现旧实现会把明显失败的贴片当 ProductImage 落库；这里同时
+    断言合成函数没有被调用、图片数不变、没有 composite 文件记录。
+    """
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client, title="高腰收腹侧拼女裤")
+    _add_upload_image(product_id, _png((1200, 1200), color="white"))
+    _add_model_image(product_id)
+    with SessionLocal() as db:
+        before = db.query(ProductImage).filter_by(product_id=product_id).count()
+    assert before == 2
+
+    def must_not_compose(_source: bytes, _base: bytes) -> bytes:
+        raise AssertionError("高腰款不应调用合成算法")
+
+    monkeypatch.setattr("app.routes.compose_model_image", must_not_compose)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/composite", json={}
+    )
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["applicable"] is False
+    assert body["code"] == "composite_unsupported"
+    assert "高腰/侧拼" in body["detail"] and "暂不支持" in body["detail"]
+    with SessionLocal() as db:
+        after = db.query(ProductImage).filter_by(product_id=product_id).count()
+        assert after == before
+        assert (
+            db.query(ProductImage)
+            .filter_by(product_id=product_id, filename="ai-model-composite.png")
+            .count()
+            == 0
+        )

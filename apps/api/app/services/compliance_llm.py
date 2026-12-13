@@ -49,7 +49,7 @@ RULE_SPECS: list[dict[str, str]] = [
         "rule_id": "SIZE_CHART",
         "category": "尺码换算",
         "location": "size_chart",
-        "what": "默认单位是 cm，不要求写 cm；有尺码表并说明下胸围/上胸围测量方法即通过，不强制要求亚洲码换算。",
+        "what": "默认单位是 cm，不要求写 cm；有尺码表并说明该品类量体部位的测量方法即通过，不强制要求亚洲码换算。",
     },
     {
         "rule_id": "ORIGIN",
@@ -112,10 +112,14 @@ def _prompt(generation: Generation) -> str:
         f"- {item['rule_id']}（{item['category']}）：{item['what']}"
         for item in RULE_SPECS
     )
+    product = getattr(generation, "product", None)
+    garment_type = getattr(product, "garment_type", "bra") or "bra"
+    measure = "腰围/臀围" if garment_type == "women_panty" else "下胸围/上胸围"
     return f"""你是普宁内衣产业带的跨境商品合规审核员。请审核下面这套商品文案。
 
 【文案语言】{generation.language}
 【平台】{generation.platform}
+【品类】{"女裤" if garment_type == "women_panty" else "文胸"}（尺码建议只能使用 {measure}，不要出现另一品类的量体词）
 【版本】{generation.variant}（stable=稳健版，social=种草版，promo=促销版）
 【文案 JSON】
 {content}
@@ -131,7 +135,7 @@ def _prompt(generation: Generation) -> str:
 - 不要编造文案里没有的信息。
 - 成分：必须同时出现纤维名称和百分比。只有 Nylon/Spandex、棉/氨纶等名称、没有任何百分比时判 warn；只有 stretch fabric、bahan stretch、其他 等笼统描述时判 high；洗护完整不能抵消成分缺失。
 - 原产地：跨境平台 listing 未写原产地/制造地/进口商时判 high；写了但只到城市/工厂、没有国家时判 warn。
-- 尺码：默认单位是 cm，不要因为没写“cm”判 warn。有尺码表且说明下胸围/上胸围测量方法即 pass；只有数字、没有测量方法且没有亚洲码/目标市场换算时才 warn。
+- 尺码：默认单位是 cm，不要因为没写“cm”判 warn。有尺码表且说明{measure}测量方法即 pass；只有数字、没有测量方法且没有亚洲码/目标市场换算时才 warn。
 - 功效：{generation.platform} 为 id 时，push-up、lift、聚拢、托高按 KN-COMP-002 判 warn，建议改为 supportive fit；非 id 平台普通 push-up/support 描述可以 pass。
 - IMAGE 只审文案层面的图片描述；图片本身交给人工复核，默认 pass。
 - message 与 suggestion 各不超过 80 个汉字，避免长解释。

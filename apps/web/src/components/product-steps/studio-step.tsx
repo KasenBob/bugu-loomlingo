@@ -18,6 +18,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { sizeChartColumns, sizeChartText, sizeChartTitle } from "@/lib/size-chart";
 
 import { ProductNav } from "@/components/product-nav";
 import {
@@ -311,9 +312,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
       content.description,
       "",
       `Keywords: ${content.keywords.join(", ")}`,
-      `Size: ${content.size_chart
-        .map((row) => `${row.size} ${row.underbust}/${row.bust}`)
-        .join(" | ")}`,
+      `Size: ${sizeChartText(content.size_chart).replaceAll("\n", " | ")}`,
       `Fabric: ${content.fabric}`,
       `Care: ${content.care}`,
     ].join("\n");
@@ -376,6 +375,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
 
       <section className="mx-auto max-w-6xl px-6 py-10">
         <ProductNav
+          garmentType={product.garment_type ?? "bra"}
           title={product.title}
           sku={product.sku}
           status={product.status}
@@ -595,21 +595,27 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
 
                   <div className="mt-6 grid gap-4 md:grid-cols-2">
                     <div>
-                      <h3 className="text-xs font-semibold text-[#5b6b6b]">尺码表（cm）</h3>
+                      <h3 className="text-xs font-semibold text-[#5b6b6b]">{sizeChartTitle(content.size_chart)}</h3>
                       <table className="mt-2 w-full border-collapse text-[11px]">
                         <thead>
                           <tr className="bg-[#0f6b5c] text-white">
                             <th className="px-2 py-1.5 text-left font-medium">Size</th>
-                            <th className="px-2 py-1.5 text-left font-medium">Underbust</th>
-                            <th className="px-2 py-1.5 text-left font-medium">Bust</th>
+                            {sizeChartColumns(content.size_chart).map((column) => (
+                              <th key={column.key} className="px-2 py-1.5 text-left font-medium">
+                                {column.label}
+                              </th>
+                            ))}
                           </tr>
                         </thead>
                         <tbody>
                           {(content.size_chart ?? []).map((row) => (
                             <tr className="border-b border-[#eef2f0]" key={row.size}>
                               <td className="px-2 py-1.5">{row.size}</td>
-                              <td className="px-2 py-1.5">{row.underbust}</td>
-                              <td className="px-2 py-1.5">{row.bust}</td>
+                              {sizeChartColumns(content.size_chart).map((column) => (
+                                <td key={column.key} className="px-2 py-1.5">
+                                  {row[column.key] ?? "—"}
+                                </td>
+                              ))}
                             </tr>
                           ))}
                         </tbody>

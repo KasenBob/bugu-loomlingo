@@ -4,7 +4,7 @@ LLM 合规判定的四个边界：缺失规则要补齐、医疗宣称硬拦截�
 LLM 失败要降级到规则版。全部用 ``monkeypatch`` 替换 ``_call_llm``，不发真实请求。
 """
 
-from app.models import Generation
+from app.models import Generation, Product
 from app.services import compliance_llm
 
 
@@ -24,6 +24,22 @@ def _generation(description: str = "ผลิตในผู่หนิง ก�
             "care": "ซักมือ",
         },
     )
+
+
+def test_women_prompt_uses_waist_hip_measure_terms() -> None:
+    """女裤 LLM 合规提示词不能要求下胸围/上胸围（P1-4）。"""
+    product = Product(
+        id="p-women-llm",
+        sku="WP-LLM",
+        title="女裤",
+        garment_type="women_panty",
+        attributes={},
+    )
+    generation = _generation("Measure your waist and hip before ordering.")
+    generation.product = product
+    prompt = compliance_llm._prompt(generation)
+    assert "腰围/臀围" in prompt
+    assert "下胸围/上胸围" not in prompt
 
 
 def _pass_all() -> dict:

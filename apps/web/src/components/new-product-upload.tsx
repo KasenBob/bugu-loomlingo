@@ -19,10 +19,13 @@ import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 
 import {
   ATTRIBUTE_LABELS,
+  GARMENT_OPTIONS,
   createProduct,
   recognizeProduct,
+  resolveAttributeFields,
   uploadImage,
   uploadProductImage,
+  type GarmentType,
 } from "@/lib/api";
 
 // 上传流水线的 5 个阶段；busy 只包含中间三态，idle/error 允许再次提交。
@@ -36,17 +39,20 @@ const PHASES: { key: Exclude<Phase, "idle" | "error">; label: string }[] = [
   { key: "recognizing", label: "识别属性" },
 ];
 
-// 右侧“识别字段”提示的顺序；与 lib/api 的 ATTRIBUTE_LABELS 保持同一套 key。
-const ATTR_ORDER = [
-  "category",
-  "cup",
-  "strap",
-  "lace",
-  "fabric",
-  "craft",
-  "style",
-  "selling_points",
-];
+// 拍照要求按品类切换：女裤看腰头/裆部/裤长，文胸看杯型/肩带。
+// 文案只影响上传引导，不参与识别逻辑，因此放在组件内联即可。
+const SHOOTING_TIPS: Record<GarmentType, string[]> = {
+  bra: [
+    "平铺或挂拍，正面完整露出杯型与肩带。",
+    "浅色背景，避免花纹干扰工艺识别。",
+    "第一张作主图用于识别；洗标、成分标、面料细节可一起上传，最多 5 张。",
+  ],
+  women_panty: [
+    "平铺正面，腰头、裤身和裆部完整入镜。",
+    "浅色背景，避免褶皱堆叠遮住版型。",
+    "第一张作主图用于识别；腰头、裆部、面料细节可一起上传，最多 5 张。",
+  ],
+};
 
 // onDone 的第二个参数很关键：
 // - 2 = 创建+识别都成功，向导直接从“确认属性”开始；
@@ -67,6 +73,9 @@ export function NewProductUpload({ onDone }: Props) {
   const [images, setImages] = useState<PickedImage[]>([]);
   const imagesRef = useRef<PickedImage[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
+  // 品类是创建请求的一部分，必须在 onSubmit 前确定；
+  // 默认文胸，保证老用户不操作也能得到和以前一致的结果。
+  const [garmentType, setGarmentType] = useState<GarmentType>("bra");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -182,7 +191,11 @@ export function NewProductUpload({ onDone }: Props) {
       setProgress(30);
       setPhase("creating");
       const title = main.file.name.replace(/\.[^.]+$/, "") || "未命名样衣";
-      const product = await createProduct({ title, image_url: uploaded.url });
+      const product = await createProduct({
+        title,
+        image_url: uploaded.url,
+        garment_type: garmentType,
+      });
       createdProductId = product.id;
 
       if (details.length > 0) {
@@ -218,6 +231,35 @@ export function NewProductUpload({ onDone }: Props) {
   return (
     <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
       <section className="rounded-xl border border-[#e1e9e6] bg-white p-5">
+        {/* 品类放在图片区最上方：它决定识别字段、尺码表列和第 6 步入口，
+            用户先选品类再传图，避免传完才发现字段不对。 */}
+        <div className="mb-4 rounded-lg border border-[#e1e9e6] bg-[#fbfcfc] px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-[#1f2a2a]">品类</span>
+              <p className="mt-0.5 text-[10px] text-[#8a9a9a]">
+                决定识别字段与尺码表；创建后不可修改。
+              </p>
+            </div>
+            <div className="flex items-center gap-1 rounded-lg border border-[#d9e2e0] bg-white p-0.5">
+              {GARMENT_OPTIONS.map((option) => (
+                <button
+                  className={`rounded-md px-3 py-1.5 text-xs transition ${
+                    garmentType === option.value
+                      ? "bg-[#0f6b5c] font-medium text-white"
+                      : "text-[#5b6b6b] hover:bg-[#f4f7f6]"
+                  }`}
+                  key={option.value}
+                  onClick={() => setGarmentType(option.value)}
+                  type="button"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-sm font-semibold">样衣图片</h2>
           <span className="text-[10px] text-[#8a9a9a]">JPG / PNG / WebP · ≤10MB</span>
@@ -398,12 +440,12 @@ export function NewProductUpload({ onDone }: Props) {
         <section className="rounded-xl border border-[#e1e9e6] bg-white p-4">
           <h2 className="text-sm font-semibold">识别字段</h2>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            {ATTR_ORDER.map((key) => (
+            {resolveAttributeFields(garmentType).map((field) => (
               <div
                 className="rounded-lg border border-[#eef2f0] bg-[#fbfcfc] px-2.5 py-2 text-[11px] text-[#5b6b6b]"
-                key={key}
+                key={field.key}
               >
-                {ATTRIBUTE_LABELS[key]}
+                {ATTRIBUTE_LABELS[field.key] ?? field.label}
               </div>
             ))}
           </div>
@@ -415,9 +457,9 @@ export function NewProductUpload({ onDone }: Props) {
         <section className="rounded-xl border border-[#e1e9e6] bg-white p-4">
           <h2 className="text-sm font-semibold">拍摄要求</h2>
           <ul className="mt-2 space-y-1.5 text-[11px] leading-5 text-[#5b6b6b]">
-            <li>平铺或挂拍，正面完整露出杯型与肩带。</li>
-            <li>浅色背景，避免花纹干扰工艺识别。</li>
-            <li>第一张作主图用于识别；洗标、成分标、面料细节可一起上传，最多 5 张。</li>
+            {SHOOTING_TIPS[garmentType].map((tip) => (
+              <li key={tip}>{tip}</li>
+            ))}
           </ul>
         </section>
       </aside>

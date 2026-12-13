@@ -27,26 +27,20 @@ import {
   getAnnotationFields,
   getProduct,
   recognizeProduct,
+  resolveAttributeFields,
   updateProductAttribute,
   updateSizeChart,
   type AnnotationField,
   type AttributeValue,
+  type AttributeField,
+  type GarmentType,
   type Product,
   type Recognition,
   type SizeChartRow,
 } from "@/lib/api";
 
-// 8 个固定属性的展示顺序；与 lib/api 的 ATTRIBUTE_LABELS、后端识别字段保持一致。
-const ATTR_ORDER = [
-  "category",
-  "cup",
-  "strap",
-  "lace",
-  "fabric",
-  "craft",
-  "style",
-  "selling_points",
-];
+// 注意：这里不再写死 8 个字段。文胸和女裤的字段集合不同，
+// 字段列表统一从 resolveAttributeFields(product.garment_type, 后端字段) 派生。
 
 // 类型守卫：Product.attributes 既可能是 Recognition（含 items），也可能是旧格式。
 // 用 `"items" in value` 区分，而不是强转 —— 旧数据没有 items 时页面要能安全降级。
@@ -58,28 +52,78 @@ function isRecognition(
 
 // 尺码表兜底值：识别不会猜尺码，后端没填时页面给一份可编辑的常见区间，
 // 同时明确提示“请按工厂实际数据填写”，避免默认值被误当成真实商品事实。
-const DEFAULT_SIZE_CHART: SizeChartRow[] = [
-  { size: "S", underbust: "68–72", bust: "78–82" },
-  { size: "M", underbust: "73–77", bust: "83–87" },
-  { size: "L", underbust: "78–82", bust: "88–92" },
-  { size: "XL", underbust: "83–88", bust: "93–98" },
-];
+// 两套默认值对应两种品类的量体部位，不能混用。
+const DEFAULT_SIZE_CHARTS: Record<GarmentType, SizeChartRow[]> = {
+  bra: [
+    { size: "S", underbust: "68–72", bust: "78–82" },
+    { size: "M", underbust: "73–77", bust: "83–87" },
+    { size: "L", underbust: "78–82", bust: "88–92" },
+    { size: "XL", underbust: "83–88", bust: "93–98" },
+  ],
+  women_panty: [
+    { size: "S", waist: "62–66", hip: "86–90" },
+    { size: "M", waist: "67–71", hip: "91–95" },
+    { size: "L", waist: "72–77", hip: "96–101" },
+    { size: "XL", waist: "78–84", hip: "102–108" },
+  ],
+};
+
+/** 尺码表按品类取列定义：key 是 SizeChartRow 的字段，label/placeholder 用于表头与输入框。 */
+const SIZE_COLUMNS: Record<
+  GarmentType,
+  { key: "underbust" | "bust" | "waist" | "hip"; label: string; placeholder: string }[]
+> = {
+  bra: [
+    { key: "underbust", label: "下胸围（cm）", placeholder: "68–72" },
+    { key: "bust", label: "上胸围（cm）", placeholder: "78–82" },
+  ],
+  women_panty: [
+    { key: "waist", label: "腰围（cm）", placeholder: "62–66" },
+    { key: "hip", label: "臀围（cm）", placeholder: "86–90" },
+  ],
+};
 
 // 容错解析：后端 size_chart 可能是任意 JSON。
-// 逐行校验 size/underbust/bust 三个字段都存在才保留，否则整表回退到默认值。
+// 按品类逐行校验“尺码 + 该品类两列”都存在才保留，否则整表回退到该品类的默认值。
+// 注意：老文胸数据里没有 waist/hip，女裤数据里没有 underbust/bust，
+// 所以不能对四个列做统一校验，否则会把正常数据整表丢掉。
 function readSizeChart(product: Product): SizeChartRow[] {
+  const garmentType: GarmentType = product.garment_type ?? "bra";
+  const defaults = DEFAULT_SIZE_CHARTS[garmentType];
+  const columns = SIZE_COLUMNS[garmentType].map((column) => column.key);
   const raw = (product.attributes as { size_chart?: unknown }).size_chart;
-  if (!Array.isArray(raw)) return DEFAULT_SIZE_CHART;
+  if (!Array.isArray(raw)) return defaults;
   const rows = raw.flatMap((row) => {
     if (!row || typeof row !== "object") return [];
     const item = row as Record<string, unknown>;
     const size = String(item.size ?? "").trim();
-    const underbust = String(item.underbust ?? "").trim();
-    const bust = String(item.bust ?? "").trim();
-    if (!size || !underbust || !bust) return [];
-    return [{ size, underbust, bust }];
+    const values = columns.map((key) => String(item[key] ?? "").trim());
+    if (!size || values.some((value) => !value)) return [];
+    return [
+      {
+        size,
+        ...Object.fromEntries(columns.map((key, index) => [key, values[index]])),
+      } as SizeChartRow,
+    ];
   });
-  return rows.length ? rows : DEFAULT_SIZE_CHART;
+  return rows.length ? rows : defaults;
+}
+
+// 判断商品是否已经持久化过一份“合法”的尺码表。
+// 只检查数组存在且每行都有当前品类需要的两列；真正的业务校验仍交给后端 PATCH。
+// 为什么需要：第 2 步看到的默认表只是前端兜底，没落库时内容生成会回落到后端的默认表，
+// 造成“第 2 步 67–71，长图却是 66–70”的商品事实错误。
+function hasPersistedSizeChart(product: Product): boolean {
+  const garmentType: GarmentType = product.garment_type ?? "bra";
+  const columns = SIZE_COLUMNS[garmentType].map((column) => column.key);
+  const raw = (product.attributes as { size_chart?: unknown }).size_chart;
+  if (!Array.isArray(raw) || raw.length === 0) return false;
+  return raw.every((row) => {
+    if (!row || typeof row !== "object") return false;
+    const item = row as Record<string, unknown>;
+    return Boolean(String(item.size ?? "").trim()) &&
+      columns.every((key) => Boolean(String(item[key] ?? "").trim()));
+  });
 }
 
 // 置信度分三档配色：<80% 橙色（待确认）、80–90% 浅绿、≥90% 深绿。
@@ -168,7 +212,7 @@ function AttributeCard({
               </datalist>
               <p className="mt-1 text-[10px] text-[#9aa8a5]">
                 {name === "selling_points"
-                  ? "多个卖点用 / 分隔，例如：聚拢 / 不勒 / 透气"
+                  ? "多个卖点用 / 分隔，例如：不勒 / 透气 / 舒适"
                   : "可直接输入，或从候选中选择"}
               </p>
             </div>
@@ -258,13 +302,16 @@ function AttributeCard({
   );
 }
 
-// 尺码表编辑器：1–12 行，保存前要求每行三列都非空。
+// 尺码表编辑器：1–12 行，保存前要求每行“尺码 + 该品类两列”都非空。
 // 尺码是商品事实，AI 不参与；这里只做人工录入与校验。
+// 文胸列：下胸围/上胸围；女裤列：腰围/臀围——由 columns 决定，组件本身不判断品类。
 function SizeChartCard({
   rows,
+  columns,
   onSave,
 }: {
   rows: SizeChartRow[];
+  columns: { key: "underbust" | "bust" | "waist" | "hip"; label: string; placeholder: string }[];
   onSave: (rows: SizeChartRow[]) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -280,9 +327,13 @@ function SizeChartCard({
 
   function addRow() {
     if (draft.length >= 12) return;
+    // 新行只带品类对应的列，避免把另一品类的字段（如 bust）写进女裤表。
     setDraft((current) => [
       ...current,
-      { size: "", underbust: "", bust: "" },
+      {
+        size: "",
+        ...Object.fromEntries(columns.map((column) => [column.key, ""])),
+      } as SizeChartRow,
     ]);
   }
 
@@ -293,17 +344,25 @@ function SizeChartCard({
 
   // 保存前整体 trim 并校验：任一行缺列就整表拒绝，
   // 避免把半填的行写进 Listing/合规检查。
+  // 只提交当前品类需要的列：多余的 key 会被后端按 garment_type 拒绝或忽略。
   async function save() {
     const clean = draft.map((row) => ({
       size: row.size.trim(),
-      underbust: row.underbust.trim(),
-      bust: row.bust.trim(),
-    }));
+      ...Object.fromEntries(
+        columns.map((column) => [column.key, String(row[column.key] ?? "").trim()]),
+      ),
+    })) as SizeChartRow[];
     if (
       !clean.length ||
-      clean.some((row) => !row.size || !row.underbust || !row.bust)
+      clean.some(
+        (row) =>
+          !row.size ||
+          columns.some((column) => !String(row[column.key] ?? "").trim()),
+      )
     ) {
-      setError("每一行的尺码、下胸围、上胸围都要填写。");
+      setError(
+        `每一行的尺码、${columns.map((column) => column.label).join("、")}都要填写。`,
+      );
       return;
     }
     setSaving(true);
@@ -324,7 +383,8 @@ function SizeChartCard({
         <div>
           <h2 className="text-sm font-semibold">尺码表</h2>
           <p className="mt-1 text-[10px] text-[#5b6b6b]">
-            商品事实，会写进 Listing、合规检查和导出包。识别不会猜尺码，请按工厂实际数据填写。
+            商品事实，会写进 Listing、合规检查和导出包。识别不会猜尺码，请按工厂实际数据填写；
+            点“保存尺码表”或确认属性时会写入后端，刷新后仍保留。
           </p>
         </div>
         {!editing ? (
@@ -353,8 +413,11 @@ function SizeChartCard({
           <thead>
             <tr className="border-b border-[#d9e2e0] bg-[#eef5f2] text-[10px] text-[#5b6b6b]">
               <th className="px-3 py-2 font-medium">尺码</th>
-              <th className="px-3 py-2 font-medium">下胸围（cm）</th>
-              <th className="px-3 py-2 font-medium">上胸围（cm）</th>
+              {columns.map((column) => (
+                <th className="px-3 py-2 font-medium" key={column.key}>
+                  {column.label}
+                </th>
+              ))}
               {editing ? <th className="w-12 px-3 py-2" /> : null}
             </tr>
           </thead>
@@ -373,32 +436,22 @@ function SizeChartCard({
                     <span className="font-semibold">{row.size}</span>
                   )}
                 </td>
-                <td className="px-3 py-2">
-                  {editing ? (
-                    <input
-                      className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
-                      onChange={(event) =>
-                        updateRow(index, "underbust", event.target.value)
-                      }
-                      placeholder="68–72"
-                      value={row.underbust}
-                    />
-                  ) : (
-                    row.underbust
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  {editing ? (
-                    <input
-                      className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
-                      onChange={(event) => updateRow(index, "bust", event.target.value)}
-                      placeholder="78–82"
-                      value={row.bust}
-                    />
-                  ) : (
-                    row.bust
-                  )}
-                </td>
+                {columns.map((column) => (
+                  <td className="px-3 py-2" key={column.key}>
+                    {editing ? (
+                      <input
+                        className="w-28 rounded-md border border-[#d9e2e0] px-2 py-1 text-xs outline-none focus:border-[#0f6b5c]"
+                        onChange={(event) =>
+                          updateRow(index, column.key, event.target.value)
+                        }
+                        placeholder={column.placeholder}
+                        value={row[column.key] ?? ""}
+                      />
+                    ) : (
+                      row[column.key]
+                    )}
+                  </td>
+                ))}
                 {editing ? (
                   <td className="px-3 py-2 text-right">
                     <button
@@ -514,10 +567,10 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
 
   useEffect(() => {
     // 标注字段候选值是“锦上添花”：失败就退化为空候选，不影响识别结果展示。
-    getAnnotationFields()
+    getAnnotationFields(product?.garment_type ?? "bra")
       .then((data) => setFields(data.fields))
       .catch(() => setFields([]));
-  }, []);
+  }, [product?.garment_type]);
 
   useEffect(() => {
     // 识别进度是模拟的（同步 HTTP 无法上报真实进度），封顶 93%，
@@ -570,6 +623,15 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     setAttributeError(null);
     setConfirming(true);
     try {
+      // 双向兜底（与 t33 后端约定）：确认属性即确认“当前这张尺码表”是商品事实。
+      // 如果用户没点过“保存尺码表”、attributes 里还没有合法 size_chart，
+      // 先把当前可见表 PATCH 落库，再 confirm；否则内容生成会读后端默认表，
+      // 出现第 2 步与 Listing/长图/CSV 尺码不一致的 P1。
+      // 已有合法 size_chart 时不覆盖，避免把用户已经保存的值改回默认值。
+      if (!hasPersistedSizeChart(product)) {
+        const saved = await updateSizeChart(product.id, readSizeChart(product));
+        setProduct(saved);
+      }
       await confirmProductAttributes(product.id);
       onAdvance?.(3);
     } catch (err) {
@@ -647,20 +709,29 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     ? product.attributes
     : null;
   const items = recognition?.items ?? {};
-  const ordered = ATTR_ORDER.filter((key) => items[key]);
-  const extra = Object.keys(items).filter((key) => !ATTR_ORDER.includes(key));
+  const garmentType: GarmentType = product.garment_type ?? "bra";
+  const attributeFields: AttributeField[] = resolveAttributeFields(
+    garmentType,
+    fields,
+  );
+  const attrKeys = attributeFields.map((field) => field.key);
+  const ordered = attrKeys.filter((key) => items[key]);
+  const extra = Object.keys(items).filter((key) => !attrKeys.includes(key));
   const overall = recognition?.overall_confidence ?? 0;
   const lowCount = Object.values(items).filter(
     (item) => item.confidence < 0.8,
   ).length;
-  const missingCount = ATTR_ORDER.filter((key) => !items[key]).length;
+  const missingCount = attrKeys.filter((key) => !items[key]).length;
   const pendingCount = lowCount + missingCount;
+  const sizeColumns = SIZE_COLUMNS[garmentType];
+  const attrCount = attrKeys.length;
   const confirmed = product.status === "confirmed";
 
   return (
     <div className="text-[#1f2a2a]">
       <section className="mx-auto max-w-6xl px-6 py-10">
         <ProductNav
+          garmentType={garmentType}
           title={product.title}
           sku={product.sku}
           status={product.status}
@@ -691,7 +762,7 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
         {recognizing ? (
           <div className="mb-4 rounded-xl border border-[#d8e6e1] bg-white px-4 py-3">
             <div className="flex items-center justify-between text-xs text-[#5b6b6b]">
-              <span>正在识别 8 个属性，请稍候…</span>
+              <span>正在识别 {attrCount} 个属性，请稍候…</span>
               <span className="font-semibold text-[#0f6b5c]">{recognizeProgress}%</span>
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#eef2f0]">
@@ -846,7 +917,11 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
             </div>
 
             {recognition && ordered.length > 0 ? (
-              <SizeChartCard rows={readSizeChart(product)} onSave={onSaveSizeChart} />
+              <SizeChartCard
+                columns={sizeColumns}
+                onSave={onSaveSizeChart}
+                rows={readSizeChart(product)}
+              />
             ) : null}
 
             {sizeChartError ? (
@@ -863,10 +938,10 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
                   </p>
                   <p className="mt-1 text-xs text-[#5b6b6b]">
                     {confirmed
-                      ? "8 个属性已锁定；第 3 步会使用这份属性生成第一版内容。"
+                      ? `${attrCount} 个属性已锁定；第 3 步会使用这份属性生成第一版内容。`
                       : pendingCount > 0
                         ? `还有 ${pendingCount} 项待确认。逐项点“确认无误”或“修改”，全部通过后再进入下一步。`
-                        : "8 个属性都已达到 80% 以上，可以确认并进入内容生成。"}
+                        : `${attrCount} 个属性都已达到 80% 以上，可以确认并进入内容生成。`}
                   </p>
                 </div>
                 <span className={`inline-flex items-center justify-center rounded-xl border px-5 py-2.5 text-sm font-semibold ${

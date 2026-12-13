@@ -73,6 +73,7 @@ def _listing_markdown(product: Product, generation: Generation, report: dict[str
     流程：第6步 导出 ZIP（listing.md）。
     """
     content = generation.content or {}
+    garment_type = getattr(product, "garment_type", "bra") or "bra"
     size_chart = content.get("size_chart") or []
     sources = content.get("sources") or []
     bullets = content.get("bullets") or []
@@ -106,13 +107,27 @@ def _listing_markdown(product: Product, generation: Generation, report: dict[str
         "",
         "## Size chart (cm)",
         "",
-        "| Size | Underbust | Bust |",
-        "| --- | --- | --- |",
-        *[
-            f"| {_text(row.get('size'))} | {_text(row.get('underbust'))} | {_text(row.get('bust'))} |"
-            for row in size_chart
-            if isinstance(row, dict)
-        ],
+        *(
+            [
+                "| Size | Waist | Hip |",
+                "| --- | --- | --- |",
+                *[
+                    f"| {_text(row.get('size'))} | {_text(row.get('waist'))} | {_text(row.get('hip'))} |"
+                    for row in size_chart
+                    if isinstance(row, dict)
+                ],
+            ]
+            if garment_type == "women_panty"
+            else [
+                "| Size | Underbust | Bust |",
+                "| --- | --- | --- |",
+                *[
+                    f"| {_text(row.get('size'))} | {_text(row.get('underbust'))} | {_text(row.get('bust'))} |"
+                    for row in size_chart
+                    if isinstance(row, dict)
+                ],
+            ]
+        ),
         "",
         "## Fabric & care",
         "",
@@ -151,6 +166,7 @@ def _listing_text(product: Product, generation: Generation) -> str:
     流程：第6步 导出 ZIP（listing.txt）。
     """
     content = generation.content or {}
+    garment_type = getattr(product, "garment_type", "bra") or "bra"
     bullets = content.get("bullets") or []
     keywords = content.get("keywords") or []
     size_chart = content.get("size_chart") or []
@@ -165,11 +181,19 @@ def _listing_text(product: Product, generation: Generation) -> str:
         "Keywords: " + ", ".join(_text(item) for item in keywords),
         "",
         "Size chart (cm):",
-        *[
-            f"{_text(row.get('size'))}: underbust {_text(row.get('underbust'))}, bust {_text(row.get('bust'))}"
-            for row in size_chart
-            if isinstance(row, dict)
-        ],
+        *(
+            [
+                f"{_text(row.get('size'))}: waist {_text(row.get('waist'))}, hip {_text(row.get('hip'))}"
+                for row in size_chart
+                if isinstance(row, dict)
+            ]
+            if garment_type == "women_panty"
+            else [
+                f"{_text(row.get('size'))}: underbust {_text(row.get('underbust'))}, bust {_text(row.get('bust'))}"
+                for row in size_chart
+                if isinstance(row, dict)
+            ]
+        ),
         "",
         f"Fabric: {_text(content.get('fabric'))}",
         f"Care: {_text(content.get('care'))}",
@@ -182,7 +206,9 @@ def _listing_text(product: Product, generation: Generation) -> str:
 
 # 尺码表 CSV 用 utf-8-sig：带 BOM 才能让 Excel（尤其 Windows 中文版）
 # 正确识别中文表头，否则会是乱码。
-def _size_chart_csv(content: dict[str, Any]) -> bytes:
+def _size_chart_csv(
+    content: dict[str, Any], garment_type: str = "bra"
+) -> bytes:
     """
     把尺码表转成 CSV 字节（带 UTF-8 BOM，Excel 打开不乱码）。
 
@@ -193,10 +219,24 @@ def _size_chart_csv(content: dict[str, Any]) -> bytes:
     """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(["size", "underbust_cm", "bust_cm"])
+    if garment_type == "women_panty":
+        writer.writerow(["size", "waist_cm", "hip_cm"])
+    else:
+        writer.writerow(["size", "underbust_cm", "bust_cm"])
     for row in content.get("size_chart") or []:
         if isinstance(row, dict):
-            writer.writerow([row.get("size", ""), row.get("underbust", ""), row.get("bust", "")])
+            if garment_type == "women_panty":
+                writer.writerow(
+                    [row.get("size", ""), row.get("waist", ""), row.get("hip", "")]
+                )
+            else:
+                writer.writerow(
+                    [
+                        row.get("size", ""),
+                        row.get("underbust", ""),
+                        row.get("bust", ""),
+                    ]
+                )
     return buffer.getvalue().encode("utf-8-sig")
 
 
@@ -313,6 +353,22 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
     """
     platform = generation.platform
     language = generation.language
+    is_women = getattr(product, "garment_type", "bra") == "women_panty"
+    size_line = (
+        "按 `S/M/L/XL` 逐行填腰围、臀围（cm）。"
+        if is_women
+        else "按 `S/M/L/XL` 逐行填下胸围、上胸围（cm）。"
+    )
+    attr_line = (
+        "品类、腰型、版型、面料、工艺、风格、内裆、卖点。"
+        if is_women
+        else "品类、杯型、肩带、花边、面料、工艺、风格、卖点。"
+    )
+    title_tip = (
+        "品类 + 腰型/版型 + 核心卖点 + 适用场景"
+        if is_women
+        else "品类 + 杯型 + 核心卖点 + 适用场景"
+    )
     platform_label = {
         "tiktok": "TikTok Shop",
         "shopee": "Shopee",
@@ -345,8 +401,8 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
 3. **传副图/套图**：`images/set/01-*` 到 `05-*` 按顺序传；`images/scene.png` 可放最后一张。
 4. **填标题与卖点**：从 `listing.txt` 复制标题、5 条卖点；不要一次把整段描述塞进标题。
 5. **填描述**：复制 `listing.txt` 的 Description；如平台限制字数，优先保留前三段和尺码提示。
-6. **填尺码表**：优先导入 `size_chart.csv`；不能导入就按 `S/M/L/XL` 逐行填下胸围、上胸围（cm）。
-7. **填属性**：按 `attributes.json` 填品类、杯型、肩带、花边、面料、工艺、风格、卖点。
+6. **填尺码表**：优先导入 `size_chart.csv`；不能导入就{size_line}
+7. **填属性**：按 `attributes.json` 填{attr_line}
 8. **传详情长图**：`images/long-image.png` 放详情区；若平台限制高度，可切成 2–3 段上传。
 9. **提交前复核**：成分百分比、原产地、尺码单位、图片授权四项，必须和实物/洗标一致。
 
@@ -375,7 +431,7 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
 
 ## 四、常见问题
 
-- **标题太长**：先删修饰词，保留“品类 + 杯型 + 核心卖点 + 适用场景”。
+- **标题太长**：先删修饰词，保留“{title_tip}”。
 - **尺码表导入失败**：用 `size_chart.csv` 的列名对照平台模板改表头，再导入。
 - **详情长图太高**：按 2–3 段切，文件名加 `-1/-2/-3` 后按顺序上传。
 - **平台说图片不规范**：优先换回 `images/main.*` 原图；合成场景图只作辅助。
@@ -508,7 +564,9 @@ def build_export(
 
     files["listing.md"] = _listing_markdown(product, generation, report).encode("utf-8")
     files["listing.txt"] = _listing_text(product, generation).encode("utf-8")
-    files["size_chart.csv"] = _size_chart_csv(content)
+    files["size_chart.csv"] = _size_chart_csv(
+        content, getattr(product, "garment_type", "bra") or "bra"
+    )
     files["attributes.json"] = _json_bytes(product.attributes or {})
     files["compliance_report.json"] = _json_bytes(report)
 

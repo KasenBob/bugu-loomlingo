@@ -16,10 +16,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { garmentLabel, type GarmentType } from "@/lib/api";
+
 type ProductNavProps = {
   title: string;
   sku: string;
   status: string;
+  /** 品类；老调用方不传时按文胸展示，保持向后兼容。 */
+  garmentType?: GarmentType;
   actions?: ReactNode;
 };
 
@@ -35,7 +39,13 @@ const STATUS: Record<string, { label: string; tone: string }> = {
  * title/sku 展示产品身份，status 映射为中文状态徽标，
  * actions 由页面注入操作按钮（如刷新、返回列表），组件自身不发请求。
  */
-export function ProductNav({ title, sku, status, actions }: ProductNavProps) {
+export function ProductNav({
+  title,
+  sku,
+  status,
+  garmentType = "bra",
+  actions,
+}: ProductNavProps) {
   // 后端新增状态时前端可能还没同步；这里用“原样显示 status”兜底，
   // 保证页面可用，而不是白屏。
   const badge = STATUS[status] ?? {
@@ -60,6 +70,10 @@ export function ProductNav({ title, sku, status, actions }: ProductNavProps) {
           </h1>
           <span className={`rounded-full border px-2.5 py-1 text-[10px] ${badge.tone}`}>
             {badge.label}
+          </span>
+          {/* 品类徽章和状态徽章并列：状态回答“走到哪一步”，品类回答“这是什么商品”。 */}
+          <span className="rounded-full border border-[#d9c9a3] bg-[#fbf7ec] px-2.5 py-1 text-[10px] text-[#8a5a16]">
+            {garmentLabel(garmentType)}
           </span>
           <span className="text-[11px] text-[#8a9a9a]">{sku}</span>
         </div>

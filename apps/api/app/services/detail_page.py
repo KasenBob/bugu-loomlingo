@@ -52,6 +52,29 @@ ATTR_I18N: dict[str, dict[str, str]] = {
     "蕾丝/网纱": {"en": "Lace / mesh", "id": "Renda / mesh", "th": "ลูกไม้ / ตาข่าย"},
     "可拆卸": {"en": "Removable", "id": "Bisa dilepas", "th": "ถอดได้"},
     "固定": {"en": "Fixed", "id": "Tetap", "th": "ติดตั้ง"},
+    # 女裤属性：详情页/套图共用这张离线翻译表。
+    "高腰": {"en": "High waist", "id": "Pinggang tinggi", "th": "เอวสูง"},
+    "中腰": {"en": "Mid waist", "id": "Pinggang sedang", "th": "เอวกลาง"},
+    "低腰": {"en": "Low waist", "id": "Pinggang rendah", "th": "เอวต่ำ"},
+    "修身": {"en": "Slim fit", "id": "Slim fit", "th": "ทรงสลิม"},
+    "直筒": {"en": "Straight leg", "id": "Straight leg", "th": "ทรงตรง"},
+    "阔腿": {"en": "Wide leg", "id": "Wide leg", "th": "ขากว้าง"},
+    "锥形": {"en": "Tapered leg", "id": "Tapered leg", "th": "ทรงสอบ"},
+    "无痕裁剪": {"en": "Seamless cut", "id": "Potongan seamless", "th": "ตัดไร้ตะเข็บ"},
+    "包边": {"en": "Bound edges", "id": "Tepi dibalut", "th": "ขอบเย็บ"},
+    "压线": {"en": "Topstitching", "id": "Jahitan hias", "th": "เดินเส้น"},
+    "口袋": {"en": "Pockets", "id": "Saku", "th": "กระเป๋า"},
+    "纯棉裆": {"en": "Cotton gusset", "id": "Gusset katun", "th": "เป้าฝ้าย"},
+    "棉裆": {"en": "Cotton gusset", "id": "Gusset katun", "th": "เป้าฝ้าย"},
+    "其他": {"en": "Other", "id": "Lainnya", "th": "อื่น ๆ"},
+    "网眼裆": {"en": "Mesh gusset", "id": "Gusset mesh", "th": "เป้าตาข่าย"},
+    "无痕裆": {"en": "Seamless gusset", "id": "Gusset seamless", "th": "เป้าไร้ตะเข็บ"},
+    "西装面料": {"en": "Suit fabric", "id": "Kain setelan", "th": "ผ้าสูท"},
+    "牛仔": {"en": "Denim", "id": "Denim", "th": "เดนิม"},
+    "通勤": {"en": "Office", "id": "Kantor", "th": "ออฟฟิศ"},
+    "休闲": {"en": "Casual", "id": "Kasual", "th": "ลำลอง"},
+    "运动": {"en": "Sporty", "id": "Sporty", "th": "กีฬา"},
+    "度假": {"en": "Resort", "id": "Liburan", "th": "รีสอร์ต"},
 }
 
 # 尺码表列名（尺码/下胸围/上胸围/建议体重）的四语版本。
@@ -61,6 +84,18 @@ SIZE_HEADERS: dict[str, list[str]] = {
     "id": ["Ukuran", "Underbust", "Bust"],
     "th": ["ขนาด", "รอบใต้หน้าอก", "รอบอก"],
 }
+WOMEN_SIZE_HEADERS: dict[str, list[str]] = {
+    "zh": ["尺码", "腰围", "臀围"],
+    "en": ["Size", "Waist", "Hip"],
+    "id": ["Ukuran", "Pinggang", "Pinggul"],
+    "th": ["ขนาด", "รอบเอว", "สะโพก"],
+}
+
+
+def size_headers_for(language: str, garment_type: str = "bra") -> list[str]:
+    """按品类返回尺码表列名；未知语言/品类安全回退。"""
+    table = WOMEN_SIZE_HEADERS if garment_type == "women_panty" else SIZE_HEADERS
+    return table.get(language, table["en"])
 
 # 各版块标题与提示的多语字典：文案缺失时也靠它保证页面不出现空洞。
 LABELS: dict[str, dict[str, str]] = {
@@ -311,7 +346,22 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     """
     content = generation.content or {}
     language = generation.language if generation.language in LABELS else "en"
-    labels = LABELS[language]
+    garment_type = getattr(product, "garment_type", "bra") or "bra"
+    labels = dict(LABELS[language])
+    if garment_type == "women_panty":
+        # 女裤的第三行事实是内裆，不是花边；尺码提示也换成腰围/臀围。
+        labels["lace_label"] = {
+            "zh": "内裆",
+            "en": "Gusset",
+            "id": "Gusset",
+            "th": "เป้า",
+        }[language]
+        labels["size_note"] = {
+            "zh": "腰围 / 臀围（cm）",
+            "en": "Waist / Hip (cm)",
+            "id": "Pinggang / Pinggul (cm)",
+            "th": "รอบเอว / สะโพก (ซม.)",
+        }[language]
 
     width, height = W, 4200
     canvas = Image.new("RGB", (width, height), BG)
@@ -379,7 +429,13 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     facts = [
         (labels["fabric_label"], _text(content.get("fabric"))),
         (labels["craft_label"], _localized(_attr(product, "craft"), language)),
-        (labels["lace_label"], _localized(_attr(product, "lace"), language)),
+        (
+            labels["lace_label"],
+            _localized(
+                _attr(product, "gusset" if garment_type == "women_panty" else "lace"),
+                language,
+            ),
+        ),
     ]
     row_h = 92
     draw.rounded_rectangle((PAD, y, W - PAD, y + row_h * len(facts)), radius=18, fill=CARD)
@@ -401,7 +457,7 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     table_top = y
     row_h = 54
     draw.rounded_rectangle((PAD, table_top, W - PAD, table_top + row_h * (len(rows) + 1)), radius=12, fill=CARD)
-    headers = SIZE_HEADERS.get(language, SIZE_HEADERS["en"])
+    headers = size_headers_for(language, garment_type)
     col_x = [PAD + 28, PAD + 330, PAD + 640]
     draw.rectangle((PAD, table_top, W - PAD, table_top + row_h), fill=GREEN)
     for label, x in zip(headers, col_x):
@@ -410,9 +466,12 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
         row_y = table_top + index * row_h
         if index % 2 == 0:
             draw.rectangle((PAD, row_y, W - PAD, row_y + row_h), fill=SOFT)
-        for value, x in zip(
-            [row.get("size", ""), row.get("underbust", ""), row.get("bust", "")], col_x
-        ):
+        columns = (
+            ("size", "waist", "hip")
+            if garment_type == "women_panty"
+            else ("size", "underbust", "bust")
+        )
+        for value, x in zip([row.get(key, "") for key in columns], col_x):
             draw.text((x, row_y + 14), _text(value), font=small_font, fill=INK)
     y = table_top + row_h * (len(rows) + 1) + 40
 

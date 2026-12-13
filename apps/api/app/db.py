@@ -91,6 +91,14 @@ def init_db() -> None:
                 "add column if not exists owner_id varchar(36)"
             )
         )
+        # 品类列：老库补列时默认 bra，已有文胸数据不需要回填。
+        conn.execute(
+            text(
+                "alter table if exists products "
+                "add column if not exists garment_type varchar(32) "
+                "not null default 'bra'"
+            )
+        )
         conn.execute(
             text(
                 "alter table if exists generations "

@@ -18,7 +18,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
-import { API_BASE, listProducts, type Product } from "@/lib/api";
+import { API_BASE, garmentLabel, listProducts, type Product } from "@/lib/api";
 
 type Filter = "all" | "draft" | "recognized" | "confirmed" | "annotated";
 
@@ -218,8 +218,11 @@ export default function ProductsPage() {
                       </span>
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium">{product.title}</span>
-                        <span className="mt-0.5 block truncate text-[10px] text-[#8a9a9a]">
-                          {product.sku}
+                        <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#8a9a9a]">
+                          <span>{product.sku}</span>
+                          <span className="rounded-full border border-[#d9c9a3] bg-[#fbf7ec] px-1.5 py-0.5 text-[9px] text-[#8a5a16]">
+                            {garmentLabel(product.garment_type)}
+                          </span>
                         </span>
                       </span>
                     </Link>
