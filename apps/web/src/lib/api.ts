@@ -757,6 +757,10 @@ export function updateUser(
   });
 }
 
+export function deleteUser(id: string) {
+  return request<null>(`/api/v1/users/${id}`, { method: "DELETE" });
+}
+
 export type TranslateResult = {
   text: string;
   target_language: string;
@@ -783,5 +787,18 @@ export function translateBatch(texts: string[], targetLanguage = "zh") {
   return request<TranslateBatchResult>(`/api/v1/translate/batch`, {
     method: "POST",
     body: JSON.stringify({ texts, target_language: targetLanguage }),
+  });
+}
+
+export type BackgroundScene = "home" | "commute" | "resort" | "studio" | "festival";
+
+export function generateBackground(
+  productId: string,
+  scene: BackgroundScene,
+  prompt?: string,
+) {
+  return request<ProductImage>(`/api/v1/products/${productId}/backgrounds/generate`, {
+    method: "POST",
+    body: JSON.stringify({ scene, prompt }),
   });
 }

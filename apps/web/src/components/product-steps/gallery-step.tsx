@@ -7,6 +7,7 @@ import {
   API_BASE,
   ApiError,
   deleteProductImage,
+  generateBackground,
   exportGeneration,
   generateImageSet,
   getProduct,
@@ -34,6 +35,7 @@ const KIND_LABELS: Record<string, string> = {
   material: "材质图",
   size: "尺码图",
   scene: "场景图",
+  background: "AI 场景",
 };
 
 type Corrected = { generationId: string; content: GenerationContent };
@@ -115,6 +117,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const [overId, setOverId] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [longing, setLonging] = useState(false);
+  const [bgScene, setBgScene] = useState<"home" | "commute" | "resort" | "studio">("home");
+  const [bgBusy, setBgBusy] = useState(false);
   const [longPreview, setLongPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -231,6 +235,21 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  async function makeBackground() {
+    setBgBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const image = await generateBackground(id, bgScene);
+      setImages((prev) => [...prev, image]);
+      setNotice("已生成 1 张 AI 场景背景图；商品主体来自原图，背景由模型生成，请人工复核后再使用。");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "生成背景失败");
+    } finally {
+      setBgBusy(false);
     }
   }
 
@@ -545,7 +564,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
           {images.map((image, index) => {
             const label = KIND_LABELS[image.kind] ?? image.filename;
-            const isGenerated = image.source === "generated";
+            const isGenerated = image.source === "generated" || image.source === "ai";
             return (
               <div
                 className={`group overflow-hidden rounded-xl border bg-white transition ${

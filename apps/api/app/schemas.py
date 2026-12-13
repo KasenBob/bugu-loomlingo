@@ -64,6 +64,11 @@ class ProductWorkflowOut(BaseModel):
     blocking_reason: str | None
 
 
+class BackgroundGenerateRequest(BaseModel):
+    scene: Literal["home", "commute", "resort", "studio", "festival"] = "home"
+    prompt: str | None = Field(default=None, max_length=200)
+
+
 class ProductImageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

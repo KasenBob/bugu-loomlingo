@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -15,7 +16,7 @@ from app.auth import (
     verify_password,
 )
 from app.db import get_db
-from app.models import User
+from app.models import Annotation, Product, User
 from app.schemas import (
     LoginRequest,
     LoginResponse,
@@ -151,3 +152,31 @@ def update_user(
     db.commit()
     db.refresh(user)
     return user
+
+
+@users_router.delete("/{user_id}", status_code=204)
+def delete_user(
+    user_id: str,
+    current: Annotated[User, Depends(require_roles("admin"))],
+    db: DbSession,
+) -> Response:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if user.id == current.id:
+        raise HTTPException(status_code=400, detail="不能删除自己的账号")
+
+    products = db.query(Product).filter(Product.owner_id == user_id).count()
+    annotations = (
+        db.query(Annotation)
+        .filter(or_(Annotation.labeler_id == user_id, Annotation.reviewer_id == user_id))
+        .count()
+    )
+    if products or annotations:
+        raise HTTPException(
+            status_code=409,
+            detail="该用户已有样衣或标注记录，请改用停用，保留历史数据",
+        )
+    db.delete(user)
+    db.commit()
+    return Response(status_code=204)

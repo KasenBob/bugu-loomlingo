@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
 from app.models import Annotation, Generation, Product, ProductImage, User
+from app.services.image_edit import ImageEditError, build_prompt, generate_background
 from app.schemas import (
     ActiveGenerationUpdate,
     AnnotationOut,
@@ -28,6 +29,7 @@ from app.schemas import (
     AnnotationStats,
     AnnotationSubmit,
     AttributeUpdate,
+    BackgroundGenerateRequest,
     BatchGenerateRequest,
     BatchGenerationError,
     BatchGenerationOut,
@@ -250,6 +252,63 @@ async def add_product_image(
         db.rollback()
         target.unlink(missing_ok=True)
         raise
+    db.refresh(image)
+    return image
+
+
+@router.post(
+    "/products/{product_id}/backgrounds/generate",
+    response_model=ProductImageOut,
+    status_code=201,
+)
+def generate_product_background(
+    product_id: str,
+    payload: BackgroundGenerateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
+) -> ProductImage:
+    product = db.get(Product, product_id)
+    _assert_product_access(product, user)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    source = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .first()
+    )
+    if not source:
+        raise HTTPException(status_code=400, detail="请先上传样衣图片")
+    relative = source.image_url.removeprefix("/media/")
+    path = Path(settings.storage_dir) / relative
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="样衣图片文件不存在")
+
+    try:
+        result = generate_background(
+            path.read_bytes(), build_prompt(payload.scene, product, payload.prompt)
+        )
+    except ImageEditError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    directory = Path(settings.storage_dir) / "backgrounds" / product_id
+    directory.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}.png"
+    target = directory / filename
+    target.write_bytes(result)
+    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+    next_order = max((item.sort_order for item in rows), default=-1) + 1
+    image = ProductImage(
+        id=str(uuid4()),
+        product_id=product_id,
+        image_url=f"/media/backgrounds/{product_id}/{filename}",
+        filename=f"ai-background-{payload.scene}.png",
+        kind="background",
+        source="ai",
+        sort_order=next_order,
+    )
+    db.add(image)
+    db.commit()
     db.refresh(image)
     return image
 

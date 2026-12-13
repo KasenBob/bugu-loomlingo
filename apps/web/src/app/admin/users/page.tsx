@@ -9,6 +9,7 @@ import {
   createUser,
   listUsers,
   updateUser,
+  deleteUser,
   type Role,
   type User,
 } from "@/lib/api";
@@ -84,6 +85,23 @@ export default function AdminUsersPage() {
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeUser(target: User) {
+    if (target.id === user?.id) return;
+    if (!window.confirm(`删除用户「${target.display_name}」？有业务记录的用户不能删除。`)) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteUser(target.id);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败");
     } finally {
       setBusy(false);
     }
@@ -265,6 +283,14 @@ export default function AdminUsersPage() {
                         type="button"
                       >
                         {item.is_active ? "停用" : "启用"}
+                      </button>
+                      <button
+                        className="rounded border border-[#e6c9c6] px-2 py-1 text-[11px] text-[#a3423a] hover:border-[#c8912f] disabled:opacity-60"
+                        disabled={busy || item.id === user.id}
+                        onClick={() => void removeUser(item)}
+                        type="button"
+                      >
+                        删除
                       </button>
                     </div>
                   </td>

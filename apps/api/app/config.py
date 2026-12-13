@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     qwen_vl_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     vision_timeout_seconds: int = 60
 
+    # image editing: wan2.7-image replaces only the background, keeping the product.
+    image_model: str = "wan2.7-image"
+    image_api_base: str = ""
+    image_timeout_seconds: int = 120
+
     model_config = SettingsConfigDict(
         env_file=("../../.env", ".env"),
         env_file_encoding="utf-8",
