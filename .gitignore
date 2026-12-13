@@ -35,3 +35,8 @@ bugu-*.tar.gz
 # ide
 .vscode/
 .idea/
+
+# 生成式图片证据体积较大，保留在本地
+docs/evidence/
+docs/交付文档/screenshots/t23-fullbody/
+docs/交付文档/screenshots/t26-detail-policy/
