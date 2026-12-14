@@ -19,6 +19,7 @@ import io
 from PIL import Image, ImageDraw, ImageOps
 
 from app.models import Generation, Product
+from app.services.media import resolve_media_path as _media_path
 from app.services.detail_page import (
     BG,
     CARD,
@@ -35,7 +36,6 @@ from app.services.detail_page import (
     _draw_lines,
     _font,
     _localized,
-    _media_path,
     _pill,
     _text,
     _wrap,

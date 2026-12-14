@@ -19,7 +19,8 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from app.models import Product
-from app.services.detail_page import BG, W, _media_path
+from app.services.detail_page import BG, W
+from app.services.media import resolve_media_path as _media_path
 
 # 统一间距：图与图、图与边缘都用 10px，长图看起来像一份连续详情页。
 GAP = 10

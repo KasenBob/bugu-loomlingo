@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     qwen_vl_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     vision_timeout_seconds: int = 60
 
-    # ---- 图像编辑：只换背景、保留商品主体；超时给到 120s ----
+    # ---- 图像编辑：AI 模特图/保真合成，保留商品主体；超时给到 120s ----
     # image_api_base 为空时由 services/image_edit.py 决定回退行为。
     image_model: str = "wan2.7-image"
     image_api_base: str = ""

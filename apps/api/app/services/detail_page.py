@@ -19,12 +19,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from app.config import get_settings
 from app.models import Generation, Product
-
-# 模块级读取一次配置：每张图都调 get_settings() 会重复解析环境变量；
-# 代价是测试里必须在导入前设好（或 monkeypatch 本模块的 settings）。
-settings = get_settings()
+from app.services.media import resolve_media_path as _media_path
 
 # 版式常量：宽度 1200 是手机详情页常见的二倍图宽度；
 # 所有边距、卡片颜色集中在这里，五个套图卡片也复用这套配色。
@@ -268,29 +264,6 @@ def _draw_lines(
         draw.text((x, y), line, font=font, fill=fill)
         y += line_height
     return y
-
-
-# 图片路径解析：/media/ 前缀映射到 storage_dir；http(s) 返回 None
-# （导出过程不访问网络）；其他路径必须是真实文件，
-# 用 is_file() 校验兼防路径穿越读到系统文件。
-def _media_path(image_url: str | None) -> Path | None:
-    """
-    把数据库里的图片地址解析成本地文件路径。
-
-    参数：image_url —— "/media/uploads/x.jpg" 或绝对路径或 http(s) URL。
-    返回：存在的 Path，或 None。
-    回退：/media/ 前缀映射到 storage_dir；绝对路径必须 is_file()；http(s) 不下载直接 None。
-    流程：第6步 详情长图 / 套图 / 导出。
-    """
-    if not image_url:
-        return None
-    if image_url.startswith("/media/"):
-        path = Path(settings.storage_dir) / image_url.removeprefix("/media/")
-    elif image_url.startswith(("http://", "https://")):
-        return None
-    else:
-        path = Path(image_url)
-    return path if path.is_file() else None
 
 
 # 主图按 contain 装进 900×700 的白底画布：不裁切（保住整件商品），

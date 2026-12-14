@@ -28,13 +28,6 @@ import {
   type User,
 } from "@/lib/api";
 
-const ROLE_LABEL: Record<Role, string> = {
-  admin: "管理员",
-  labeler: "标注员",
-  reviewer: "复核员",
-  user: "普通用户",
-};
-
 /**
  * 管理员用户管理页：列表、创建、改角色/显示名、启停与删除。
  * 仅 isAdmin 可见；所有写操作仍需后端再次校验角色（前端可被绕过）。

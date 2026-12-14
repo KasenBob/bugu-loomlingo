@@ -117,16 +117,6 @@ class ProductWorkflowOut(BaseModel):
     blocking_reason: str | None
 
 
-class BackgroundGenerateRequest(BaseModel):
-    """AI 换背景参数。
-
-    scene 限定五个预设场景，保证 prompt 可控；prompt 是可选补充描述，
-    上限 200 字，避免把整段商品文案塞进绘图模型。
-    """
-    scene: Literal["home", "commute", "resort", "studio", "festival"] = "home"
-    prompt: str | None = Field(default=None, max_length=200)
-
-
 class ProductImageOut(BaseModel):
     """套图/上传图响应；sort_order 决定长图与导出 zip 中的顺序。"""
     model_config = ConfigDict(from_attributes=True)
@@ -262,11 +252,9 @@ class ExportRequest(BaseModel):
 class ImageSetRequest(BaseModel):
     """生成套图请求；generation_id 指定文案版本，必须等于当前 active 版本。
 
-    ``content`` 是旧客户端遗留字段，服务端不采用（以 active generation 为准）；
-    不声明 ``scene`` 等背景字段：标准套图只生成 5 张，不再附带 AI 背景。
-    Pydantic 默认忽略多余字段，旧前端继续传 ``scene`` 不会 422。
+    标准套图只生成 5 张，不再声明 content/scene 等旧字段；Pydantic 默认
+    忽略多余字段，旧客户端继续传 content/scene 不会 422，但服务端不读取。
     """
-    content: dict[str, Any] | None = None
     generation_id: str | None = None
 
 

@@ -15,7 +15,7 @@ export type SizeChartRow = {
   hip?: string | number;
 };
 
-export type SizeChartColumn = {
+type SizeChartColumn = {
   key: "underbust" | "bust" | "waist" | "hip";
   label: string;
 };
@@ -35,7 +35,7 @@ export function sizeChartColumns(rows: SizeChartRow[] | undefined): SizeChartCol
 }
 
 /** 单行文本（复制 Listing / 预览用），缺失尺寸显示 “—”。 */
-export function sizeChartRowText(row: SizeChartRow, columns: SizeChartColumn[]): string {
+function sizeChartRowText(row: SizeChartRow, columns: SizeChartColumn[]): string {
   const values = columns.map((column) => `${column.label} ${row[column.key] ?? "—"}`);
   return `${row.size ?? "—"} ${values.join(" / ")}`;
 }

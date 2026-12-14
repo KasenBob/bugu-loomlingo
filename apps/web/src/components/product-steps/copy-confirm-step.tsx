@@ -117,7 +117,6 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     original: TranslationMap;
     current: TranslationMap;
   }>({ original: {}, current: {} });
-  const hasOriginal = Boolean(generation.original_content);
   const original = useMemo(
     () => textOf(generation.original_content ?? generation.content),
     [generation],

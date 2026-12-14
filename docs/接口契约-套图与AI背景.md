@@ -1,5 +1,9 @@
 # 接口契约：一次生成 5 张套图 + 1 张 AI 背景
 
+> **状态：历史契约，已过时。** t51 已删除独立 `/products/{id}/backgrounds/generate` 与
+> `/image-set/generate-with-background` 组合入口；`kind=background` 旧数据仅保留只读兼容，
+> 不再新增。当前有效设计见 `docs/系统功能设计.md`（第 6 步 5 张标准套图，不生成 AI 背景）。
+>
 > 任务：t10；实现位置 `apps/api/app/routes.py:647`、`apps/api/app/schemas.py:253`。
 > 目标：第 6 步“套图与导出”一次请求拿到 5 张标准套图与 1 张可选 AI 背景；
 > AI 背景失败不能拖垮已经生成好的标准套图。

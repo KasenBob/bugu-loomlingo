@@ -474,7 +474,7 @@ def build_model_detail_prompt(
 
     参数：
         product —— 商品对象（读取其 image_url）；也可传 dict；
-        scene_prompt —— 场景/构图描述（如 image_edit.SCENES 的结果）；
+        scene_prompt —— 场景/构图描述（由调用方拼好的英文/中文场景提示）；
         analysis —— 可选，已识别好的细节结果（测试/批量生成时复用，避免重复调用）。
     返回：
         str：原场景描述 + “细节约束（视觉识别：模型名，置信度 x.xx）”小节。

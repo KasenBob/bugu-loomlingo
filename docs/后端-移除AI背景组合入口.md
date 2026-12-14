@@ -1,5 +1,9 @@
 # 后端：移除 AI 背景组合入口，保留 5 张套图与长图导出
 
+> **状态：历史记录（t28）。** 文中“独立 `/backgrounds/generate` 仍保留”只描述当时状态；
+> t51 已把它连同 `generate_background/build_prompt/SCENES` 一起删除，旧 `kind=background`
+> 数据仅只读兼容、不再新增。当前第 6 步见 `docs/系统功能设计.md`。
+
 > 任务：t28 · 配合前端第 6 步收敛
 > 结论：组合端点 `POST /products/{id}/image-set/generate-with-background` 已下线；
 > 标准套图、独立换背景端点、长图与两种 ZIP 导出保持可用。
@@ -49,15 +53,17 @@ GET  /api/v1/products/{product_id}/images/export
 - 两个导出接口都在服务端生成/复用长图，放进 ZIP 的 `images/long-image.png`。
 - `generations/{id}/export` 在没有套图时回退到详情页长图，仍保证 `images/long-image.png` 存在（生成失败才跳过）。
 
-### 2.3 保留但不再被第 6 步使用
+### 2.3 当时保留、t51 已删除（历史）
 
 ```text
-POST /api/v1/products/{product_id}/backgrounds/generate
+POST /api/v1/products/{product_id}/backgrounds/generate   # 已下线，现在 404
 ```
 
-- 这是独立“只换一张背景”的底层端点，不属于组合入口；为兼容旧调用保留。
-- `image_edit.generate_background` 仍被它使用，因此服务函数不删除。
-- AI 模特 `model-image/generate` 完全未改动。
+- t28 时它是独立“只换一张背景”的底层端点，为兼容旧调用保留；
+- t51 在删除组合入口后继续清理死代码，已经把它、`BackgroundGenerateRequest`、
+  `image_edit.generate_background/build_prompt/SCENES` 一并删除；
+- 只有历史 `kind=background` 图片数据仍可读（图库/导出过滤掉，不再新增）；
+- AI 模特 `model-image/*` 与商品保真合成 `model-image/composite` 完全未改动。
 
 ## 3. 长图为什么不再依赖前端
 

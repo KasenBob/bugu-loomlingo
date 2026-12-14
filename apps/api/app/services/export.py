@@ -18,18 +18,14 @@ import json
 import re
 import zipfile
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from app.config import get_settings
 from app.models import Generation, Product
 from app.services.compliance import check_listing
 from app.services.detail_page import build_detail_page
-
-# 模块级配置：导出时要用 storage_dir 定位图片，导入时读一次即可。
-settings = get_settings()
+from app.services.media import resolve_media_path as _media_path
 
 
 # JSON 序列化：ensure_ascii=False 保留中文（卖家要能直接读），
@@ -238,29 +234,6 @@ def _size_chart_csv(
                     ]
                 )
     return buffer.getvalue().encode("utf-8-sig")
-
-
-# 图片路径解析：只接受 /media/ 前缀映射到 storage_dir，
-# 其余按绝对路径并校验 is_file()，避免把系统文件打进 ZIP。
-def _media_path(image_url: str | None) -> Path | None:
-    """
-    把图片地址解析成本地存在的文件路径（导出时只打包本地图）。
-
-    参数：image_url —— /media/ 路径、绝对路径或 http(s) URL。
-    返回：Path 或 None。
-    回退：/media/ 前缀映射 storage_dir；http(s) 不下载直接 None；
-          不存在的绝对路径也返回 None。
-    流程：第6步 导出 ZIP。
-    """
-    if not image_url:
-        return None
-    if image_url.startswith("/media/"):
-        path = Path(settings.storage_dir) / image_url.removeprefix("/media/")
-    elif image_url.startswith(("http://", "https://")):
-        return None
-    else:
-        path = Path(image_url)
-    return path if path.is_file() else None
 
 
 # 读主图并返回 (字节, 扩展名)：只允许 png/jpg/jpeg/webp 四种

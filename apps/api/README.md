@@ -23,9 +23,11 @@ Mock 识别与模板文案，离线也能跑通六步流程。
 | `app/services/compliance_llm.py` | 第 4 步：LLM 语义合规 + 规则兜底 | 三层回退、医疗/绝对化硬拦截 |
 | `app/services/compliance.py` | 纯规则合规引擎（8 类检查、百分制） | 评分公式与离线可测 |
 | `app/services/workflow.py` | 六步状态派生，不新增表 | `active_generation`、每步 409 原因 |
-| `app/services/image_edit.py` | AI 换背景（DashScope 异步任务） | 失败如何转 502 |
+| `app/services/image_edit.py` | AI 模特图/商品保真合成（DashScope 异步任务） | 失败如何转 502 |
 | `app/services/detail_page.py` | 1200 宽详情长图（PIL） | 缺图/缺字体的留白策略 |
 | `app/services/image_set.py` | 5 张套图（主图/卖点/材质/尺码/场景） | 整批失败语义、图片顺序 |
+| `app/services/media.py` | `resolve_media_path()`：把库里的 `/media/...` 地址还原成磁盘路径 | 路径穿越防护、http 图不下载 |
+| `app/services/visual_detail.py` | 正面装饰 vs 背面内衬识别，给 AI 模特图补保真约束 | 失败不阻断生图，改为提示人工复核 |
 | `app/services/long_image.py` | 多图竖向拼接长图 | 坏图跳过、全坏才报错 |
 | `app/services/export.py` | 导出 ZIP（文案/尺码/合规报告/图片/指南） | 单附件失败不拖垮整包 |
 | `app/services/annotation.py` | 标注校验、提交/复核、JSONL 导出 | 权限与 422 缺失字段 |
@@ -78,7 +80,7 @@ cd apps/api
 uv run pytest -q
 ```
 
-当前用例数：**97 passed**（真实 PostgreSQL，非 SQLite）。
+当前用例数：**165 passed**（真实 PostgreSQL，非 SQLite）。
 
 独立测试库的注意事项：
 
@@ -127,17 +129,21 @@ uv run pytest tests/test_image_set.py -q
 - **状态码**：401 未登录/凭证失效；403 角色不够/账号停用；404 不存在或无权知道存在；
   409 业务前置未完成（未识别、未确认、未过合规、版本不对）。
 - **事务与文件**：上传/普通生成/套图先写文件再 commit，commit 失败回滚并清理新文件；
-  删除类先 commit 再删文件；`generate_product_background` 写盘后直接 commit 返回。
+  删除类先 commit 再删文件；`model-image/generate` 与 `model-image/composite` 均先预检
+  容量、落盘成功后再 commit。
 - **分页/排序**：列表用固定上限（商品 50、生成记录 20、标注队列 1–200）；套图按
   `sort_order, created_at`，上传图从 0、AI 套图从 5 开始。
 
 ## 6. 常用脚本
 
+在 `apps/api` 目录下用 `-m` 以“模块”方式运行；直接 `python scripts/xxx.py` 会因
+`app` 不在 `sys.path` 而报 `ModuleNotFoundError`。
+
 ```bash
-uv run python scripts/init_db.py          # 建表（幂等）
-uv run python scripts/seed_knowledge.py   # 灌知识库
-uv run python scripts/eval_rag.py         # RAG 检索评测
-uv run python scripts/eval_compliance.py  # 合规校准集评测
+uv run python -m scripts.init_db          # 建表（幂等，可重复执行）
+uv run python -m scripts.seed_knowledge   # 灌知识库（幂等）
+uv run python -m scripts.eval_rag         # RAG 检索评测，写 app/eval/rag_results.json
+uv run python -m scripts.eval_compliance  # 合规校准集评测，写 app/eval/compliance_results.json
 ```
 
 ## 7. 延伸阅读
@@ -146,3 +152,6 @@ uv run python scripts/eval_compliance.py  # 合规校准集评测
 - AI 服务与脚本测试注释：[../../docs/代码注释-AI服务.md](../../docs/代码注释-AI服务.md)、
   [../../docs/代码注释-脚本测试.md](../../docs/代码注释-脚本测试.md)
 - 全局启动与部署：[../../README.md](../../README.md)、`../../deploy/`
+- 清理后的代码地图：[../../docs/代码清理-后端结果.md](../../docs/代码清理-后端结果.md)、
+  [../../docs/代码清理-前端结果.md](../../docs/代码清理-前端结果.md)
+- 面向学生的阅读顺序：[../../docs/代码阅读指南.md](../../docs/代码阅读指南.md)

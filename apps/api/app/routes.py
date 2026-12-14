@@ -16,7 +16,7 @@ main.py `app.include_router(router)`，统一前缀 /api/v1；
 
 【路由地图】
 通用：POST /translate、/translate/batch、/uploads
-产品与图片：GET/POST /products/{id}/images、POST /products/{id}/backgrounds/generate、
+产品与图片：GET/POST /products/{id}/images、
 POST /products/{id}/image-set/generate、
 POST /products/{id}/model-image/generate（实验：全躯干正面/35°/65°）、
 POST /products/{id}/model-image/composite（实验：女裤真实平铺+AI 底图保真合成）、
@@ -57,8 +57,6 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
 写接口在业务校验全部通过后 commit。
 - 普通生成/套图：先把文件写入 storage_dir，再 commit；commit 失败 rollback
   并删除本次新文件（套图还会保留旧套图，不会出现“新记录没了、旧图也没了”）。
-- generate_product_background：只写一张背景图，写盘后直接 db.commit() 并返回；
-  它没有回滚清理逻辑，commit 失败时已写文件会残留（重试会生成新文件名）。
 - model-image/generate：先锁样衣行并按 +3 预检 20 张，再顺序生成/裁切 3 张；
   单张失败只写 warning，成功几张落盘几张；三张全失败才 502，已有套图不动。
 - model-image/composite：先锁样衣行按 +1 预检 20 张，纯 Pillow 合成成功后才
@@ -101,7 +99,6 @@ from app.schemas import (
     AnnotationStats,
     AnnotationSubmit,
     AttributeUpdate,
-    BackgroundGenerateRequest,
     BatchGenerateRequest,
     BatchGenerationError,
     BatchGenerationOut,
@@ -155,10 +152,7 @@ from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
 from app.services.image_edit import (
     CompositeImageError,
-    ImageEditError,
-    build_prompt,
     compose_model_image,
-    generate_background,
     generate_model_images,
     model_shots_for,
 )
@@ -364,7 +358,7 @@ async def upload_image(
 
 
 
-# ==================== 产品与图片：上传、换背景、套图、长图、导出 ====================
+# ==================== 产品与图片：上传、套图、长图、导出 ====================
 @router.get("/products/{product_id}/images", response_model=list[ProductImageOut])
 def list_product_images(
     product_id: str,
@@ -448,45 +442,6 @@ async def add_product_image(
     return image
 
 
-def _persist_background_image(
-    db: Session, product_id: str, scene: str, data: bytes
-) -> ProductImage:
-    """把 AI 生成的背景图落盘并插入 product_images，commit 后返回 ORM 行。
-
-    参数:
-        db: 当前请求的 Session；product_id: 样衣 id；
-        scene: 场景 key，只用于生成可读文件名；
-        data: 图像模型返回的图片字节。
-    返回:
-        ProductImage，kind=background、source=ai，sort_order 排在所有现有图片之后。
-    异常:
-        磁盘写入或 commit 失败时向上抛，由调用方决定是否回滚/报错。
-    为什么单独抽出:
-        单独换背景端点与“套图 + 背景”组合端点共用同一套落盘和排序规则，
-        避免两处对 kind/source/sort_order 的约定漂移。
-    """
-    directory = Path(settings.storage_dir) / "backgrounds" / product_id
-    directory.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid4().hex}.png"
-    target = directory / filename
-    target.write_bytes(data)
-    rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
-    next_order = max((item.sort_order for item in rows), default=-1) + 1
-    image = ProductImage(
-        id=str(uuid4()),
-        product_id=product_id,
-        image_url=f"/media/backgrounds/{product_id}/{filename}",
-        filename=f"ai-background-{scene}.png",
-        kind="background",
-        source="ai",
-        sort_order=next_order,
-    )
-    db.add(image)
-    db.commit()
-    db.refresh(image)
-    return image
-
-
 def _persist_model_image(
     db: Session, product_id: str, shot_key: str, data: bytes
 ) -> ProductImage:
@@ -501,8 +456,9 @@ def _persist_model_image(
     异常:
         写盘或 commit 失败向上抛；本函数负责删掉刚写的文件再抛，避免孤儿文件。
     为什么单独放 models/ 目录:
-        模特图是“实验产物”，与 backgrounds/ 的换背景图分开存放，
-        清理/迁移时可以按目录区分，不会误删正式套图。
+        模特图是“实验产物”，与旧 backgrounds/ 的换背景图分开存放，
+        清理/迁移时可以按目录区分，不会误删正式套图；backgrounds 端点已下线，
+        但历史 kind=background 数据仍按原目录兼容读取。
     """
     directory = Path(settings.storage_dir) / "models" / product_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -532,54 +488,7 @@ def _persist_model_image(
     return image
 
 
-@router.post(
-    "/products/{product_id}/backgrounds/generate",
-    response_model=ProductImageOut,
-    status_code=201,
-)
-def generate_product_background(
-    product_id: str,
-    payload: BackgroundGenerateRequest,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_content_editor),
-) -> ProductImage:
-    """以样衣第一张图为原图，调用图像模型换背景。
-
-    source 取 sort_order 最小的图片：它通常是用户上传的主图；
-    文件缺失返回 404（数据库有记录但磁盘被清理），提示重新上传。
-    生成图 kind=background、source=ai，排在套图末尾。
-
-    异常:
-        400 没有可用的原图；404 原图文件丢失；502 图像服务失败。
-    """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    source = (
-        db.query(ProductImage)
-        .filter(ProductImage.product_id == product_id)
-        .order_by(ProductImage.sort_order, ProductImage.created_at)
-        .first()
-    )
-    if not source:
-        raise HTTPException(status_code=400, detail="请先上传样衣图片")
-    relative = source.image_url.removeprefix("/media/")
-    path = Path(settings.storage_dir) / relative
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="样衣图片文件不存在")
-
-    try:
-        result = generate_background(
-            path.read_bytes(), build_prompt(payload.scene, product, payload.prompt)
-        )
-    except ImageEditError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    return _persist_background_image(db, product_id, payload.scene, result)
-
-
-# 实验入口：不并入 5+1 主流程，也不替换真实主图。
+# 实验入口：不并入 5 张标准套图主流程，也不替换真实主图。
 # t20 结论：正面全躯干可靠；35°/65° 侧身能转但角度不可控，需要多采样人工挑；
 # 90°/背面必须补背面参考图，本次不生成。接口强制 review_required=True。
 MODEL_REVIEW_WARNING = (

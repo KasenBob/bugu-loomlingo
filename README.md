@@ -141,7 +141,7 @@ pnpm dev
 - 校准集：`apps/api/app/eval/compliance_cases.json`（25 条人工标注文案片段，13 违规 / 12 正常，非平台官方判定）。
 - 规则：`apps/api/app/services/compliance_llm.py`，`RULES_VERSION=0.3.0-llm`；LLM 按 8 类规则做语义判定，允许同义/翻译/不同句式；`compliance.py` 作为无 Key/超时时的规则兜底，并对医疗功效、绝对化用语做硬拦截。
 - 评分：`score = 100 - 6*warn - 15*high`；LLM 失败时自动回退规则版，不阻断主流程。
-- 重跑：`cd apps/api && uv run python scripts/eval_compliance.py`，输出 `app/eval/compliance_results.json`，评测页自动读取。
+- 重跑：`cd apps/api && uv run python -m scripts.eval_compliance`，输出 `app/eval/compliance_results.json`，评测页自动读取。
 - 当前结果：召回 92.3%、精确率 100%、精确匹配 96.0%；已知缺口 `slimming` 未覆盖，下一版补。
 - 校准集是人工样本，不代替平台后台审核；答辩时说明来源与样本量，不把 25 条人工样本说成平台官方结论。
 
@@ -234,7 +234,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
 
 - 页面：`/eval`
 - 数据：`apps/api/app/eval/results.json`
-- 重新生成：`cd apps/api && uv run python scripts/build_eval.py`
+- 重新生成：`cd apps/api && uv run python -m scripts.build_eval`
 - 当前为 100 条合成示例数据，用于验证评测链路；答辩前替换为学生真实标注集，重跑脚本即可，前端不需要改。
 
 

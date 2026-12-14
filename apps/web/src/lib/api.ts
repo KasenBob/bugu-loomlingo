@@ -15,6 +15,9 @@
  *       浏览器要自己生成 multipart 的 boundary，手动设置会导致后端解析失败。
  * 坑 2：NEXT_PUBLIC_ 变量在构建时内联，改 .env 后必须重启 dev server。
  * 坑 3：401 只广播事件、不在这里跳转，避免 API 层依赖路由；提示条负责引导登录。
+ *
+ * 边界：第 6 步只保留标准 5 图 / AI 模特 / 女裤保真合成；旧 AI 背景、批量生成、
+ *       详情页长图直链已不在前端封装内，不要从旧文档或旧代码里复制回来。
  */
 
 /**
@@ -188,7 +191,7 @@ export type AttributeField = {
  * 2) 保证展示顺序稳定（后端字段顺序变化不影响页面）。
  * options 只在后端字段缺失时使用，避免和标注规范长期分叉。
  */
-export const ATTRIBUTE_FIELDS_BY_GARMENT: Record<GarmentType, AttributeField[]> = {
+const ATTRIBUTE_FIELDS_BY_GARMENT: Record<GarmentType, AttributeField[]> = {
   bra: [
     { key: "category", label: "品类", options: ["文胸", "内裤", "套装", "背心", "其他"] },
     { key: "cup", label: "杯型", options: ["1/2 杯", "3/4 杯", "全罩杯", "无钢圈", "其他"] },
@@ -332,7 +335,7 @@ export function createProduct(input: {
  * 六步流程的稳定 key（后端用它判断门禁），title 只是展示文案。
  * 前端不要用 step 数字硬编码业务含义，优先用 key。
  */
-export type WorkflowStepKey =
+type WorkflowStepKey =
   | "recognize"
   | "confirm_attributes"
   | "generate_content"
@@ -342,8 +345,8 @@ export type WorkflowStepKey =
 
 /**
  * 六步流程里的一个步骤快照（后端算好，前端只展示）。
- *  * 关键字段：step 序号、key 稳定标识、title 展示名、locked/completed 状态、
- *  * blocking_reason 锁定原因（父页面用它在“下一步”处解释为什么不能点）。
+ * 关键字段：step 序号、key 稳定标识、title 展示名、locked/completed 状态、
+ * blocking_reason 锁定原因（父页面用它在“下一步”处解释为什么不能点）。
  */
 export type WorkflowStep = {
   step: number;
@@ -478,7 +481,7 @@ export function recognizeProduct(id: string) {
 /**
  * 三个文案变体的四维评分（合规/可读/关键词/文化适配），仅用于展示对比。
  */
-export type VariantScores = {
+type VariantScores = {
   comp: number;
   read: number;
   kw: number;
@@ -487,7 +490,7 @@ export type VariantScores = {
 
 /**
  * 文案变体预览（stable/social/promo 三选一在右侧卡片展示）。
- *  * 关键字段：id 变体标识、name/tag 展示名、title 标题、scores 四维评分、note 说明。
+ * 关键字段：id 变体标识、name/tag 展示名、title 标题、scores 四维评分、note 说明。
  */
 export type VariantPreview = {
   id: "stable" | "social" | "promo" | string;
@@ -500,9 +503,9 @@ export type VariantPreview = {
 
 /**
  * 生成时引用的 RAG 知识来源，用于向运营解释“这句话的依据是什么”。
- *  * 关键字段：code 来源编号、title 标题、note 摘要、score 相关度、category 分类、doc_id 文档 id。
+ * 关键字段：code 来源编号、title 标题、note 摘要、score 相关度、category 分类、doc_id 文档 id。
  */
-export type Source = {
+type Source = {
   code: string;
   title: string;
   note: string;
@@ -514,7 +517,7 @@ export type Source = {
 
 /**
  * 产品图片库中的一张图（主图/卖点图/面料图/尺码图/场景图/用户上传）。
- *  * 关键字段：kind 图片类型、source 来源（generated/upload）、sort_order 顺序、image_url 可访问地址。
+ * 关键字段：kind 图片类型、source 来源（generated/upload）、sort_order 顺序、image_url 可访问地址。
  */
 export type ProductImage = {
   id: string;
@@ -529,8 +532,8 @@ export type ProductImage = {
 
 /**
  * 一版 Listing 的结构化正文，也是第 5 步 diff 的比较对象。
- *  * 关键字段：title/bullets/description/keywords 文案主体，size_chart/fabric/care 商品信息，
- *  * scores 四维评分，variant_previews 变体预览，sources 引用来源，model/mock 生成模型与是否示例数据。
+ * 关键字段：title/bullets/description/keywords 文案主体，size_chart/fabric/care 商品信息，
+ * scores 四维评分，variant_previews 变体预览，sources 引用来源，model/mock 生成模型与是否示例数据。
  */
 export type GenerationContent = {
   title: string;
@@ -571,24 +574,9 @@ export type Generation = {
 };
 
 /**
- * 批量生成（多平台 × 多语言）：整体成功，但单项可能失败，
- * 所以返回 { items, errors } 而不是直接抛错 —— 部分成功也要让用户看到。
- */
-export async function generateBatch(
-  productId: string,
-  force = false,
-): Promise<{ items: Generation[]; errors: { platform: string; language: string; message: string }[] }> {
-  return request<{ items: Generation[]; errors: { platform: string; language: string; message: string }[] }>(
-    `/api/v1/products/${productId}/generations/batch`,
-    {
-      method: "POST",
-      body: JSON.stringify({ force }),
-    },
-  );
-}
-
-/**
  * 单条生成：平台/语言/变体由第 3 步选择。
+ * 注意：后端仍保留 `POST /api/v1/products/{id}/generations/batch`（固定 12 条），
+ * 但第 3 步只按需生成单条，前端不再封装批量，避免误调用产生多余费用。
  */
 export function generateListing(
   id: string,
@@ -603,12 +591,12 @@ export function generateListing(
 /**
  * 合规规则等级：pass 通过、warn 建议修改、high 必须修改（high/warn 都会阻止导出）。
  */
-export type ComplianceLevel = "pass" | "warn" | "high";
+type ComplianceLevel = "pass" | "warn" | "high";
 
 /**
  * 一条命中的合规规则。
- *  * 关键字段：rule_id 规则标识、category 分类、level 等级、message 命中说明、
- *  * suggestion 修改建议、location 命中字段（如 title/description）。
+ * 关键字段：rule_id 规则标识、category 分类、level 等级、message 命中说明、
+ * suggestion 修改建议、location 命中字段（如 title/description）。
  */
 export type ComplianceCheck = {
   rule_id: string;
@@ -705,14 +693,14 @@ export async function generateImageSet(
  * 部分失败时 images 可能少于 3 张，warning 永远非空（含失败原因与复核提示）。
  * 注意：不再有顶层 kind/image_url，旧单张响应已下线。
  */
-export type ModelImage = {
+type ModelImage = {
   images: ProductImage[];
   warning: string | null;
   review_required: boolean;
 };
 
 /**
- * 一次生成固定的 3 张全躯干“AI 模特图”（实验入口，独立于 5+1 主流程）。
+ * 一次生成固定的 3 张全躯干“AI 模特图”（实验入口，独立于 5 张标准套图主流程）。
  * 后端按 正面全躯干 → 侧身约 35° → 侧身约 65° 顺序生成，
  * 只裁掉脸/下巴（正面 y0≈150、侧身 y0≈170），保留双肩/肩带/领口/下摆。
  * 请求体不再有 scene：t21 起后端固定三角度，这里故意不传。
@@ -740,7 +728,7 @@ export function generateModelImage(
  * - applicable=false 表示后端判定为高腰/侧拼等 2D 合成高风险版型，
  *   仍会返回一张示意结果，但页面必须按“仅供示意”展示。
  */
-export type CompositeModelImage = {
+type CompositeModelImage = {
   image: ProductImage;
   warning: string;
   review_required: boolean;
@@ -777,18 +765,11 @@ export function reorderProductImages(productId: string, imageIds: string[]) {
 }
 
 /**
- * 长图/详情页是后端渲染好的图片，同样用 <img src> 直接加载。
+ * 长图预览地址：第 6 步用 <img src> 直接加载后端拼好的长图。
+ * 下载不单独暴露 URL，统一走“下载素材包”（exportGeneration）里的 long-image.png。
  */
 export function longImageUrl(productId: string) {
   return `${API_BASE}/api/v1/products/${productId}/long-image.png`;
-}
-
-/**
- * 后端渲染的“详情页长图”地址（PNG），可直接作为 <img src> 使用。
- *  * 注意：带鉴权的接口不能用这种方式，图片接口本身是公开的。
- */
-export function detailPageUrl(generationId: string) {
-  return `${API_BASE}/api/v1/generations/${generationId}/detail-page.png`;
 }
 
 /**
@@ -877,8 +858,10 @@ export function commitCompliance(
 }
 
 /**
- * 导出文案包（Blob）：成功返回二进制，失败时后端仍返回 JSON detail，
- * 所以先判断 response.ok，再决定解析 JSON 还是读 blob。
+ * 下载素材包（Blob，ZIP）：第 6 步右上角“下载素材包”唯一入口。
+ * 内容含当前顺序的图片、详情长图、listing、尺码表、合规报告、属性 JSON 与 manifest；
+ * 成功返回二进制，失败时后端仍返回 JSON detail，所以先判断 response.ok，
+ * 再决定解析 JSON 还是读 blob。
  */
 export async function exportGeneration(
   generationId: string,
@@ -987,7 +970,7 @@ export function getEvalSummary() {
 
 /**
  * 标注字段定义（由后端下发，前端不硬编码 8 项枚举）。
- *  * 关键字段：key 字段标识、label 中文名、options 可选值。
+ * 关键字段：key 字段标识、label 中文名、options 可选值。
  */
 export type AnnotationField = {
   key: string;
@@ -1017,7 +1000,7 @@ export type AnnotationRecord = {
 
 /**
  * 标注队列中的一项。
- *  * 关键字段：product 产品、annotation 标注记录（null 表示还没开始）、progress 完成进度。
+ * 关键字段：product 产品、annotation 标注记录（null 表示还没开始）、progress 完成进度。
  */
 export type AnnotationQueueItem = {
   product: Product;
@@ -1066,7 +1049,7 @@ export function getAnnotationStats() {
 
 /**
  * 取单个产品的标注详情（产品 + 标注记录 + 进度）。
- *  * annotation 为 null 表示尚未创建草稿；401 会触发全局登录提示。
+ * annotation 为 null 表示尚未创建草稿；401 会触发全局登录提示。
  */
 export function getAnnotation(productId: string) {
   return request<{ product: Product; annotation: AnnotationRecord | null; progress: number }>(
@@ -1141,7 +1124,7 @@ export type Role = "admin" | "labeler" | "reviewer" | "user";
 
 /**
  * 用户账号信息（接口返回，不含密码）。
- *  * 关键字段：username 登录名、display_name 显示名、role 角色、is_active 是否启用。
+ * 关键字段：username 登录名、display_name 显示名、role 角色、is_active 是否启用。
  */
 export type User = {
   id: string;
@@ -1199,7 +1182,7 @@ export function listUsers() {
 
 /**
  * 管理员创建用户；role 决定其能进入标注/复核/管理页面。
- *  * 非管理员调用会得到 403，页面应先做 isAdmin 判断再展示入口。
+ * 非管理员调用会得到 403，页面应先做 isAdmin 判断再展示入口。
  */
 export function createUser(input: {
   username: string;
@@ -1236,7 +1219,7 @@ export function deleteUser(id: string) {
 /**
  * 单条翻译结果：text 译文、target_language 目标语言、model 模型、mock 是否示例数据。
  */
-export type TranslateResult = {
+type TranslateResult = {
   text: string;
   target_language: string;
   model: string;
@@ -1255,9 +1238,9 @@ export function translateText(text: string, targetLanguage: string) {
 
 /**
  * 批量翻译结果：translations 与输入同序、target_language 目标语言、
- *  * failed 失败条数（部分成功时前端仍可展示成功项）。
+ * failed 失败条数（部分成功时前端仍可展示成功项）。
  */
-export type TranslateBatchResult = {
+type TranslateBatchResult = {
   translations: string[];
   target_language: string;
   model: string;
@@ -1273,24 +1256,5 @@ export function translateBatch(texts: string[], targetLanguage = "zh") {
   return request<TranslateBatchResult>(`/api/v1/translate/batch`, {
     method: "POST",
     body: JSON.stringify({ texts, target_language: targetLanguage }),
-  });
-}
-
-/**
- * AI 换背景的预设场景：home 居家、commute 通勤、resort 度假、studio 棚拍、festival 节日。
- */
-export type BackgroundScene = "home" | "commute" | "resort" | "studio" | "festival";
-
-/**
- * AI 换背景：scene 是预设场景枚举，prompt 是可选的补充描述。
- */
-export function generateBackground(
-  productId: string,
-  scene: BackgroundScene,
-  prompt?: string,
-) {
-  return request<ProductImage>(`/api/v1/products/${productId}/backgrounds/generate`, {
-    method: "POST",
-    body: JSON.stringify({ scene, prompt }),
   });
 }

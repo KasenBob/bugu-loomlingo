@@ -728,45 +728,6 @@ def test_image_set_generate_enforces_twenty_image_capacity(
         assert db.query(ProductImage).filter_by(product_id=product_id).count() == 20
 
 
-# 保护旧调用兼容：单独换背景端点的 URL、201 状态和 kind/source 契约都不能被
-# 组合接口的重构改掉，旧前端仍可只补一张背景。
-def test_standalone_background_endpoint_still_works(
-    client, auth, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client.headers.update(auth["admin"])
-    product_id, _ = _seed_generation(compliance_score=100)
-    source_path = Path(get_settings().storage_dir) / "upload-main.png"
-    source_path.write_bytes(_png())
-    with SessionLocal() as db:
-        db.add(
-            ProductImage(
-                id=str(uuid4()),
-                product_id=product_id,
-                image_url="/media/upload-main.png",
-                filename="upload-main.png",
-                kind="upload",
-                source="upload",
-                sort_order=0,
-            )
-        )
-        db.commit()
-    monkeypatch.setattr(
-        "app.routes.generate_background",
-        lambda _source, _prompt: _png(color="green"),
-    )
-
-    response = client.post(
-        f"/api/v1/products/{product_id}/backgrounds/generate",
-        json={"scene": "resort"},
-    )
-    assert response.status_code == 201, response.text
-    body = response.json()
-    assert body["kind"] == "background"
-    assert body["source"] == "ai"
-    assert body["filename"] == "ai-background-resort.png"
-    assert body["sort_order"] == 1
-
-
 # 保护固定三张契约：一次请求返回正面/35°/65° 三张全躯干图，按顺序追加到图库；
 # 原图必须选“用户上传的真实商品图”，不能拿 AI 生成的主图二次生成；
 # 响应必须带 images、review_required=True 和人工复核 warning，旧的单张扁平字段不再返回。
