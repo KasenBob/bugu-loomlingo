@@ -17,6 +17,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
 import { API_BASE, garmentLabel, listProducts, type Product } from "@/lib/api";
 
@@ -53,6 +54,12 @@ function formatDate(value: string) {
  * 列表数据是服务端状态，页面只做展示与筛选，不在本地缓存真值。
  */
 export default function ProductsPage() {
+  const { user, loading: authLoading } = useAuth();
+  // 新建权限白名单：admin / labeler / user。
+  // 旧写法 `user?.role !== "reviewer"` 在 user=null 时也会得到 true，
+  // 导致未登录访客看到“新建样衣”（t65 P1-1）。
+  const canCreate =
+    user?.role === "admin" || user?.role === "labeler" || user?.role === "user";
   const [products, setProducts] = useState<Product[] | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -60,15 +67,30 @@ export default function ProductsPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    // 登录态还在恢复时不要发请求；未登录直接收敛为空列表，
+    // 避免把内部样衣数据拉给访客或触发无意义的 401。
+    // 未登录直接返回：下面有专门的登录提示分支负责渲染，
+    // 不要在这里同步 setState（会触发 react-hooks/set-state-in-effect）。
+    if (authLoading || !user) return;
     // reloadKey 是“手动重试”的触发器：点击重试时只 +1，effect 依赖变化后重新请求。
     // 这比在点击回调里直接发请求更好测，也避免请求逻辑散落两处。
+    // active 防止登出/切换账号后，旧请求的响应覆盖新状态。
+    let active = true;
     listProducts()
-      .then(setProducts)
+      .then((list) => {
+        if (!active) return;
+        setProducts(list);
+        setError(null);
+      })
       .catch((err: unknown) => {
+        if (!active) return;
         setError(err instanceof Error ? err.message : "加载失败");
         setProducts([]);
       });
-  }, [reloadKey]);
+    return () => {
+      active = false;
+    };
+  }, [reloadKey, authLoading, user]);
 
   // 列表展示 = 排序 + 状态筛选 + 关键字（标题/款号，忽略大小写）。
   // 全部在客户端完成：数据量小、交互即时；数据量大时应改为后端分页/搜索。
@@ -100,6 +122,50 @@ export default function ProductsPage() {
     [products],
   );
 
+  // 首帧还在校验 token：只显示骨架，不能马上当未登录渲染登录提示。
+  if (authLoading) {
+    return (
+      <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <section className="mx-auto max-w-7xl px-5 py-7">
+          <div className="h-8 w-32 animate-pulse rounded bg-[#e8efec]" />
+          <div className="mt-5 h-28 animate-pulse rounded-xl border border-[#e1e9e6] bg-white" />
+        </section>
+      </main>
+    );
+  }
+
+  // 未登录访客：隐藏筛选、统计、样衣列表与详情链接，只给出登录提示。
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <section className="mx-auto max-w-7xl px-5 py-16">
+          <div className="mx-auto max-w-md rounded-xl border border-[#e1e9e6] bg-white px-6 py-12 text-center">
+            <h1 className="text-xl font-semibold tracking-tight">样衣任务</h1>
+            <p className="mt-2 text-sm text-[#5b6b6b]">
+              请先登录后查看样衣任务列表。
+            </p>
+            <div className="mt-6 flex justify-center gap-3">
+              <Link
+                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+                href="/login?next=%2Fproducts"
+              >
+                登录
+              </Link>
+              <Link
+                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+                href="/register"
+              >
+                注册
+              </Link>
+            </div>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
       <SiteHeader />
@@ -112,12 +178,14 @@ export default function ProductsPage() {
               上传、识别和内容生成，都在这里管理。
             </p>
           </div>
-          <Link
-            className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-            href="/start"
-          >
-            新建样衣
-          </Link>
+          {canCreate ? (
+            <Link
+              className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+              href="/start"
+            >
+              新建样衣
+            </Link>
+          ) : null}
         </div>
 
         <div className="mt-5 flex flex-col gap-3 rounded-xl border border-[#e1e9e6] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -182,12 +250,28 @@ export default function ProductsPage() {
                 </div>
               ))}
             </div>
-          ) : visible.length === 0 ? (
+          ) : error && (products?.length ?? 0) === 0 ? null : visible.length === 0 ? (
             <div className="px-4 py-16 text-center">
-              <p className="text-sm text-[#5b6b6b]">没有符合条件的样衣</p>
-              <Link className="mt-3 inline-block text-xs font-medium text-[#0f6b5c]" href="/start">
-                上传第一件样衣
-              </Link>
+              {/* 区分“真的没有数据”和“筛选/搜索没命中”，避免空态让人误以为记录丢了。 */}
+              {products?.length === 0 ? (
+                <p className="text-sm text-[#5b6b6b]">
+                  还没有样衣{canCreate ? "，点击右上角“新建样衣”上传第一件。" : "。"}
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm text-[#5b6b6b]">没有符合当前筛选条件的样衣</p>
+                  <button
+                    className="mt-3 rounded-md border border-[#d9e2e0] px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+                    onClick={() => {
+                      setFilter("all");
+                      setQuery("");
+                    }}
+                    type="button"
+                  >
+                    清除筛选
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-[#f0f4f2]">
@@ -233,24 +317,24 @@ export default function ProductsPage() {
                     </div>
                     <span className="text-[11px] text-[#8a9a9a]">{formatDate(product.created_at)}</span>
                     <div className="flex items-center gap-2 md:justify-end">
+                      {/* 每行只保留一个主操作入口：旧版已确认行同时有“查看”和“继续流程”，
+                          两者 href 完全相同，属于重复 CTA。 */}
                       <Link
-                        className="rounded-lg border border-[#d9e2e0] px-2.5 py-1.5 text-[11px] text-[#5b6b6b] hover:border-[#0f6b5c] hover:text-[#0f6b5c]"
+                        className={
+                          product.status === "confirmed"
+                            ? "rounded-lg bg-[#0f6b5c] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0c5a4d]"
+                            : "rounded-lg border border-[#d9e2e0] px-2.5 py-1.5 text-[11px] text-[#5b6b6b] hover:border-[#0f6b5c] hover:text-[#0f6b5c]"
+                        }
                         href={`/products/${product.id}`}
                       >
                         {product.status === "draft"
                           ? "去识别"
                           : product.status === "recognized"
                             ? "去确认"
-                            : "查看"}
+                            : product.status === "confirmed"
+                              ? "继续流程"
+                              : "查看"}
                       </Link>
-                      {product.status === "confirmed" ? (
-                        <Link
-                          className="rounded-lg bg-[#0f6b5c] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0c5a4d]"
-                          href={`/products/${product.id}`}
-                        >
-                          继续流程
-                        </Link>
-                      ) : null}
                     </div>
                   </div>
                 );

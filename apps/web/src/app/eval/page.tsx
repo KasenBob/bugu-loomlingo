@@ -14,11 +14,15 @@
  *     混淆矩阵的 TP/FP/FN/TN 方向由后端定义，改口径时前后端要一起改。
  */
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
 import { getEvalSummary, type EvalSummary } from "@/lib/api";
 
+// 评测看板是内部页面：属性标签要覆盖三类品类，否则男裤/女裤的
+// waist_type/fit/gusset 会直接显示成英文 key。
 const FIELD_LABELS: Record<string, string> = {
   category: "品类",
   cup: "杯型",
@@ -28,6 +32,9 @@ const FIELD_LABELS: Record<string, string> = {
   craft: "工艺",
   style: "风格",
   selling_points: "卖点",
+  waist_type: "腰型",
+  fit: "版型",
+  gusset: "裆部",
 };
 
 // 纯展示卡片：tone 只控制数字颜色，不参与业务判断。
@@ -65,13 +72,30 @@ function Metric({
  * 只读页面，数据来自 /eval/summary；mock 数据会显式标注，避免误读。
  */
 export default function EvalPage() {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const [data, setData] = useState<EvalSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // 普通用户不应看到评测看板（导航已隐藏，但直接输入 URL 仍可达）；
+  // 后端 /eval/summary 目前是公开只读接口，所以前端也要把入口挡住。
+  const allowed = Boolean(user && user.role !== "user");
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      router.replace("/login?next=/eval");
+      return;
+    }
+    if (user.role === "user") {
+      router.replace("/my");
+    }
+  }, [authLoading, user, router]);
 
   // reloadKey 变化时重新请求；cancelled 防止旧请求覆盖新结果
   // （快速点重试时尤其容易发生）。
   useEffect(() => {
+    if (!allowed) return;
     let cancelled = false;
     getEvalSummary()
       .then((next) => {
@@ -85,7 +109,19 @@ export default function EvalPage() {
     return () => {
       cancelled = true;
     };
-  }, [reloadKey]);
+  }, [reloadKey, allowed]);
+
+  // 登录态未知或角色正在跳转时先给占位，避免先闪出评测数据再被踢走。
+  if (authLoading || !allowed) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">
+          {authLoading ? "正在确认登录状态…" : "正在跳转…"}
+        </div>
+      </main>
+    );
+  }
 
   // 错误态整页早返回：保证用户看到明确的重试按钮，
   // 而不是一堆显示 0 的图表（那会让人误以为评测结果真的很差）。

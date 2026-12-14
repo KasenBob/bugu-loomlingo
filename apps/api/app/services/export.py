@@ -524,19 +524,22 @@ def build_export(
     product: Product,
     images: list[Any] | None = None,
     detail_png: bytes | None = None,
+    report: dict[str, Any] | None = None,
 ) -> tuple[bytes, str]:
     """
     把文案、合规报告、属性、尺码表与图片打成完整"出海素材包"ZIP。
 
     参数：generation —— 文案版本；product —— 商品；images —— 可选套图行；
-          detail_png —— 可选已生成详情长图（缺省时现场合成）。
+          detail_png —— 可选已生成详情长图（缺省时现场合成）；
+          report —— 路由已算好的合规报告（导出闸门同源，缺省时这里重算）。
     返回：(zip_bytes, 文件名)，文件名含 SKU/平台/语言/版本。
     回退：场景图/详情页合成失败只是少文件；图片缺失跳过；始终附带
           upload-guide 与 manifest，不抛业务异常。
     流程：第6步 导出（主下载入口）。
     """
     content = generation.content or {}
-    report = check_listing(generation)
+    if report is None:
+        report = check_listing(generation)
     files: dict[str, bytes] = {}
 
     files["listing.md"] = _listing_markdown(product, generation, report).encode("utf-8")

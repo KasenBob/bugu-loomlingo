@@ -17,6 +17,8 @@ import Link from "next/link";
 
 type Props = {
   activeStep: 1 | 2;
+  /** 第 1 步“上传图片”是否可点。复核员没有上传权限，传 false 时步骤条只做展示。 */
+  canUpload?: boolean;
 };
 
 const STEPS = [
@@ -38,7 +40,7 @@ const STEPS = [
  * 标注流程步骤条：只读展示当前处于哪一步（上传/标注/复核）。
  * 没有 onSelect：标注流程不允许随意跳步，完成状态由后端数据决定。
  */
-export function LabelStepBar({ activeStep }: Props) {
+export function LabelStepBar({ activeStep, canUpload = true }: Props) {
   return (
     <div className="rounded-2xl border border-[#e1e9e6] bg-white px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,44 +54,59 @@ export function LabelStepBar({ activeStep }: Props) {
         {STEPS.map((item) => {
           const active = item.step === activeStep;
           const completed = item.step < activeStep;
-          return (
-            <li key={item.step}>
-              <Link
-                aria-current={active ? "step" : undefined}
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+          // 复核员能看队列但不能上传：第 1 步不渲染成链接，
+          // 避免点进去只看到“复核员无需上传”的只读页（t65 P2-4）。
+          const clickable = item.step !== 1 || canUpload;
+          const cardClass = `flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+            active
+              ? "border-[#0f6b5c] bg-[#eaf4f0]"
+              : completed
+                ? "border-[#d9e2e0] bg-white hover:border-[#0f6b5c]"
+                : "border-[#eef2f0] bg-[#f7faf9]"
+          }`;
+          const content = (
+            <>
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                   active
-                    ? "border-[#0f6b5c] bg-[#eaf4f0]"
+                    ? "bg-[#0f6b5c] text-white"
                     : completed
-                      ? "border-[#d9e2e0] bg-white hover:border-[#0f6b5c]"
-                      : "border-[#eef2f0] bg-[#f7faf9]"
+                      ? "bg-[#cfe0da] text-[#0f6b5c]"
+                      : "bg-[#eef2f0] text-[#8a9a9a]"
                 }`}
-                href={item.href}
               >
+                {completed ? "✓" : item.step}
+              </span>
+              <span className="min-w-0">
                 <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
-                    active
-                      ? "bg-[#0f6b5c] text-white"
-                      : completed
-                        ? "bg-[#cfe0da] text-[#0f6b5c]"
-                        : "bg-[#eef2f0] text-[#8a9a9a]"
+                  className={`block text-xs font-medium ${
+                    active ? "text-[#1f2a2a]" : "text-[#5b6b6b]"
                   }`}
                 >
-                  {completed ? "✓" : item.step}
+                  {item.title}
                 </span>
-                <span className="min-w-0">
-                  <span
-                    className={`block text-xs font-medium ${
-                      active ? "text-[#1f2a2a]" : "text-[#5b6b6b]"
-                    }`}
-                  >
-                    {item.title}
-                  </span>
-                  <span className="mt-0.5 block truncate text-[10px] text-[#8a9a9a]">
-                    {active ? "进行中 · " : ""}
-                    {item.hint}
-                  </span>
+                <span className="mt-0.5 block truncate text-[10px] text-[#8a9a9a]">
+                  {active ? "进行中 · " : ""}
+                  {item.hint}
                 </span>
-              </Link>
+              </span>
+            </>
+          );
+          return (
+            <li key={item.step}>
+              {clickable ? (
+                <Link
+                  aria-current={active ? "step" : undefined}
+                  className={cardClass}
+                  href={item.href}
+                >
+                  {content}
+                </Link>
+              ) : (
+                <div aria-disabled="true" className={cardClass}>
+                  {content}
+                </div>
+              )}
             </li>
           );
         })}

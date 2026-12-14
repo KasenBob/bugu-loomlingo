@@ -97,6 +97,7 @@ export default function AdminUsersPage() {
   }
 
   async function toggleActive(target: User) {
+    setError(null);
     setBusy(true);
     try {
       await updateUser(target.id, { is_active: !target.is_active });
@@ -131,6 +132,7 @@ export default function AdminUsersPage() {
   async function resetPassword(target: User) {
     const password = window.prompt(`给 ${target.display_name} 设置新密码（至少 6 位）`);
     if (!password) return;
+    setError(null);
     setBusy(true);
     try {
       await updateUser(target.id, { password });
@@ -153,15 +155,38 @@ export default function AdminUsersPage() {
 
   // 前端权限兜底：直接输入 /admin/users 也要被挡住。
   // 再次强调：这只是 UX 层，真正的 403 必须由后端返回。
-  if (!user || !isAdmin) {
+  // 未登录和“已登录但角色不够”要分开提示：后者再点“去登录”只会更困惑。
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <h1 className="text-xl font-bold text-[#1f2a2a]">请先登录</h1>
+          <p className="mt-2 text-sm text-[#5b6b6b]">用户管理只对管理员开放。</p>
+          <Link
+            className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline"
+            href="/login?next=%2Fadmin%2Fusers"
+          >
+            去登录 →
+          </Link>
+        </div>
+      </main>
+    );
+  }
+  if (!isAdmin) {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">
         <SiteHeader />
         <div className="mx-auto max-w-6xl px-6 py-16">
           <h1 className="text-xl font-bold text-[#1f2a2a]">需要管理员权限</h1>
-          <p className="mt-2 text-sm text-[#5b6b6b]">请用管理员账号登录后再管理用户。</p>
-          <Link className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline" href="/login">
-            去登录 →
+          <p className="mt-2 text-sm text-[#5b6b6b]">
+            当前账号（{user.display_name}）不是管理员，无法管理用户。
+          </p>
+          <Link
+            className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline"
+            href={user.role === "user" ? "/my" : "/products"}
+          >
+            ← 返回{user.role === "user" ? "我的记录" : "样衣任务"}
           </Link>
         </div>
       </main>
@@ -257,7 +282,9 @@ export default function AdminUsersPage() {
               {users.length === 0 ? (
                 <tr className="border-t border-[#edf2f0]">
                   <td className="px-4 py-10 text-center text-xs text-[#8a9a9a]" colSpan={5}>
-                    还没有可管理的账号，先在上方新建一个。
+                    {error
+                      ? "账号列表加载失败，请点击上方“重试”。"
+                      : "还没有可管理的账号，先在上方新建一个。"}
                   </td>
                 </tr>
               ) : null}

@@ -450,6 +450,9 @@ def test_men_panty_six_step_api_chain(client, auth, monkeypatch) -> None:
         }
 
     monkeypatch.setattr("app.routes.assess_compliance", passing)
+    # 本用例只验证接口链路，合规用固定的“通过”报告；导出闸门会再次调用
+    # 本地报告校验 export_allowed，因此也一起替换，避免 mock 文案被判低分。
+    monkeypatch.setattr("app.routes.check_listing", passing)
     compliance = client.post(f"/api/v1/generations/{generation['id']}/compliance")
     assert compliance.status_code == 200, compliance.text
 

@@ -44,6 +44,21 @@ const USER_NAV: NavItem[] = [
   },
 ];
 
+// 复核员只做标注复核与评测查看，不进入样衣任务/工作台列表：
+// 即使后端允许只读，也不在导航暴露入口（t65 P2-2 / t66）。
+const REVIEWER_NAV: NavItem[] = [
+  {
+    href: "/label",
+    label: "标注",
+    match: (path: string) => path.startsWith("/label"),
+  },
+  {
+    href: "/eval",
+    label: "评测",
+    match: (path: string) => path.startsWith("/eval"),
+  },
+];
+
 const NAV: NavItem[] = [
   { href: "/", label: "工作台", match: (path: string) => path === "/" },
   {
@@ -90,27 +105,32 @@ function HeaderNav({ items }: { items: NavItem[] }) {
 /**
  * 全站顶部导航（客户端组件，无 props）。
  * 根据 useAuth() 的 user/role 决定展示哪些入口：
- * 普通用户只看“我的记录”，标注/复核/管理员按角色追加工作台入口。
+ * 普通用户只看“我的记录”；复核员只看“标注/评测”；标注员/管理员保留全站入口。
  * 退出登录会调用 AuthProvider.logout，失败也会清本地 token。
  */
 export function SiteHeader() {
   const { user, loading, logout, isAdmin } = useAuth();
 
-  // 三档权限：普通用户 -> 仅我的记录；管理员 -> 全站 + 用户管理；其余内部角色 -> 全站。
-  // 注意这只是“显示层”权限，真正的接口鉴权必须由后端再做一次（前端可被绕过）。
-  const items: NavItem[] =
-    user?.role === "user"
+  // 权限矩阵（显示层，真正鉴权仍由后端负责）：
+  //   未登录 -> 空；普通用户 -> 仅“我的记录”；复核员 -> 仅“标注/评测”；
+  //   标注员 -> 全站导航；管理员 -> 全站导航 + 用户管理。
+  // 未登录时不能 fallback 到完整 NAV，复核员也不能看到“样衣任务”。
+  const items: NavItem[] = !user
+    ? []
+    : user.role === "user"
       ? USER_NAV
-      : isAdmin
-        ? [
-            ...NAV,
-            {
-              href: "/admin/users",
-              label: "用户",
-              match: (path: string) => path.startsWith("/admin"),
-            },
-          ]
-        : NAV;
+      : user.role === "reviewer"
+        ? REVIEWER_NAV
+        : isAdmin
+          ? [
+              ...NAV,
+              {
+                href: "/admin/users",
+                label: "用户",
+                match: (path: string) => path.startsWith("/admin"),
+              },
+            ]
+          : NAV;
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#d9e2e0] bg-white/95 backdrop-blur">
@@ -118,7 +138,13 @@ export function SiteHeader() {
         <div className="flex min-w-0 items-center gap-6">
           <Link
             className="flex shrink-0 items-center gap-2.5"
-            href={user?.role === "user" ? "/my" : "/"}
+            href={
+              user?.role === "user"
+                ? "/my"
+                : user?.role === "reviewer"
+                  ? "/label"
+                  : "/"
+            }
           >
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0f6b5c] text-sm font-bold text-white">
               布

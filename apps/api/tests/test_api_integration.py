@@ -1584,6 +1584,107 @@ def test_unconfirmed_generation_and_product_export_return_409(client, auth) -> N
     assert "确认" in product_export.json()["detail"]
 
 
+
+def _storage_snapshot() -> set[str]:
+    root = Path(get_settings().storage_dir)
+    return {str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()}
+
+
+# 保护 t67 导出闸门：只有“确认 + 100 分 + 本地报告允许”才生成 ZIP。
+# 4744 的真实场景是先确认、后改稿拿到 85 分；旧确认时间还在，不能用它放行。
+def test_generation_export_requires_100_score_and_writes_nothing(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=85
+    )
+    files_before = _storage_snapshot()
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = {
+            "title": "Seamless Bra",
+            "description": "Measure your underbust and bust. Made in China.",
+            "fabric": "Nylon 82% / Spandex 18%",
+            "care": "Hand wash cold / Line dry",
+            "size_chart": [{"size": "M", "underbust": "73-77", "bust": "83-87"}],
+        }
+        generation.compliance_score = 85
+        db.commit()
+
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 409
+    assert "85" in response.json()["detail"]
+    assert response.headers["content-type"].startswith("application/json")
+    assert _storage_snapshot() == files_before
+
+
+# 保护“无分不能导出”：确认过但还没检查合规，同样 409 且不写文件。
+def test_generation_export_rejects_missing_compliance_score(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id)
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.compliance_score = None
+        db.commit()
+    files_before = _storage_snapshot()
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 409
+    assert "合规检查" in response.json()["detail"]
+    assert _storage_snapshot() == files_before
+
+
+# 保护“分够但本地报告不允许”双保险：分数是 100，文案只有一个标题，
+# 本地规则会给出低分/警告；manifest 不能写 export_allowed:true 却仍给 ZIP。
+def test_generation_export_rejects_report_without_export_allowed(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    files_before = _storage_snapshot()
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 409
+    assert "合规检查未通过" in response.json()["detail"]
+    assert _storage_snapshot() == files_before
+
+
+# 保护 4743 的正常路径：确认 + 100 分 + 合规文案，ZIP 的 manifest 与报告
+# 都必须标 export_allowed=true，导出仍然 200。
+def test_generation_export_allows_clean_100_score_with_manifest(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id)
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        compliance = manifest["compliance"]
+    assert compliance["score"] == 100
+    assert compliance["export_allowed"] is True
+
+
+# 保护 active_generation 语义：历史版本即使 100 分也不能导出，
+# 否则用户会拿到不是当前套图/当前文案的旧 ZIP。
+def test_generation_export_only_allows_current_active_generation(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, old_id, latest_id = _seed_versions(
+        client, old_score=100, latest_score=100
+    )
+    _set_compliant_content(old_id)
+    _set_compliant_content(latest_id)
+
+    stale = client.post(f"/api/v1/generations/{latest_id}/export")
+    assert stale.status_code == 409
+    assert "当前文案版本" in stale.json()["detail"]
+
+    current = client.post(f"/api/v1/generations/{old_id}/export")
+    assert current.status_code == 200, current.text
+
 # 保护 init_db 幂等：重复初始化不清空既有产品数据。
 def test_init_db_is_idempotent_and_preserves_existing_products(client, auth) -> None:
     client.headers.update(auth["admin"])
@@ -1609,8 +1710,9 @@ def test_batch_generation_and_export_require_previous_steps(client, auth) -> Non
     assert "识别" in batch.json()["detail"]
 
     _, generation_id = _seed_workflow_product(
-        status="confirmed", generation_score=96
+        status="confirmed", generation_score=100
     )
+    _set_compliant_content(generation_id)
     exported = client.post(f"/api/v1/generations/{generation_id}/export")
     assert exported.status_code == 200, exported.text
     with zipfile.ZipFile(BytesIO(exported.content)) as archive:

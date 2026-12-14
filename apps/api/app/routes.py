@@ -137,6 +137,7 @@ from app.services.annotation import (
     upsert_annotation,
     validate_for_submit,
 )
+from app.services.compliance import check_listing
 from app.services.compliance_llm import (
     RULE_SPECS,
     assess_compliance,
@@ -1956,8 +1957,10 @@ def export_generation(
 ) -> Response:
     """导出文案包 zip：listing、尺码表、合规、属性、套图、manifest。
 
-    未确认返回 409：导出物用于平台投放，必须是人确认过的稿。
-    payload.content 可覆盖快照，让用户导出“当前编辑中的版本”而不先落库。
+    未确认返回 409；必须是当前 active 版本，且 compliance_score=100、
+    本地合规报告 export_allowed=true。分数为空/未检查也 409，不生成 ZIP
+    或临时文件；闸门与 manifest 使用同一份 report。
+    payload.content 可覆盖快照，但覆盖后的内容同样要过合规报告闸门。
     长图失败不阻断导出（只少一张图），manifest 记录文件清单与合规结论。
     """
     generation = db.get(Generation, generation_id)
@@ -1967,6 +1970,25 @@ def export_generation(
     if generation.content_confirmed_at is None:
         raise HTTPException(status_code=409, detail="请先确认对外文案后再导出")
     product = generation.product
+    active = resolve_active_generation(db, product)
+    if active is None or active.id != generation.id:
+        raise HTTPException(
+            status_code=409,
+            detail="只能导出当前文案版本，请先切换版本",
+        )
+    # 导出闸门不能只信 content_confirmed_at：用户可能先在 100 分时确认，
+    # 再改稿把分数降到 85，旧的确认时间仍然存在。这里读取当前分，
+    # 任何“无分 / 低于 100 / 合规报告不允许”的情况都在生成 ZIP 前拒绝。
+    if generation.compliance_score is None:
+        raise HTTPException(
+            status_code=409,
+            detail="请先完成合规检查后再导出",
+        )
+    if generation.compliance_score < 100:
+        raise HTTPException(
+            status_code=409,
+            detail=f"当前合规分 {generation.compliance_score}，需 100 分才能导出",
+        )
     content = payload.content if payload and payload.content else generation.content
     snapshot = Generation(
         id=generation.id,
@@ -1980,6 +2002,13 @@ def export_generation(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
+    snapshot.product = product
+    report = check_listing(snapshot)
+    if not report["export_allowed"] or report["score"] < 100:
+        raise HTTPException(
+            status_code=409,
+            detail="当前合规检查未通过，请先修复问题后再导出",
+        )
     # 历史 AI 背景不再进入第 6 步素材包；只导出标准套图、AI 模特和用户自定义图。
     set_images = [
         image
@@ -1995,7 +2024,7 @@ def export_generation(
             detail_png = build_ordered_long_image(product, set_images)
         except ValueError:
             detail_png = None
-    data, filename = build_export(snapshot, product, set_images, detail_png)
+    data, filename = build_export(snapshot, product, set_images, detail_png, report)
     return Response(
         content=data,
         media_type="application/zip",

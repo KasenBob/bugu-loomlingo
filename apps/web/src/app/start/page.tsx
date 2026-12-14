@@ -126,6 +126,28 @@ export default function StartPage() {
     );
   }
 
+  // 复核员只有只读/复核权限，后端 require_uploader 会拒绝上传请求；
+  // 前端不要再展示上传表单，否则用户填完才吃 403。
+  if (user.role === "reviewer") {
+    return (
+      <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-20">
+          <h1 className="text-xl font-semibold">复核员无需上传样衣</h1>
+          <p className="mt-2 text-sm text-[#5b6b6b]">
+            请到标注队列处理待复核任务；新建样衣仅对普通用户、标注员和管理员开放。
+          </p>
+          <Link
+            className="mt-6 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+            href="/label"
+          >
+            进入标注队列 →
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
       <SiteHeader />

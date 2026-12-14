@@ -645,6 +645,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   // AI 多图编辑只对裤装开放；文胸面板不渲染这个次级入口。
   const isPants =
     product.garment_type === "women_panty" || product.garment_type === "men_panty";
+  // 页面“共 N 张”把识别原图也算进去（与原图卡片数量一致）；
+  // 但后端的 20 张上限只统计 product_images 行，不含原图，上传禁用要按 images.length 判断。
   const total = images.length + (product.image_url ? 1 : 0);
   const activeGeneration = generation;
   const activeGate = generationGate(activeGeneration);
@@ -657,14 +659,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         <ProductNav
           actions={
             <>
-              <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#1f2a2a] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={uploading}
-                onClick={() => inputRef.current?.click()}
-                type="button"
-              >
-                {uploading ? "上传中…" : "添加图片"}
-              </button>
+              {/* 不在这里放“添加图片”：网格底部已有“插入自己的图片”卡片（同一 inputRef），
+                  两个入口会让人以为要分别操作。工具栏只保留长图与素材包。 */}
               <button
                 className="rounded-lg border border-[#e8c98b] bg-[#fbf3e4] px-4 py-2 text-sm font-medium text-[#8a5a16] hover:bg-[#f7e8c9] disabled:opacity-60"
                 disabled={!images.length || longing || !activeReady}
@@ -941,7 +937,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
           <button
             className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#cfe0da] bg-white/70 px-6 text-center transition hover:border-[#0f6b5c] hover:bg-white disabled:opacity-60"
-            disabled={uploading || total >= 21}
+            disabled={uploading || images.length >= 20}
             onClick={() => inputRef.current?.click()}
             type="button"
           >

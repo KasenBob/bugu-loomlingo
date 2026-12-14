@@ -72,6 +72,8 @@ function ProductWizard() {
     null,
   );
   const [loading, setLoading] = useState(true);
+  // 整页错误态“重新加载”的请求中标记：按钮文案/禁用态与错误文案一起提供可见反馈。
+  const [reloading, setReloading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [banner, setBanner] = useState("");
   const [confirmedJump, setConfirmedJump] = useState(false);
@@ -236,14 +238,40 @@ function ProductWizard() {
       <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
         <SiteHeader />
         <div className="mx-auto max-w-6xl px-6 py-20">
-          <p className="text-sm text-[#9a6512]">{loadError || "没有找到这件样衣。"}</p>
+          <p aria-live="polite" className="text-sm text-[#9a6512]">
+            {loadError || "没有找到这件样衣。"}
+          </p>
           <button
-            className="mt-4 rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#0f6b5c]"
-            onClick={handleRefresh}
+            className="mt-4 rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm text-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={reloading}
+            onClick={() => {
+              if (reloading) return;
+              // 整页错误态下没有 banner 可展示：
+              // 1) 点击后立刻置 reloading，按钮变“正在重新加载…”并禁用；
+              // 2) 失败把新错误写回 loadError（错误文案在上方 aria-live 区域更新）；
+              // 3) 成功才清空 loadError，随后 refresh() 写入的 product/workflow 会渲染正常页面。
+              // 旧实现只写隐藏 banner，且成功前不置 loading，用户完全看不出点击是否生效。
+              setReloading(true);
+              refresh()
+                .then(() => {
+                  setLoadError("");
+                })
+                .catch((err: unknown) => {
+                  setLoadError(err instanceof Error ? err.message : "加载失败");
+                })
+                .finally(() => {
+                  setReloading(false);
+                });
+            }}
             type="button"
           >
-            重新加载
+            {reloading ? "正在重新加载…" : "重新加载"}
           </button>
+          {reloading ? (
+            <p className="mt-2 text-xs text-[#8a9a9a]" role="status">
+              正在重新加载样衣流程…
+            </p>
+          ) : null}
         </div>
       </div>
     );
@@ -358,7 +386,7 @@ function ProductWizard() {
             {nextStep ? (
               <div className="mt-1 max-w-[460px]">
                 下一步「{nextStep.title}」：
-                {nextStep.blocking_reason || "完成当前步骤后解锁"}
+                {nextStep.blocking_reason || "当前已解锁，可继续下一步"}
               </div>
             ) : lockedNext ? (
               <div className="mt-1 max-w-[460px]">
@@ -371,7 +399,13 @@ function ProductWizard() {
           </div>
           <button
             className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={isCopyConfirmStep ? confirming : isRecognizeStep ? false : !nextStep}
+            disabled={
+              isCopyConfirmStep
+                ? confirming || !selectedGeneration
+                : isRecognizeStep
+                  ? false
+                  : !nextStep
+            }
             onClick={() => {
               if (isCopyConfirmStep) {
                 confirmRef.current?.confirm();

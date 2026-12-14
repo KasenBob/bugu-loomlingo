@@ -182,7 +182,10 @@ export default function LabelPage() {
           <p className="mt-2 text-sm text-[#5b6b6b]">
             标注和复核都需要账号；请用老师分配的账号登录。
           </p>
-          <Link className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline" href="/login">
+          <Link
+            className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline"
+            href="/login?next=%2Flabel"
+          >
             去登录 →
           </Link>
         </div>
@@ -217,7 +220,7 @@ export default function LabelPage() {
         </div>
 
         <div className="mt-5">
-          <LabelStepBar activeStep={2} />
+          <LabelStepBar activeStep={2} canUpload={user.role !== "reviewer"} />
         </div>
 
         <section className="mt-6 grid gap-3 sm:grid-cols-4">
@@ -279,18 +282,23 @@ export default function LabelPage() {
             <div className="text-sm font-medium">加载中…</div>
             <p className="mt-2 text-xs text-[#9aa8a5]">正在读取当前筛选下的标注任务。</p>
           </div>
-        ) : items.length === 0 ? (
+        ) : error && items.length === 0 ? null : items.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
             <div className="text-sm font-medium">当前没有任务</div>
             <p className="mt-2 text-xs text-[#9aa8a5]">
-              先到第 1 步上传样衣图，或切换到其他筛选。
+              {/* 复核员没有上传权限，不能引导到 /label/upload（进去只有只读提示）。 */}
+              {user.role === "reviewer"
+                ? "当前筛选下没有待复核任务，可以切换到其他筛选。"
+                : "先到第 1 步上传样衣图，或切换到其他筛选。"}
             </p>
-            <Link
-              className="mt-4 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-              href="/label/upload"
-            >
-              去第 1 步上传 →
-            </Link>
+            {user.role !== "reviewer" ? (
+              <Link
+                className="mt-4 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+                href="/label/upload"
+              >
+                去第 1 步上传 →
+              </Link>
+            ) : null}
           </div>
         ) : (
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

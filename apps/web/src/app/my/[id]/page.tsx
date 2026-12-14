@@ -49,6 +49,11 @@ function MyProductContent() {
       router.replace(`/login?next=/my/${params.id}`);
       return;
     }
+    // 与 /my 列表保持一致：/my/[id] 只属于普通用户，内部角色回任务列表。
+    if (user.role !== "user") {
+      router.replace("/products");
+      return;
+    }
     let cancelled = false;
     getProduct(params.id)
       .then((item) => {
@@ -85,12 +90,16 @@ function MyProductContent() {
             {product ? `${product.sku} · ${new Date(product.created_at).toLocaleString("zh-CN")}` : ""}
           </p>
         </div>
-        <Link
-          className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-          href={`/products/${params.id}`}
-        >
-          进入样衣流程
-        </Link>
+        {/* 记录加载失败或不存在时不显示“进入样衣流程”：目标页同样会报错，
+            留着按钮只会让用户反复点进错误页。 */}
+        {product ? (
+          <Link
+            className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+            href={`/products/${params.id}`}
+          >
+            进入样衣流程
+          </Link>
+        ) : null}
       </div>
 
       {error ? (
@@ -112,7 +121,11 @@ function MyProductContent() {
                 <img
                   alt={product.title}
                   className="h-full w-full object-contain"
-                  src={`${API_BASE}${product.image_url}`}
+                  src={
+                    product.image_url.startsWith("http")
+                      ? product.image_url
+                      : `${API_BASE}${product.image_url}`
+                  }
                 />
               ) : null}
             </div>

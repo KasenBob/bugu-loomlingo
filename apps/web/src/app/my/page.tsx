@@ -141,34 +141,33 @@ export default function MyRecordsPage() {
 
       {busy ? (
         <div className="mt-10 text-sm text-[#8a9a9a]">正在加载记录…</div>
-      ) : products.length === 0 ? (
+      ) : error && products.length === 0 ? null : products.length === 0 ? (
         <div className="mt-10 rounded-2xl border border-dashed border-[#cfdeda] bg-white/60 px-6 py-16 text-center">
           <div className="text-base font-medium text-[#1f2a2a]">还没有上传记录</div>
-          <p className="mt-2 text-sm text-[#5b6b6b]">上传第一张样衣图，系统会自动识别 8 个属性。</p>
-          <Link
-            className="mt-5 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-            href="/start"
-          >
-            上传第一张
-          </Link>
+          <p className="mt-2 text-sm text-[#5b6b6b]">
+            上传第一张样衣图，系统会自动识别 8 个属性；使用右上角“上传样衣”开始。
+          </p>
         </div>
       ) : (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {products.map((product) => (
             <Link
               className="group overflow-hidden rounded-2xl border border-[#d9e2e0] bg-white transition hover:border-[#a9c8be] hover:shadow-sm"
-              href={`/products/${product.id}`}
+              href={`/my/${product.id}`}
               key={product.id}
             >
               <div className="aspect-[4/3] bg-[#eef3f1]">
                 {product.image_url ? (
-                  // 注意这里无条件拼了 API_BASE；若后端改为返回绝对 URL，
-                  // 会得到 http://apihttp://... 的错误地址。首页的写法（判断 startsWith("http")）更稳。
+                  // 后端可能返回相对路径或对象存储绝对 URL；只给相对路径补 API_BASE。
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     alt={product.title}
                     className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
-                    src={`${API_BASE}${product.image_url}`}
+                    src={
+                      product.image_url.startsWith("http")
+                        ? product.image_url
+                        : `${API_BASE}${product.image_url}`
+                    }
                   />
                 ) : null}
               </div>

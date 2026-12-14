@@ -191,7 +191,10 @@ function LabelDetailView() {
         <div className="mx-auto max-w-6xl px-6 py-16">
           <h1 className="text-xl font-bold">请先登录</h1>
           <p className="mt-2 text-sm text-[#5b6b6b]">请用老师分配的账号登录后再标注或复核。</p>
-          <Link className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline" href="/login">
+          <Link
+            className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline"
+            href={`/login?next=${encodeURIComponent(`/label/${productId}`)}`}
+          >
             去登录 →
           </Link>
         </div>
@@ -203,8 +206,14 @@ function LabelDetailView() {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">
         <SiteHeader />
-        <div className="mx-auto max-w-6xl px-6 py-20 text-sm text-[#9a6512]">
-          {error || "找不到这件样衣"}
+        <div className="mx-auto max-w-6xl px-6 py-20">
+          <p className="text-sm text-[#9a6512]">{error || "找不到这件样衣"}</p>
+          <Link
+            className="mt-4 inline-block text-sm text-[#0f6b5c] hover:underline"
+            href="/label"
+          >
+            ← 返回标注队列
+          </Link>
         </div>
       </main>
     );

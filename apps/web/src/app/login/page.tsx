@@ -25,7 +25,14 @@ import { useAuth } from "@/components/auth-provider";
 // 学生常见错误：只判断 startsWith("/")，结果 // 开头也能通过。
 function safeNextPath() {
   const raw = new URLSearchParams(window.location.search).get("next");
-  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
+  // 拒绝指回登录/注册页的 next：已登录时 effect 会自动跳转，
+  // 若 next 仍是 /login 或 /register，就会在两者之间来回 replace。
+  const path = raw.split(/[?#]/)[0];
+  if (path === "/login" || path.startsWith("/login/") || path === "/register" || path.startsWith("/register/")) {
+    return "/";
+  }
+  return raw;
 }
 
 /**
@@ -43,7 +50,9 @@ export default function LoginPage() {
   // 必须等 loading=false，否则刷新瞬间 user 还是 null，会误判为未登录。
   useEffect(() => {
     if (!loading && user) {
-      window.location.replace(safeNextPath());
+      // 与 handleSubmit 保持一致：普通用户一律回 /my，
+      // 不能因为 URL 带了 ?next=/products 就把普通用户送进内部页面。
+      window.location.replace(user.role === "user" ? "/my" : safeNextPath());
     }
   }, [loading, user]);
 

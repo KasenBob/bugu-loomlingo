@@ -381,14 +381,18 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
           status={product.status}
           actions={
             <>
-              <button
-                className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
-                disabled={generating}
-                onClick={() => void runGenerate()}
-                type="button"
-              >
-                {generating ? "生成中…" : content ? "重新生成" : "生成文案"}
-              </button>
+              {/* 空状态卡片里已有“生成这一版文案”主按钮；
+                  没有内容时不再于顶部重复渲染同名“生成文案”，避免同一动作两个入口。 */}
+              {content ? (
+                <button
+                  className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
+                  disabled={generating}
+                  onClick={() => void runGenerate()}
+                  type="button"
+                >
+                  {generating ? "生成中…" : "重新生成"}
+                </button>
+              ) : null}
               <button
                 className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:opacity-50"
                 disabled={!content || generating}
