@@ -66,7 +66,8 @@ ATTR_I18N: dict[str, dict[str, str]] = {
     "口袋": {"en": "Pockets", "id": "Saku", "th": "กระเป๋า"},
     "纯棉裆": {"en": "Cotton gusset", "id": "Gusset katun", "th": "เป้าฝ้าย"},
     "棉裆": {"en": "Cotton gusset", "id": "Gusset katun", "th": "เป้าฝ้าย"},
-    "其他": {"en": "Other", "id": "Lainnya", "th": "อื่น ๆ"},
+    # “其他”不是可核查工艺/裆布：长图与套图统一落到“看洗标”，不输出裸 Other。
+    "其他": {"en": "See care label", "id": "Lihat label perawatan", "th": "ดูป้ายดูแล"},
     "网眼裆": {"en": "Mesh gusset", "id": "Gusset mesh", "th": "เป้าตาข่าย"},
     "无痕裆": {"en": "Seamless gusset", "id": "Gusset seamless", "th": "เป้าไร้ตะเข็บ"},
     "西装面料": {"en": "Suit fabric", "id": "Kain setelan", "th": "ผ้าสูท"},
@@ -507,7 +508,16 @@ def _localized(value: str, language: str) -> str:
     回退：不抛异常，未知语言优先 zh 再 en，最后空串。
     流程：第6步 详情长图（分区标题/说明）。
     """
-    if language == "zh" or not value:
+    if not value:
+        return value
+    if value in {"其他", "Other", "other", "OTHER"}:
+        return {
+            "zh": "以洗标为准",
+            "en": "See care label",
+            "id": "Lihat label perawatan",
+            "th": "ดูป้ายดูแล",
+        }.get(language, "See care label")
+    if language == "zh":
         return value
     return ATTR_I18N.get(value, {}).get(language, value)
 

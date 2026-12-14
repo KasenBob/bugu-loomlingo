@@ -2010,6 +2010,56 @@ def test_model_image_supports_women_panty_lower_body(
             assert opened.size == (1152, 1536)
 
 
+# 高腰/侧拼款：AI 三图必须降级成“氛围图”。t47 原型证明 prompt 只能把结构
+# 拉回一半（腰头仍会低于肚脐），所以路由要主动开结构条款 + 追加 warning，
+# 不能让前端把这种图当主图/规格图使用。
+def test_model_image_marks_high_waist_panty_as_mood_only(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client, title="高腰收腹侧拼女裤")
+    _add_upload_image(product_id, _png(color="white"))
+    seen: dict[str, object] = {}
+
+    def fake_generate(source, extra=None, *, structure=False, **_kwargs):
+        seen.update(structure=structure)
+        return _model_results(shots=MODEL_SHOTS_LOWER)
+
+    monkeypatch.setattr("app.routes.generate_model_images", fake_generate)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+
+    assert response.status_code == 201, response.text
+    assert seen["structure"] is True
+    warning = response.json()["warning"]
+    assert "仅作氛围图" in warning
+    assert "腰头高度" in warning
+
+
+def test_model_image_keeps_default_prompt_for_low_waist_panty(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """低腰款不该被结构条款改版式：structure=False，warning 也不加降级话术。"""
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client, title="低腰蕾丝女裤")
+    _add_upload_image(product_id, _png(color="white"))
+    seen: dict[str, object] = {}
+
+    def fake_generate(source, extra=None, *, structure=False, **_kwargs):
+        seen.update(structure=structure)
+        return _model_results(shots=MODEL_SHOTS_LOWER)
+
+    monkeypatch.setattr("app.routes.generate_model_images", fake_generate)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+
+    assert response.status_code == 201, response.text
+    assert seen["structure"] is False
+    assert "仅作氛围图" not in response.json()["warning"]
+
+
 # 商品保真合成是实验入口：成功只新增 1 张 kind=model/source=ai，warning 必须
 # 明确“实验/人工复核”，且不能动 5 张标准套图。这里 mock 合成算法，只锁路由契约。
 def test_composite_model_image_persists_one_shot(

@@ -133,6 +133,69 @@ def test_women_listing_uses_pants_terms_and_waist_hip_size_chart() -> None:
     assert "trousers" not in joined.lower()
 
 
+def test_women_titles_avoid_pants_terms_and_other_is_neutral() -> None:
+    """P2：英文标题不得写 Pants/Trousers；Other 不进标题/卖点/描述。
+
+    女裤是内裤品类，模板标题按 fit 落到 Brief/Panty/Thong；
+    craft/gusset 为“其他”时输出“以洗标为准”，不虚构工艺，也不留裸 Other。
+    """
+    product = _women_product()
+    for variant in ("stable", "social", "promo"):
+        listing = build_listing(product, "shopee", "en", variant)
+        title = listing["title"].lower()
+        assert "pants" not in title and "trousers" not in title
+
+    zh_listing = build_listing(product, "tiktok", "zh", "stable")
+    assert "女裤" not in zh_listing["title"]
+    assert "长裤" not in zh_listing["title"]
+    assert "直筒裤" not in zh_listing["title"]
+    assert "内裤" in zh_listing["title"]
+
+    product.attributes["items"]["craft"]["value"] = "其他"
+    product.attributes["items"]["gusset"]["value"] = "Other"
+    listing = build_listing(product, "tiktok", "en", "stable")
+    joined = " ".join(
+        [listing["title"], listing["description"], *listing["bullets"]]
+    )
+    assert "Other" not in joined
+    assert "care label" in listing["description"].lower()
+    assert "care label" in " ".join(listing["bullets"]).lower()
+    # 中文长图/套图走 detail_page 的本地化，不应把裸“其他”当工艺名。
+    assert _localized("其他", "en") == "See care label"
+    assert _localized("其他", "zh") == "以洗标为准"
+
+
+def test_women_llm_pants_or_other_falls_back_to_template(monkeypatch) -> None:
+    """模型把女裤写成 Pants 或输出 Other 占位时，整份回落女裤模板。"""
+    class _Settings:
+        content_mode = "deepseek"
+        deepseek_api_key = "test-key"
+        deepseek_model = "fake-model"
+
+    def _fake_copy(*_args, **_kwargs):
+        return {
+            "title": "High-Waist Straight Pants",
+            "bullets": ["Other finish", "Breathable"],
+            "description": "High-waist trousers with a clean drape.",
+            "keywords": ["high waist pants"],
+            "model": "fake-model",
+            "usage": {},
+            "latency_ms": 1,
+            "cost_cny": 0.0,
+        }
+
+    monkeypatch.setattr("app.services.content.get_settings", lambda: _Settings())
+    monkeypatch.setattr("app.services.content.generate_copy", _fake_copy)
+    listing = build_listing(_women_product(), "tiktok", "en", "stable")
+    assert listing["mock"] is True
+    assert listing["fallback_reason"] and "外裤/Other" in listing["fallback_reason"]
+    joined = " ".join(
+        [listing["title"], listing["description"], *listing["bullets"]]
+    ).lower()
+    assert "pants" not in joined and "trousers" not in joined
+    assert "other" not in joined
+
+
 def test_bra_listing_still_uses_cup_and_underbust() -> None:
     """不传 garment_type 的老商品仍是文胸，回归不受女裤分支影响。"""
     product = Product(
@@ -315,7 +378,9 @@ def test_women_default_size_chart_matches_frontend_and_sources_skip_bra() -> Non
     codes = {item["code"] for item in SOURCES_WOMEN}
     assert "KN-SIZE-003" not in codes
     assert "KN-SIZE-011" in codes
-    assert _localized("其他", "en") == "Other"
+    # P2-4：其他工艺/裆布不能裸输出 Other，统一落到可核查的洗标提示。
+    assert _localized("其他", "en") == "See care label"
+    assert _localized("Other", "zh") == "以洗标为准"
 
 
 def test_api_annotation_fields_switches_by_garment_type(client, auth) -> None:

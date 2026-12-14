@@ -74,6 +74,27 @@ MODEL_LOWER_NEGATIVE_PROMPT = (
     "head, face, hair, neck, shoulders, upper body, portrait, "
     "close-up of head, cropped neck, amputated head, full body"
 )
+# 高腰/侧拼款的结构强化话术（t47 原型结论）：
+# 基础下半身 prompt 只写“保持腰头/侧缝”，模型会把高腰改画成中低腰、
+# 把侧拼片省掉。这里把“腰头必须到自然腰线、两侧必须有拼片、前片是蕾丝、
+# 裆布不能悬空”逐条写死，实测能把结构拉回来一部分（仍是 B 级，仅供示意）。
+# 只在检测到高风险版型时追加，普通低腰款不加，避免无谓地改变画面风格。
+LOWER_STRUCTURE_PROMPT = (
+    "\n版型（高腰/侧拼，逐项保留）："
+    "1) 腰头是宽边松紧腰头，位置在自然腰线上（肚脐上方约 3cm），"
+    "必须完整露出，不能下滑成低腰/中腰；"
+    "2) 正面中央是蕾丝前片，蕾丝花纹连续，不能被平纹布替代；"
+    "3) 左右两侧各有一块拼接/网纱侧片，从腰头一直延伸到腿口，"
+    "宽度约占身体侧面的三分之一，不要省掉；"
+    "4) 前片下方是加宽裆布，裆底被身体自然遮挡，不要出现悬空布片。"
+    "禁止改成低腰/中腰，禁止去掉侧拼片，禁止把蕾丝换成纯色平纹。"
+)
+# 结构强化时同步加负向词：把“低腰/中腰/无侧拼/纯色”这些走形结果压下去。
+MODEL_LOWER_STRUCTURE_NEGATIVE = (
+    MODEL_LOWER_NEGATIVE_PROMPT
+    + ", low rise, mid rise, hipster, bikini, thong, missing side panels, "
+    "plain fabric, lace removed, sticker"
+)
 
 
 @dataclass(frozen=True)
@@ -323,7 +344,7 @@ def _clamp_target_rows(
         if span:
             # 向身体内部再让 2%：腰头端点经常正好压在手臂/胯部阴影上，
             # 不让这一步会在腰头两侧留下一个“小翅膀”状蕾丝角。
-            inset = int((span[1] - span[0]) * 0.02)
+            inset = int((span[1] - span[0]) * 0.045)
             left = max(left, span[0] + inset)
             right = min(right, span[1] - inset)
         if right - left >= 4:
@@ -333,7 +354,7 @@ def _clamp_target_rows(
     hip_y = max(clamped, key=lambda key: clamped[key][1] - clamped[key][0])
     hip_left, hip_right = clamped[hip_y]
     hip_center = (hip_left + hip_right) / 2
-    hip_half = max(1.0, (hip_right - hip_left) / 2 * 0.97)
+    hip_half = max(1.0, (hip_right - hip_left) / 2 * 0.94)
     return {
         y: (
             max(left, int(hip_center - hip_half)),
@@ -440,13 +461,13 @@ def _target_region(
     # 商品色距离 < 58 且明显不是背景（与背景差 > 18）。
     # 58 是 4733 黑蕾丝/4734 浅橄榄两组真实图的折中；再小会漏掉高光，
     # 再大会把皮肤/阴影并进来。
-    close = product_diff.point(lambda value: 255 if value < 58 else 0)
+    close = product_diff.point(lambda value: 255 if value < 50 else 0)
     # 深色商品额外排除“暖色皮肤阴影”：黑色布料 R≈G≈B，皮肤/手臂阴影
     # 通常 R 明显大于 B；不加这一步，腰侧阴影会被当成商品，贴图后变成翅膀。
     if max(product_color) < 120:
         red, _green, blue = image.split()
         neutral = ImageChops.difference(red, blue).point(
-            lambda value: 255 if value < 14 else 0
+            lambda value: 255 if value < 18 else 0
         )
         close = ImageChops.multiply(close, neutral)
     not_background = background_diff.point(lambda value: 255 if value > 18 else 0)
@@ -469,6 +490,19 @@ def _target_region(
     # 这些细线若留在 mask 里，会被当成腰头端点拉成“翅膀”；
     # 5px 核只吃掉 1–2px 细线，不会伤到 3cm 以上的蕾丝/腿围花边。
     mask = mask.filter(ImageFilter.MinFilter(15)).filter(ImageFilter.MaxFilter(15))
+    # 再闭运算填掉商品内部的小镂空/高光洞：这些洞如果留在 mask 里，
+    # 贴图时底图原本的深蓝商品会从洞里透出来，形成一块块“偏色补丁”。
+    mask = mask.filter(ImageFilter.MaxFilter(21)).filter(ImageFilter.MinFilter(21))
+    # 再把每一行商品左右端点之间填实：底图商品的亮面/阴影会让 mask
+    # 出现大块内部空洞，贴图后底图原本的深蓝布料会从洞里透出来。
+    # 只填“同一行最大连续段内部”，不会把腿/背景并进来。
+    filled = Image.new("L", mask.size, 0)
+    draw = ImageDraw.Draw(filled)
+    for y in range(height):
+        row_box = mask.crop((0, y, width, y + 1)).getbbox()
+        if row_box:
+            draw.line([(row_box[0], y), (row_box[2] - 1, y)], fill=255)
+    mask = filled
     box = mask.getbbox()
     if not box:
         raise CompositeImageError("底图商品区域定位失败，请重新生成正面模特图")
@@ -626,6 +660,17 @@ def compose_model_image(
             int(value)
             for value in ImageStat.Stat(rgb, alpha.point(lambda v: 255 if v > 128 else 0)).median
         )
+        # 黑蕾丝在棚拍图里常带一点蓝/紫反光；贴到肤色底图上会被放大成
+        # 一块块偏蓝补丁。深色商品向灰度拉 65%，只改色相不改明暗纹理。
+        if max(product_color) < 120:
+            gray = ImageOps.grayscale(rgb).convert("RGB")
+            rgb = Image.blend(rgb, gray, 0.65)
+            product_color = tuple(
+                int(value)
+                for value in ImageStat.Stat(
+                    rgb, alpha.point(lambda v: 255 if v > 128 else 0)
+                ).median
+            )
         target_mask, target_box = _target_region(base, product_color)
         source_box = alpha.getbbox()
         if not source_box:
@@ -635,7 +680,7 @@ def compose_model_image(
         source_rows = _main_row_band(_rows_of(alpha, source_box), ratio=0.02)
         # 平铺图最底部常带一小截挂绳/包装线；直接映射会成为裆下垂片。
         # 只裁掉 bbox 底部 4%（约 30px），保留裆布本体。
-        source_bottom_cut = source_box[3] - int((source_box[3] - source_box[1]) * 0.04)
+        source_bottom_cut = source_box[3] - int((source_box[3] - source_box[1]) * 0.06)
         source_rows = {y: row for y, row in source_rows.items() if y <= source_bottom_cut}
         target_rows = _main_row_band(
             _smooth_rows(_rows_of_main_run(target_mask, target_box), window=51),
@@ -662,6 +707,14 @@ def compose_model_image(
         # 商品主体/蕾丝大面不会被剪断。
         layer_alpha = layer_alpha.filter(ImageFilter.MinFilter(21)).filter(
             ImageFilter.MaxFilter(21)
+        )
+        # 源图是黑蕾丝时，半透明区域会透出底图原本的深蓝商品色，看起来偏蓝。
+        # 把 alpha 中段稍微抬高（不碰全透明孔洞），让真实布料盖住底图底色，
+        # 同时保留蕾丝镂空；这是“颜色约束”，不是简单调色。
+        layer_alpha = layer_alpha.point(
+            # 源图实体像素直接盖满，只有真正的镂空孔洞保留透明；
+            # 这样底图自带的深蓝商品色不会从半透明蕾丝里透出来。
+            lambda value: 255 if value > 32 else value
         )
         layer.putalpha(layer_alpha)
         output = Image.alpha_composite(base.convert("RGBA"), layer).convert("RGB")
@@ -801,12 +854,18 @@ def build_prompt(scene: str, product: Any, extra: str | None = None) -> str:
     return instruction
 
 
-def _build_lower_body_prompt(angle: int, extra: str | None, garment_type: str) -> str:
+def _build_lower_body_prompt(
+    angle: int, extra: str | None, garment_type: str, *, structure: bool = False
+) -> str:
     """女裤/男裤的腰胯构图提示词。
 
     和文胸全躯干不同：裤装不需要肩膀、肩带、领口，反而必须把
     腰头、裆部、侧缝、口袋、花边/logo 完整留在画面里；头颈肩一律不出现，
     从源头上避免“断颈/半张脸”。
+
+    structure=True 时再追加 LOWER_STRUCTURE_PROMPT：只有高腰/侧拼等
+    2D 合成高风险版型才需要“腰头高度/侧拼片/裆布”逐条约束，普通低腰款
+    保持旧 prompt，避免多出来的要求改变画面风格。
     """
     is_men = garment_type == "men_panty"
     model_word = "男模" if is_men else "女模"
@@ -836,11 +895,18 @@ def _build_lower_body_prompt(angle: int, extra: str | None, garment_type: str) -
     )
     if extra:
         base += f"\n额外要求：{extra.strip()[:300]}"
+    if structure:
+        # 高腰/侧拼款再追加结构条款；放在“额外要求”之后，优先级高于运营描述。
+        base += LOWER_STRUCTURE_PROMPT
     return base
 
 
 def build_model_prompt(
-    angle: int, extra: str | None = None, garment_type: str = "bra"
+    angle: int,
+    extra: str | None = None,
+    garment_type: str = "bra",
+    *,
+    structure: bool = False,
 ) -> str:
     """
     拼“AI 模特图”的提示词：文胸=全躯干，女裤/男裤=腰胯到大腿中部。
@@ -857,7 +923,7 @@ def build_model_prompt(
         prompt 负责构图，最终仍需人工复核腰头、裆部、侧缝和花边/logo。
     """
     if garment_type in {"women_panty", "men_panty"}:
-        return _build_lower_body_prompt(angle, extra, garment_type)
+        return _build_lower_body_prompt(angle, extra, garment_type, structure=structure)
     if angle <= 0:
         pose = "模特正面站立，肩膀自然放松，两侧手臂自然垂在身侧。"
     elif angle < 50:
@@ -1036,6 +1102,8 @@ def _model_prompt(
     extra_prompt: str | None,
     detail_analysis: dict[str, Any] | None,
     garment_type: str = "bra",
+    *,
+    structure: bool = False,
 ) -> str:
     """
     拼单张模特图的完整 prompt：构图/姿态 + 视觉识别出的正面/背面细节约束。
@@ -1043,14 +1111,17 @@ def _model_prompt(
     参数：
         shot —— 当前角度配方（只取 angle）；
         extra_prompt —— 运营补充描述，可为空；
-        detail_analysis —— analyze_details_safe 的结果；为空或 fallback 时不加强约束。
+        detail_analysis —— analyze_details_safe 的结果；为空或 fallback 时不加强约束；
+        structure —— 高腰/侧拼等高风险版型为 True，追加腰头高度/侧拼/裆布条款。
     返回：
         str，可直接交给 _generate_raw 的提示词。
     回退：
         detail_analysis 为 None/fallback → 返回旧的 build_model_prompt 结果，
         保持“识别失败不阻断生成”的契约。
     """
-    base = build_model_prompt(shot.angle, extra_prompt, garment_type)
+    base = build_model_prompt(
+        shot.angle, extra_prompt, garment_type, structure=structure
+    )
     if not detail_analysis or detail_analysis.get("fallback"):
         return base
     # 复用 visual_detail 的统一话术：front_details 保留、back_only 禁止进正面、
@@ -1066,6 +1137,7 @@ def generate_model_images(
     *,
     detail_analysis: dict[str, Any] | None = None,
     garment_type: str = "bra",
+    structure: bool = False,
 ) -> list[ModelShotResult]:
     """
     一次顺序生成固定三张“全躯干三角度”模特图，单张失败不影响其余两张。
@@ -1075,6 +1147,8 @@ def generate_model_images(
         extra_prompt —— 可选运营补充描述，会拼进三张的 prompt（最多 300 字）；
         detail_analysis —— 已识别好的正面/背面细节；由路由在生成前调用一次
                            analyze_details_safe 得到，三张复用，避免每张重复识别。
+        structure —— 高腰/侧拼等高风险版型为 True：prompt 追加结构条款，
+                     负向词额外压 low rise/missing side panels（t47 原型）。
     返回：
         list[ModelShotResult]，顺序固定为 正面→约 35°→约 65°；
         每项成功带 3:4 PNG 字节，失败带中文 error。
@@ -1087,16 +1161,18 @@ def generate_model_images(
     """
     results: list[ModelShotResult] = []
     shots = model_shots_for(garment_type)
-    negative_prompt = (
-        MODEL_LOWER_NEGATIVE_PROMPT
-        if garment_type in {"women_panty", "men_panty"}
-        else MODEL_NEGATIVE_PROMPT
-    )
+    negative_prompt = MODEL_NEGATIVE_PROMPT
+    if garment_type in {"women_panty", "men_panty"}:
+        negative_prompt = (
+            MODEL_LOWER_STRUCTURE_NEGATIVE if structure else MODEL_LOWER_NEGATIVE_PROMPT
+        )
     for shot in shots:
         try:
             raw = _generate_raw(
                 image_bytes,
-                _model_prompt(shot, extra_prompt, detail_analysis, garment_type),
+                _model_prompt(
+                    shot, extra_prompt, detail_analysis, garment_type, structure=structure
+                ),
                 size=MODEL_SIZE,
                 negative_prompt=negative_prompt,
                 max_side=1280,

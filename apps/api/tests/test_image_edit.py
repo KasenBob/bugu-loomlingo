@@ -238,6 +238,52 @@ def test_women_panty_uses_lower_body_shots_and_prompt() -> None:
     assert "别出现脸" not in prompt
 
 
+def test_structure_prompt_only_appended_for_risky_pattern() -> None:
+    """高腰/侧拼款才追加结构条款：腰头高度、侧拼片、裆布、蕾丝前片。
+
+    为什么单独测：结构条款是 t47 原型里唯一能把 4734 腰头“拉回一半”的手段，
+    但它同时会把普通低腰款也拍成高腰，所以默认必须关闭，只有路由判定风险后才开。
+    """
+    plain = image_edit.build_model_prompt(0, garment_type="women_panty")
+    risky = image_edit.build_model_prompt(
+        0, garment_type="women_panty", structure=True
+    )
+
+    assert image_edit.LOWER_STRUCTURE_PROMPT not in plain
+    assert "自然腰线" in risky and "侧片" in risky and "裆布" in risky
+    assert "蕾丝前片" in risky
+    # 文胸不走下半身 prompt，structure 不能把结构条款串到文胸里
+    assert image_edit.LOWER_STRUCTURE_PROMPT not in image_edit.build_model_prompt(
+        0, structure=True
+    )
+
+
+def test_structure_switch_also_swaps_negative_prompt() -> None:
+    """高风险款除了正向条款，负向词还要压 low rise / 缺侧片，双保险。"""
+    seen: list[str] = []
+
+    def fake_raw(_source, _prompt, *, size, negative_prompt, max_side):
+        seen.append(negative_prompt or "")
+        return _png_bytes()
+
+    original = image_edit._generate_raw
+    image_edit._generate_raw = fake_raw
+    try:
+        image_edit.generate_model_images(
+            _png_bytes(), garment_type="women_panty", structure=True
+        )
+        image_edit.generate_model_images(_png_bytes(), garment_type="women_panty")
+    finally:
+        image_edit._generate_raw = original
+
+    assert "low rise" in seen[0].lower() and "side panel" in seen[0].lower()
+    assert "low rise" not in seen[3].lower()
+
+
+def _png_bytes() -> bytes:
+    return _encoded(Image.new("RGB", (1152, 1536), "white"))
+
+
 def test_men_panty_prompt_reserves_male_model_wording() -> None:
     """男裤复用下半身配方，但模特称谓切男模；本轮不要求跑通。"""
     prompt = image_edit.build_model_prompt(35, garment_type="men_panty")
@@ -288,3 +334,22 @@ def test_rows_of_main_run_ignores_detached_side_string() -> None:
 
     assert rows
     assert all(left >= 35 for left, _right in rows.values())
+
+
+def test_target_mask_ignores_warm_skin_shadow_beside_dark_product() -> None:
+    """深色商品旁的暖色皮肤阴影不能进 mask，否则腰头会被拉出“小翅膀”。
+
+    这是 4733 回归：黑色蕾丝 R≈G≈B，手臂/腰侧阴影 R 明显大于 B；
+    mask 若把阴影当商品，合成后会在腰侧多出一块横向蕾丝角。
+    """
+    base = Image.new("RGB", (200, 300), (235, 235, 235))
+    draw = ImageDraw.Draw(base)
+    # 商品主体：中性深灰，模拟 4733 黑蕾丝。
+    draw.rectangle((70, 110, 139, 199), fill=(55, 55, 65))
+    # 紧贴商品左侧的暖色阴影/手臂：颜色距离够近，但 R-B=40，必须排除。
+    draw.rectangle((40, 120, 69, 199), fill=(95, 70, 55))
+
+    mask, box = image_edit._target_region(base, (57, 55, 67))
+
+    assert box[0] >= 68, f"mask 左边界被暖色阴影带偏: {box}"
+    assert mask.getpixel((50, 150)) == 0

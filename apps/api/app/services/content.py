@@ -92,6 +92,13 @@ CRAFT_W = {
     "包边": {"en": "bound edges", "id": "tepi dibalut", "th": "ขอบเย็บ"},
     "压线": {"en": "topstitching", "id": "jahitan hias", "th": "เดินเส้น"},
     "口袋": {"en": "pockets", "id": "saku", "th": "กระเป๋า"},
+    # “其他”不是可核查工艺：不要输出裸 Other，也不虚构具体做法。
+    "其他": {
+        "en": "finish as per care label",
+        "id": "finish sesuai label perawatan",
+        "th": "งานตัดเย็บตามป้ายดูแล",
+        "zh": "其他工艺，以洗标为准",
+    },
 }
 STYLE_W = {
     "通勤": {"en": "office-ready", "id": "siap kantor", "th": "ใส่ออฟฟิศ"},
@@ -104,6 +111,12 @@ GUSSET = {
     "棉裆": {"en": "cotton gusset", "id": "gusset katun", "th": "เป้าฝ้าย"},
     "网眼裆": {"en": "mesh gusset", "id": "gusset mesh", "th": "เป้าตาข่าย"},
     "无痕裆": {"en": "seamless gusset", "id": "gusset seamless", "th": "เป้าไร้ตะเข็บ"},
+    "其他": {
+        "en": "gusset as per care label",
+        "id": "gusset sesuai label perawatan",
+        "th": "เป้าตามป้ายดูแล",
+        "zh": "其他裆布，以洗标为准",
+    },
 }
 SELLING_W = {
     "不勒": {"en": "no digging", "id": "tidak menekan", "th": "ไม่รัด"},
@@ -225,6 +238,24 @@ def _value(product: Product, key: str, default: str = "") -> str:
 def _is_women(product: Product) -> bool:
     """女裤走独立模板；未知品类按文胸处理，兼容老数据。"""
     return getattr(product, "garment_type", "bra") == "women_panty"
+
+
+def _contains_pants_terms(text: str) -> bool:
+    """女裤文案禁用外裤词：Pants/Trousers/女裤/长裤/直筒裤。
+
+    模型偶尔会把“内裤”写成“高腰直筒裤/女裤”；这类词一旦进标题，
+    商品会被平台归到外裤类目，所以命中就整份回落女裤模板。
+    """
+    lowered = text.lower()
+    return any(
+        term in lowered
+        for term in ("pants", "trousers", "女裤", "长裤", "直筒裤")
+    )
+
+
+def _contains_other_placeholder(text: str) -> bool:
+    """craft/gusset 的 Other 占位不能直接进 listing，回落模板改用洗标文案。"""
+    return "Other" in text or "其他" in text
 
 
 # 中文卖点 → 目标语言短句；未知值走"其他"对应译名，
@@ -728,8 +759,12 @@ def build_listing(
             joined = " ".join(
                 [generated["title"], generated["description"], *generated["bullets"]]
             )
-            if contains_bra_terms(joined):
-                raise ValueError("模型输出含文胸词，已回落女裤模板")
+            if (
+                contains_bra_terms(joined)
+                or _contains_pants_terms(joined)
+                or _contains_other_placeholder(joined)
+            ):
+                raise ValueError("模型输出含文胸/外裤/Other 占位词，已回落女裤模板")
         base["variant_previews"] = [
             {
                 **preview,
@@ -770,13 +805,15 @@ def _women_titles(language: str, platform: str, product: Product) -> dict[str, s
     """女裤/内裤三版标题；按版型选 panty/brief/thong，避免英文误写成外裤。"""
     fit = _value(product, "fit", "三角裤")
     noun_en = "Thong" if "丁字" in fit else "Brief" if "三角" in fit or "平角" in fit else "Panty"
+    # 中文标题按品类落到内裤词，不再用“女裤/直筒裤/长裤”这类外裤词。
+    noun_zh = "丁字裤" if "丁字" in fit else "平角内裤" if "平角" in fit else "三角裤" if "三角" in fit else "内裤"
     noun_id = "Celana Dalam"
     noun_th = "กางเกงใน"
     if language == "zh":
         titles = {
-            "stable": "高腰直筒女裤 — 不勒腰、垂感好、通勤一条够",
-            "social": "这条女裤坐下也不勒 — 高腰显腿长，通勤约会都能穿",
-            "promo": "最后一批：高腰直筒女裤 — 限时优惠，S–XL 少量库存",
+            "stable": f"高腰{noun_zh} — 不勒腰、无痕贴合、通勤一条够",
+            "social": f"这条{noun_zh}坐下也不勒 — 高腰显腿长，通勤约会都能穿",
+            "promo": f"最后一批：高腰{noun_zh} — 限时优惠，S–XL 少量库存",
         }
     elif language == "id":
         titles = {
@@ -815,6 +852,8 @@ def _women_bullets(language: str, variant: str, product: Product) -> list[str]:
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
     craft = _value(product, "craft", "压线")
     gusset = _value(product, "gusset", "纯棉裆")
+    craft = "其他" if craft in {"Other", "other", "OTHER"} else craft
+    gusset = "其他" if gusset in {"Other", "other", "OTHER"} else gusset
     style = _value(product, "style", "通勤")
     waist_t = WAIST_TYPE.get(waist, {}).get(language, waist)
     fit_t = FIT.get(fit, {}).get(language, fit)
@@ -881,17 +920,23 @@ def _women_description(language: str, variant: str, product: Product) -> str:
     fit = FIT.get(_value(product, "fit", "直筒"), {}).get(language, "直筒")
     raw_fabric = _value(product, "fabric", "西装面料")
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
-    craft = CRAFT_W.get(_value(product, "craft", "压线"), {}).get(language, "压线")
-    gusset = GUSSET.get(_value(product, "gusset", "纯棉裆"), {}).get(language, "纯棉裆")
+    raw_craft = _value(product, "craft", "压线")
+    raw_gusset = _value(product, "gusset", "纯棉裆")
+    raw_craft = "其他" if raw_craft in {"Other", "other", "OTHER"} else raw_craft
+    raw_gusset = "其他" if raw_gusset in {"Other", "other", "OTHER"} else raw_gusset
+    craft = CRAFT_W.get(raw_craft, {}).get(language, raw_craft)
+    gusset = GUSSET.get(raw_gusset, {}).get(language, raw_gusset)
     style = STYLE_W.get(_value(product, "style", "通勤"), {}).get(language, "通勤")
     points = ("、" if language == "zh" else ", ").join(
         _selling_points(product, language)
     )
     sku = product.sku
+    raw_fit = _value(product, "fit", "三角裤")
+    noun_zh = "丁字裤" if "丁字" in raw_fit else "平角内裤" if "平角" in raw_fit else "三角裤" if "三角" in raw_fit else "内裤"
     if language == "zh":
         body = (
-            f"{waist}{fit}女裤，{fabric}面料，{craft}工艺，{gusset}。"
-            f"为久坐和通勤设计：腰头不卷边、不勒腹，裤型利落；{points}。SKU {sku}。"
+            f"{waist}{noun_zh}，{fabric}面料，{craft}，{gusset}。"
+            f"为久坐和通勤设计：腰头不卷边、不勒腹，版型利落；{points}。SKU {sku}。"
         )
         if variant == "social":
             return "我一直在找一条坐下不用偷偷解扣子的女裤。" + body
@@ -932,7 +977,7 @@ def _women_description(language: str, variant: str, product: Product) -> str:
 def _women_keywords(language: str) -> list[str]:
     """女裤关键词：品类/腰型/版型/场景，不出现 bra/cup/strap。"""
     if language == "zh":
-        return ["高腰女裤", "直筒女裤", "通勤女裤", "垂感女裤", "舒适女裤", "百搭女裤"]
+        return ["高腰内裤", "无痕内裤", "通勤内裤", "舒适内裤", "透气内裤", "百搭内裤"]
     if language == "id":
         return [
             "celana wanita high waist",

@@ -48,6 +48,9 @@ export default function MyRecordsPage() {
   const { user, loading } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [workflows, setWorkflows] = useState<Record<string, ProductWorkflow>>({});
+  // 单条 workflow 拉取失败的商品：卡片仍保留，但角标改为浅黄错误提示，
+  // 不能把“没取到进度”静默显示成“已保存”。
+  const [workflowErrors, setWorkflowErrors] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
 
@@ -80,18 +83,22 @@ export default function MyRecordsPage() {
         const entries = await Promise.all(
           items.map(async (item) => {
             try {
-              return [item.id, await getProductWorkflow(item.id)] as const;
+              return { id: item.id, workflow: await getProductWorkflow(item.id) };
             } catch {
-              return null;
+              // 单条失败不影响其他记录；只标记该卡片，列表照常展示。
+              return { id: item.id, workflow: null };
             }
           }),
         );
         if (cancelled) return;
         const next: Record<string, ProductWorkflow> = {};
+        const failed: Record<string, boolean> = {};
         for (const entry of entries) {
-          if (entry) next[entry[0]] = entry[1];
+          if (entry.workflow) next[entry.id] = entry.workflow;
+          else failed[entry.id] = true;
         }
         setWorkflows(next);
+        setWorkflowErrors(failed);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "记录加载失败");
@@ -173,6 +180,13 @@ export default function MyRecordsPage() {
                   {workflows[product.id] ? (
                     <span className="shrink-0 rounded-full bg-[#eaf4f0] px-2 py-0.5 text-[10px] text-[#0f6b5c]">
                       第 {workflows[product.id].current_step} 步 / 6
+                    </span>
+                  ) : workflowErrors[product.id] ? (
+                    <span
+                      className="shrink-0 rounded-full bg-[#fdf6e3] px-2 py-0.5 text-right text-[10px] text-[#9a6512]"
+                      title="流程状态加载失败，刷新重试"
+                    >
+                      流程状态加载失败，刷新重试
                     </span>
                   ) : (
                     <span className="shrink-0 rounded-full bg-[#eaf4f0] px-2 py-0.5 text-[10px] text-[#0f6b5c]">

@@ -592,6 +592,13 @@ MODEL_LOWER_REVIEW_WARNING = (
 )
 MODEL_DETAIL_FALLBACK_WARNING = "装饰归属未识别，需人工复核。"
 MODEL_FRONT_DETAIL_WARNING = "正面装饰需人工比对是否保留/是否新增。"
+# 高腰/侧拼款的 AI 模特图只说“结构可能走形”，不能说“保真”：
+# t47 原型里即使追加了结构条款，腰头仍会被画到肚脐下方，裤型也会变成高叉，
+# 所以这类图只能当氛围图/详情页辅助图，不能替换真实主图或当规格图用。
+MODEL_STRUCTURE_REVIEW_WARNING = (
+    "该款为高腰/侧拼版型：AI 模特图的腰头高度、侧拼片宽度可能走形，"
+    "仅作氛围图，不能作为主图或规格图；请人工比对腰头位置与两侧拼片。"
+)
 
 
 def analyze_details_safe(image_url: str | None) -> dict[str, Any]:
@@ -780,11 +787,17 @@ def generate_product_model_image(
             "fallback": True,
             "fallback_reason": str(exc)[:200],
         }
+    # 高腰/侧拼款复用 composite 的风险判定（同一套关键词，避免两处口径漂移）：
+    # applicable=False 表示 2D 合成会破形，AI 三图同样只能把结构“拉回一部分”，
+    # 因此这里给 prompt 追加腰头/侧拼/裆布条款，并在 warning 里降级成“氛围图”。
+    _, composite_applicable = _composite_warning(product)
+    structure = product.garment_type == "women_panty" and not composite_applicable
     results = generate_model_images(
         path.read_bytes(),
         extra_prompt,
         detail_analysis=detail_analysis,
         garment_type=product.garment_type,
+        structure=structure,
     )
     succeeded = [item for item in results if item.data is not None]
     failed = [item for item in results if item.error is not None]
@@ -807,7 +820,9 @@ def generate_product_model_image(
         if product.garment_type in {"women_panty", "men_panty"}
         else MODEL_REVIEW_WARNING
     )
-    warning = f"{base_warning}{detail_warning}"
+    # 结构提示只是“尽量保住”，不能让前端把它当保真图：warning 只能做加法。
+    structure_warning = MODEL_STRUCTURE_REVIEW_WARNING if structure else ""
+    warning = f"{base_warning}{detail_warning}{structure_warning}"
     if failed:
         # 部分成功仍返回 201：前端展示成功图，同时用 warning 告知哪张失败。
         details = "；".join(
@@ -815,7 +830,7 @@ def generate_product_model_image(
         )
         warning = (
             f"部分 AI 模特图生成失败（{len(failed)}/{len(results)}）：{details}。"
-            f"已返回 {len(images)} 张成功图；{base_warning}{detail_warning}"
+            f"已返回 {len(images)} 张成功图；{warning}"
         )
     return ModelImageOut(
         images=[ProductImageOut.model_validate(image) for image in images],
