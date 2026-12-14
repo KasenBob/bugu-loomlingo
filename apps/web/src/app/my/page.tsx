@@ -20,7 +20,13 @@ import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
-import { API_BASE, listProducts, type Product } from "@/lib/api";
+import {
+  API_BASE,
+  getProductWorkflow,
+  listProducts,
+  type Product,
+  type ProductWorkflow,
+} from "@/lib/api";
 
 function formatDate(value: string) {
   const date = new Date(value);
@@ -41,6 +47,7 @@ export default function MyRecordsPage() {
   const router = useRouter();
   const { user, loading } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
+  const [workflows, setWorkflows] = useState<Record<string, ProductWorkflow>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
 
@@ -64,8 +71,27 @@ export default function MyRecordsPage() {
     // 注意：不能把 async 函数直接传给 useEffect —— 它返回 Promise，React 不会当清理函数。
     let cancelled = false;
     listProducts()
-      .then((items) => {
-        if (!cancelled) setProducts(items);
+      .then(async (items) => {
+        if (cancelled) return;
+        setProducts(items);
+        setError(null);
+        // 卡片要显示“第几步”，但列表接口只带 status，不带 workflow。
+        // 普通用户记录量很小，这里按 id 并发拉一次；单条失败不阻断列表。
+        const entries = await Promise.all(
+          items.map(async (item) => {
+            try {
+              return [item.id, await getProductWorkflow(item.id)] as const;
+            } catch {
+              return null;
+            }
+          }),
+        );
+        if (cancelled) return;
+        const next: Record<string, ProductWorkflow> = {};
+        for (const entry of entries) {
+          if (entry) next[entry[0]] = entry[1];
+        }
+        setWorkflows(next);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "记录加载失败");
@@ -144,14 +170,34 @@ export default function MyRecordsPage() {
                   <div className="truncate text-sm font-semibold text-[#1f2a2a]">
                     {product.title}
                   </div>
-                  <span className="shrink-0 rounded-full bg-[#eaf4f0] px-2 py-0.5 text-[10px] text-[#0f6b5c]">
-                    已保存
-                  </span>
+                  {workflows[product.id] ? (
+                    <span className="shrink-0 rounded-full bg-[#eaf4f0] px-2 py-0.5 text-[10px] text-[#0f6b5c]">
+                      第 {workflows[product.id].current_step} 步 / 6
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full bg-[#eaf4f0] px-2 py-0.5 text-[10px] text-[#0f6b5c]">
+                      已保存
+                    </span>
+                  )}
                 </div>
                 <div className="mt-2 flex items-center justify-between text-[11px] text-[#8a9a9a]">
                   <span>{product.sku}</span>
                   <span>{formatDate(product.created_at)}</span>
                 </div>
+                {workflows[product.id] ? (
+                  <div className="mt-2 text-[11px] text-[#5b6b6b]">
+                    当前：
+                    {workflows[product.id].steps.find(
+                      (item) => item.step === workflows[product.id].current_step,
+                    )?.title ?? "流程进行中"}
+                    {workflows[product.id].blocking_reason ? (
+                      <span className="text-[#9a6512]">
+                        {" "}
+                        · {workflows[product.id].blocking_reason}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </Link>
           ))}
