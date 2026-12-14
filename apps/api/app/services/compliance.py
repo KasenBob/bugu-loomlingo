@@ -23,7 +23,7 @@ Level = Literal["pass", "warn", "high"]
 
 # 规则版本号会随结果一起入库：以后规则变了，历史报告仍能知道自己
 # 是按哪一版判的，便于复盘"这条当时到底合不合规"。
-RULES_VERSION = "0.2.2"
+RULES_VERSION = "0.2.3"
 
 # 尺码"是否给了测量说明"的多语正则：印尼/泰国站也用当地语言写测量方式，
 # 只认中文会大量误报。
@@ -38,6 +38,70 @@ ORIGIN_HINT = re.compile(
     r"จีน|ผู่หนิง|ปู่หนิง|กวางตุ้ง|ผลิตใน|แหล่งผลิต",
     re.IGNORECASE,
 )
+
+# 成分规则只认真实“纤维名 + 百分比”，不认 care label/以洗标为准：
+# - 至少一个百分比，且所有百分比合计约 100（允许 95–105 的检测误差）；
+# - 每个百分比后面必须紧跟已知纤维名，避免 "care label 100%" 这类伪成分通过。
+COMPOSITION_ACTION = (
+    "未填写真实纤维名称与百分比，不能导出；请按洗标在属性或合规修正中填写，"
+    "例如 92% Polyester / 8% Spandex；不能用 care label 代替成分。"
+)
+PERCENT_RE = re.compile(r"(\d{1,3})\s*%")
+FIBER_NAMES = (
+    "polyester",
+    "spandex",
+    "elastane",
+    "cotton",
+    "nylon",
+    "polyamide",
+    "modal",
+    "viscose",
+    "rayon",
+    "silk",
+    "wool",
+    "acrylic",
+    "linen",
+    "bamboo",
+    "涤纶",
+    "聚酯",
+    "棉",
+    "氨纶",
+    "锦纶",
+    "莫代尔",
+    "粘纤",
+    "人造丝",
+    "真丝",
+    "羊毛",
+    "腈纶",
+    "亚麻",
+    "竹纤维",
+    # 泰语/印尼语常见纤维名：模板会输出本地语言，不能因为不是英文就判未知。
+    "ไนลอน",
+    "สแปนเด็กซ์",
+    "ผ้าฝ้าย",
+    "โพลีเอสเตอร์",
+    "katun",
+    "poliester",
+    "nilon",
+)
+
+
+def _has_real_composition(fabric: str) -> bool:
+    """判断 fabric 是否是真实纤维+百分比；care label/笼统描述一律 False。"""
+    lowered = fabric.lower()
+    percentages = [int(value) for value in PERCENT_RE.findall(lowered)]
+    if not percentages or not 95 <= sum(percentages) <= 105:
+        return False
+    for match in PERCENT_RE.finditer(lowered):
+        # 纤维名可能在百分比前（Polyester 92%）或后（92% Polyester）。
+        # 前窗口只取最后一个 "/" 之后，避免上一段 "92% Polyester / 8%"
+        # 把 Polyester 借给没有纤维名的 8%。
+        before = lowered[max(0, match.start() - 20) : match.start()].rsplit("/", 1)[-1]
+        after = lowered[match.end() : match.end() + 25]
+        if not any(name in before + " " + after for name in FIBER_NAMES):
+            return False
+    return True
+
 
 # 扣分权重：high（医疗/绝对化/成分缺失）一次 15 分，warn 一次 6 分。
 # 这样两条 high 就跌破 70，迫使卖家回改；warn 单独出现仍可 94 分，
@@ -155,7 +219,7 @@ def check_listing(generation: Generation) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
 
     # 1. 成分与洗护
-    if "%" in fabric and care:
+    if _has_real_composition(fabric) and care:
         checks.append(
             _check(
                 "COMPOSITION",
@@ -166,14 +230,25 @@ def check_listing(generation: Generation) -> dict[str, Any]:
                 "fabric/care",
             )
         )
+    elif _has_real_composition(fabric):
+        checks.append(
+            _check(
+                "COMPOSITION",
+                "成分与洗护",
+                "high",
+                "成分已填写，但缺少洗护说明，不能导出。",
+                "请补充洗护方式，例如 Hand wash cold / Do not bleach / Line dry。",
+                "fabric/care",
+            )
+        )
     else:
         checks.append(
             _check(
                 "COMPOSITION",
                 "成分与洗护",
                 "high",
-                "缺少成分比例或洗护说明。",
-                "补充纤维名称与百分比，并写清洗护方式。",
+                COMPOSITION_ACTION,
+                COMPOSITION_ACTION,
                 "fabric/care",
             )
         )

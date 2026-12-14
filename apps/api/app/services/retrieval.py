@@ -51,6 +51,8 @@ WOMEN_FIELDS = (
 # 这两条是文胸专属尺码知识；女裤召回后必须过滤，否则 Sources 会显示
 # “下胸围/罩杯”，合规建议也可能被带偏。
 BRA_ONLY_SIZE_CODES = {"KN-SIZE-003", "KN-SIZE-007"}
+# KN-SIZE-011 是裤装尺码块；男裤也不引用，避免来源卡片/片段把女裤口径带进来。
+MEN_ONLY_SIZE_CODES = BRA_ONLY_SIZE_CODES | {"KN-SIZE-011"}
 
 
 # 查询串 = 标题 + SKU + 8 个属性值。不额外拼"内衣"这类通用词：
@@ -148,8 +150,14 @@ def retrieve_for_product(
     is_pants = getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}
     results = search_knowledge(query, limit=limit + 2 if is_pants else limit, db=db)
     if is_pants:
-        # 裤装不引用文胸尺码块（KN-SIZE-003/007 讲的是下胸围/罩杯）。
-        results = [item for item in results if item["code"] not in BRA_ONLY_SIZE_CODES][:limit]
+        # 裤装不引用文胸尺码块（KN-SIZE-003/007 讲的是下胸围/罩杯）；
+        # 男裤额外排除 KN-SIZE-011（女裤腰围/臀围块），避免 Sources 带女裤口径。
+        excluded = (
+            MEN_ONLY_SIZE_CODES
+            if getattr(product, "garment_type", "bra") == "men_panty"
+            else BRA_ONLY_SIZE_CODES
+        )
+        results = [item for item in results if item["code"] not in excluded][:limit]
     latency_ms = int((time.perf_counter() - started) * 1000)
     return results, {
         "query": query,

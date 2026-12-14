@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import zipfile
 from io import BytesIO
 from types import SimpleNamespace
@@ -12,15 +13,18 @@ from uuid import uuid4
 
 from PIL import Image
 
+from app.knowledge.seed_data import SEED_DOCS
 from app.models import Generation, Product
+from app.services import compliance_llm
 from app.services.annotation import fields_for, validate_for_submit
-from app.services.compliance import check_listing
-from app.services.content import build_listing
+from app.services.compliance import COMPOSITION_ACTION, check_listing
+from app.services.content import SOURCES_WOMEN, build_listing
 from app.services.detail_page import size_headers_for
 from app.services.export import _size_chart_csv
 from app.services.image_set import build_size_card
 from app.services.llm import _facts, _prompt
 from app.services.recognition import MOCK_ITEMS_MEN, _build_prompt, _mock_result
+from app.services.retrieval import MEN_ONLY_SIZE_CODES, retrieve_for_product
 
 
 def _png(size: tuple[int, int] = (600, 800), color: str = "gray") -> bytes:
@@ -123,6 +127,91 @@ def test_men_template_listing_is_clean(monkeypatch) -> None:
     assert "made in china" in listing["description"].lower()
 
 
+# P2：4743/4744 真实属性生成文本，不得出现女性/颈部/文胸词；fabric=other 不造成分。
+def test_men_4743_4744_copy_has_no_female_neck_or_fake_fabric(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.content.get_settings",
+        lambda: SimpleNamespace(content_mode="template", deepseek_api_key=""),
+    )
+    banned = re.compile(
+        r"\b(back neck|neck label|neckline|neck|bra|cup|underwire|women'?s?|woman|panty|bust|breast|female)\b",
+        re.IGNORECASE,
+    )
+    products = [
+        _men_product(
+            fit={"value": "平角裤", "confidence": 1.0},
+            waist_type={"value": "中腰", "confidence": 1.0},
+            craft={"value": "U凸立体", "confidence": 1.0},
+            gusset={"value": "囊袋", "confidence": 1.0},
+            fabric={"value": "棉/氨纶", "confidence": 1.0},
+        ),
+        _men_product(
+            fit={"value": "平角裤", "confidence": 1.0},
+            craft={"value": "无痕裁剪", "confidence": 1.0},
+            gusset={"value": "U凸", "confidence": 1.0},
+            fabric={"value": "其他", "confidence": 1.0},
+            selling_points={"value": ["透气", "不勒"], "confidence": 1.0},
+        ),
+    ]
+    for product in products:
+        listing = build_listing(product, "tiktok", "en", "stable")
+        text = " ".join(
+            [listing["title"], listing["description"], *listing["bullets"]]
+            + listing["keywords"]
+        )
+        assert not banned.search(text), text
+        assert "waistband" in text.lower() or "pouch" in text.lower()
+        if product.attributes["items"]["fabric"]["value"] == "其他":
+            assert "care label" in listing["description"].lower()
+            assert "%" not in listing["description"]
+            assert listing["fabric"] == "fabric composition as per care label"
+
+
+# P2：模型输出带 back neck/bra 等词时必须回落模板，不能把禁词带进 listing。
+def test_men_llm_forbidden_terms_fall_back(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.content.get_settings",
+        lambda: SimpleNamespace(
+            content_mode="deepseek", deepseek_api_key="test", deepseek_model="test-model"
+        ),
+    )
+    bad = {
+        "title": "Men's Boxer Briefs with back neck label",
+        "description": "Soft fabric with a supportive cup.",
+        "bullets": ["Breathable", "No digging", "Supportive"],
+        "keywords": ["men's boxer briefs", "bra", "pouch"],
+        "model": "test",
+        "usage": {},
+    }
+    monkeypatch.setattr("app.services.content.generate_copy", lambda *args, **kwargs: bad)
+    listing = build_listing(_men_product(), "tiktok", "en", "stable")
+    assert listing["mock"] is True
+    assert "已回落" in listing["fallback_reason"]
+    assert "back neck" not in listing["title"].lower()
+    assert "cup" not in listing["description"].lower()
+
+
+# P2：KN-SIZE-011 改为裤装中性标签；男裤检索不引用女裤尺码块。
+def test_men_knowledge_size_label_is_neutral_and_filtered(monkeypatch) -> None:
+    seed = next(item for item in SEED_DOCS if item["id"] == "KN-SIZE-011")
+    assert "女裤" not in seed["title"]
+    assert "女裤" not in seed["content"]
+    assert "女裤" not in seed["source"]
+    women_size = next(item for item in SOURCES_WOMEN if item["code"] == "KN-SIZE-011")
+    assert "女裤" not in women_size["title"]
+    assert "KN-SIZE-011" in MEN_ONLY_SIZE_CODES
+
+    monkeypatch.setattr(
+        "app.services.retrieval.search_knowledge",
+        lambda *args, **kwargs: [
+            {"code": "KN-SIZE-011", "title": "旧女裤块"},
+            {"code": "KN-SIZE-021", "title": "男裤尺码"},
+        ],
+    )
+    results, _meta = retrieve_for_product(_men_product(), db=None)
+    assert [item["code"] for item in results] == ["KN-SIZE-021"]
+
+
 # 合规：男裤的 SIZE_CHART 必须用腰/臀；聚拢不是男裤违规，抗菌仍是。
 def test_men_compliance_uses_waist_hip_and_ignores_bra_claim() -> None:
     product = _men_product()
@@ -151,6 +240,108 @@ def test_men_compliance_uses_waist_hip_and_ignores_bra_claim() -> None:
     claim = {item["rule_id"]: item for item in check_listing(generation)["checks"]}["CLAIM_EFFICACY"]
     assert claim["level"] == "warn"
     assert "抗菌" in claim["message"] or "医疗" in claim["message"]
+
+
+# P2 成分口径：4743 真实 92/8 → 100；4744 care label → 85/1 high/锁定。
+def _composition_generation(fabric: str) -> Generation:
+    product = _men_product()
+    return Generation(
+        id=str(uuid4()),
+        product_id=product.id,
+        platform="tiktok",
+        language="en",
+        variant="stable",
+        content={
+            "title": "Men's Boxer Briefs",
+            "description": "Measure your waist and hip. Made in China.",
+            "bullets": ["Breathable stretch fabric", "Supportive pouch"],
+            "keywords": ["men's boxer briefs"],
+            "fabric": fabric,
+            "care": "Hand wash cold / Do not bleach / Line dry",
+            "size_chart": [{"size": "M", "waist": "75–79", "hip": "93–97"}],
+        },
+        product=product,
+    )
+
+
+def test_men_composition_real_percentage_passes_and_care_label_blocks() -> None:
+    real = check_listing(_composition_generation("92% Polyester / 8% Spandex"))
+    assert real["score"] == 100
+    assert real["export_allowed"] is True
+    assert real["counts"] == {"pass": 8, "warn": 0, "high": 0}
+
+    unknown = check_listing(_composition_generation("fabric composition as per care label"))
+    assert unknown["score"] == 85
+    assert unknown["export_allowed"] is False
+    assert unknown["counts"] == {"pass": 7, "warn": 0, "high": 1}
+    composition = next(
+        item for item in unknown["checks"] if item["rule_id"] == "COMPOSITION"
+    )
+    assert composition["level"] == "high"
+    assert composition["message"] == COMPOSITION_ACTION
+    assert composition["suggestion"] == COMPOSITION_ACTION
+    assert "92% Polyester / 8% Spandex" in COMPOSITION_ACTION
+    assert "不能用 care label 代替成分" in COMPOSITION_ACTION
+
+
+def test_men_composition_fake_percentage_is_rejected() -> None:
+    for fabric in (
+        "100% care label",
+        "fabric composition as per care label 100%",
+        "92% Polyester / 8%",
+        "100% Polyester / 10% Spandex",
+    ):
+        report = check_listing(_composition_generation(fabric))
+        composition = next(
+            item for item in report["checks"] if item["rule_id"] == "COMPOSITION"
+        )
+        assert composition["level"] == "high", fabric
+        assert report["export_allowed"] is False, fabric
+
+
+# t62：LLM 轨不能改写 COMPOSITION 的本地 level/message，也不能让 4744 在 85/79 间波动。
+def test_llm_composition_local_message_stable(monkeypatch) -> None:
+    def raw_with(message: str) -> dict:
+        return {
+            "checks": [
+                {
+                    "rule_id": spec["rule_id"],
+                    "level": "pass",
+                    "message": "llm pass",
+                    "suggestion": "llm keep",
+                }
+                for spec in compliance_llm.RULE_SPECS
+            ]
+        }
+
+    raw = raw_with("llm 改写")
+    for item in raw["checks"]:
+        if item["rule_id"] == "COMPOSITION":
+            item.update(
+                level="high",
+                message="llm 改写文案",
+                suggestion="llm 改写建议",
+            )
+    monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: raw)
+
+    for _ in range(3):
+        report = compliance_llm.assess_compliance(
+            _composition_generation("fabric composition as per care label")
+        )
+        assert report["score"] == 85
+        assert report["counts"] == {"pass": 7, "warn": 0, "high": 1}
+        assert report["export_allowed"] is False
+        composition = next(
+            item for item in report["checks"] if item["rule_id"] == "COMPOSITION"
+        )
+        assert composition["message"] == COMPOSITION_ACTION
+        assert composition["suggestion"] == COMPOSITION_ACTION
+
+    real = compliance_llm.assess_compliance(
+        _composition_generation("92% Polyester / 8% Spandex")
+    )
+    assert real["score"] == 100
+    assert real["export_allowed"] is True
 
 
 # 三处渲染统一读 waist/hip：详情页表头、套图尺码卡、导出 CSV。

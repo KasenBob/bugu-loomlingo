@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.config import get_settings
@@ -194,6 +195,17 @@ FABRIC = {
     "蕾丝/网纱": {"en": "Lace / Mesh", "id": "Lace / Mesh", "th": "ลูกไม้ / ตาข่าย"},
     "其他": {"en": "soft stretch fabric", "id": "bahan stretch lembut", "th": "ผ้ายืดนุ่ม"},
 }
+# 男裤的“其他面料”不能写成 soft stretch fabric（会被平台当成真实成分），
+# 统一落到“以洗标/实测为准”，并且不携带任何百分比。
+MEN_FABRIC = {
+    **FABRIC,
+    "其他": {
+        "en": "fabric composition as per care label",
+        "id": "komposisi bahan sesuai label perawatan",
+        "th": "ส่วนผสมผ้าตามป้ายดูแล",
+        "zh": "面料成分以洗标为准",
+    },
+}
 LACE = {
     "无痕冰丝": {"en": "soft ice-silk", "id": "bahan ice silk lembut", "th": "ไอซ์ซิลค์เนียน"},
     "蕾丝": {"en": "soft lace trim", "id": "detail lace lembut", "th": "ลูกไม้เนื้อนุ่ม"},
@@ -253,8 +265,8 @@ SOURCES_WOMEN = [
     },
     {
         "code": "KN-SIZE-011",
-        "title": "尺码库 · 女裤腰围/臀围换算",
-        "note": "按腰围、臀围厘米数选码，并注明测量方式。",
+        "title": "尺码库 · 裤装腰围/臀围换算",
+        "note": "裤装按腰围、臀围厘米数选码，并注明测量方式；男女裤共用同一套量体口径。",
     },
 ]
 
@@ -313,6 +325,23 @@ def _is_women(product: Product) -> bool:
 def _is_men(product: Product) -> bool:
     """男裤走独立模板；未知品类回退文胸。"""
     return getattr(product, "garment_type", "bra") == "men_panty"
+
+
+def _contains_men_forbidden(text: str) -> bool:
+    """男裤文案禁用女性/颈部/文胸词；按单词边界匹配，避免 brand 命中 bra。"""
+    lowered = text.lower()
+    phrases = (
+        "back neck",
+        "neck label",
+        "neckline",
+        "women's",
+        "women’s",
+        "underwire",
+    )
+    if any(phrase in lowered for phrase in phrases):
+        return True
+    words = set(re.findall(r"[a-z']+", lowered))
+    return bool(words & {"neck", "bra", "cup", "woman", "women", "panty", "bust", "breast", "female"})
 
 
 def _contains_women_terms(text: str) -> bool:
@@ -805,9 +834,9 @@ def _template_listing(
         "description": _description(language, variant, product),
         "keywords": _keywords(language, garment_type),
         "size_chart": _size_chart(product),
-        "fabric": raw_fabric if language == "zh" else FABRIC.get(raw_fabric, {}).get(
-            language, raw_fabric
-        ),
+        "fabric": (MEN_FABRIC if garment_type == "men_panty" else FABRIC)
+        .get(raw_fabric, {})
+        .get(language, raw_fabric),
         "care": {
             "en": "Hand wash cold · Do not bleach · Line dry",
             "id": "Cuci tangan air dingin · Jangan pakai pemutih · Keringkan dengan diangin-anginkan",
@@ -877,7 +906,12 @@ def build_listing(
         )
         if _is_women(product) or _is_men(product):
             joined = " ".join(
-                [generated["title"], generated["description"], *generated["bullets"]]
+                [
+                    generated["title"],
+                    generated["description"],
+                    *generated["bullets"],
+                    *(generated.get("keywords") or []),
+                ]
             )
             bad = (
                 contains_bra_terms(joined)
@@ -885,9 +919,12 @@ def build_listing(
                 or _contains_other_placeholder(joined)
             )
             if _is_men(product):
-                bad = bad or _contains_women_terms(joined)
+                bad = bad or _contains_women_terms(joined) or _contains_men_forbidden(joined)
+                # Fabric=other 时不允许模型凭空补百分比/成分。
+                if _value(product, "fabric", "").strip().lower() in {"其他", "other", ""}:
+                    bad = bad or "%" in joined
             if bad:
-                raise ValueError("模型输出含其他品类/外裤/Other 占位词，已回落裤装模板")
+                raise ValueError("模型输出含女性/颈部/文胸/外裤/Other 或凭空成分，已回落裤装模板")
         base["variant_previews"] = [
             {
                 **preview,
@@ -1196,7 +1233,8 @@ def _men_bullets(language: str, variant: str, product: Product) -> list[str]:
     waist = _value(product, "waist_type", "中腰")
     fit = _value(product, "fit", "平角裤")
     raw_fabric = _value(product, "fabric", "棉/氨纶")
-    fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    fabric = MEN_FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    other_fabric = raw_fabric in {"其他", "Other", "other", "OTHER"}
     raw_craft = _value(product, "craft", "包边")
     raw_gusset = _value(product, "gusset", "U凸")
     raw_craft = "其他" if raw_craft in {"Other", "other", "OTHER"} else raw_craft
@@ -1218,6 +1256,8 @@ def _men_bullets(language: str, variant: str, product: Product) -> list[str]:
             base[1] = f"{fabric}透气不闷，通勤健身都能穿。"
         elif variant == "promo":
             base[0] = "本周限时优惠，S–XL 少量库存，先看尺码表再下单。"
+        if other_fabric:
+            base[1] = "面料成分以洗标为准，下单前请核对洗标。"
         return base
     if language == "id":
         base = [
@@ -1231,6 +1271,8 @@ def _men_bullets(language: str, variant: str, product: Product) -> list[str]:
             base[1] = f"Bahan {fabric} bernapas, cocok untuk kerja maupun gym."
         elif variant == "promo":
             base[0] = "Promo minggu ini, stok S–XL terbatas. Cek size chart sebelum checkout."
+        if other_fabric:
+            base[1] = "Komposisi bahan sesuai label perawatan; cek label sebelum membeli."
         return base
     if language == "th":
         base = [
@@ -1244,10 +1286,17 @@ def _men_bullets(language: str, variant: str, product: Product) -> list[str]:
             base[1] = f"ผ้า{fabric}ระบายอากาศ ใส่ทำงานหรือเข้ายิมก็ได้"
         elif variant == "promo":
             base[0] = "โปรสัปดาห์นี้ จำนวนจำกัด S–XL เช็กตารางไซซ์ก่อนสั่ง"
+        if other_fabric:
+            base[1] = "ส่วนผสมผ้าตามป้ายดูแล โปรดตรวจสอบป้ายก่อนสั่งซื้อ"
         return base
+    fabric_bullet = (
+        "Fabric composition as per care label; check the label before purchase."
+        if raw_fabric in {"其他", "Other", "other", "OTHER"}
+        else f"{fabric[:1].upper() + fabric[1:]} moves moisture away and stays breathable through a long day."
+    )
     base = [
         f"{waist_t.capitalize()} {MEN_FIT.get(fit, {}).get('en', fit)} — the waistband will not roll or dig in when you sit.",
-        f"{fabric.capitalize()} moves moisture away and stays breathable through a long day.",
+        fabric_bullet,
         f"{craft[:1].upper() + craft[1:]} with a {gusset} for a supportive, non-binding fit.",
         f"Easy to style for {style}: pair with a tee, polo, or gym shorts.",
     ]
@@ -1265,7 +1314,8 @@ def _men_description(language: str, variant: str, product: Product) -> str:
     fit_raw = _value(product, "fit", "平角裤")
     fit = MEN_FIT.get(fit_raw, {}).get(language, fit_raw)
     raw_fabric = _value(product, "fabric", "棉/氨纶")
-    fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    fabric = MEN_FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    other_fabric = raw_fabric in {"其他", "Other", "other", "OTHER"}
     raw_craft = _value(product, "craft", "包边")
     raw_gusset = _value(product, "gusset", "U凸")
     raw_craft = "其他" if raw_craft in {"Other", "other", "OTHER"} else raw_craft
@@ -1278,8 +1328,9 @@ def _men_description(language: str, variant: str, product: Product) -> str:
     sku = product.sku
     noun = _men_noun(language, fit_raw)
     if language == "zh":
+        fabric_part = "面料成分以洗标为准" if other_fabric else f"{fabric}面料"
         body = (
-            f"{noun}，{waist}腰，{fit}版型，{fabric}面料，{craft}，{gusset}前裆。"
+            f"{noun}，{waist}腰，{fit}版型，{fabric_part}，{craft}，{gusset}前裆。"
             f"为久坐、通勤和运动设计：腰头不卷边、不勒腹，立体囊袋减少压迫；{points}。SKU {sku}。"
             "请测量腰围和臀围；中国广东普宁制造。"
         )
@@ -1289,8 +1340,9 @@ def _men_description(language: str, variant: str, product: Product) -> str:
             return body + " 本周限时优惠，下单前先看尺码表。"
         return body
     if language == "id":
+        fabric_part = "komposisi bahan sesuai label perawatan" if other_fabric else f"bahan {fabric}"
         body = (
-            f"{noun} {waist} {fit}, bahan {fabric}, {craft}, dengan {gusset}. "
+            f"{noun} {waist} {fit}, {fabric_part}, {craft}, dengan {gusset}. "
             f"Dibuat untuk duduk lama, kerja, dan olahraga: pinggang tidak melipat, tidak menekan perut, dan kantong 3D mengurangi tekanan; {points}. SKU {sku}."
             " Ukur pinggang dan pinggul; buatan Tiongkok."
         )
@@ -1300,8 +1352,9 @@ def _men_description(language: str, variant: str, product: Product) -> str:
             return body + " Stok promo terbatas; cek size chart sebelum checkout."
         return body
     if language == "th":
+        fabric_part = "ส่วนผสมผ้าตามป้ายดูแล" if other_fabric else f"ผ้า{fabric}"
         body = (
-            f"{noun} เอว{waist} ทรง{fit} ผ้า{fabric} งาน{craft} พร้อม{gusset} "
+            f"{noun} เอว{waist} ทรง{fit} {fabric_part} งาน{craft} พร้อม{gusset} "
             f"ออกแบบสำหรับนั่งนาน ทำงาน และออกกำลังกาย: เอวไม่พับ ไม่รัดพุง กระเป๋า 3D ลดการกดทับ; {points} SKU {sku}."
             " วัดรอบเอวและสะโพก; ผลิตในจีน"
         )
@@ -1310,8 +1363,13 @@ def _men_description(language: str, variant: str, product: Product) -> str:
         if variant == "promo":
             return body + " โปรจำนวนจำกัด เช็กตารางไซซ์ก่อนสั่งซื้อ"
         return body
+    fabric_clause = (
+        "fabric composition as per care label"
+        if raw_fabric in {"其他", "Other", "other", "OTHER"}
+        else f"made from {fabric}"
+    )
     body = (
-        f"{noun} in a {waist} cut, made from {fabric}, finished with {craft} and a {gusset}. "
+        f"{noun} in a {waist} cut, {fabric_clause}, finished with {craft} and a {gusset}. "
         f"Built for long sitting days, work, and training: the waistband will not roll or dig in, and the 3D pouch reduces pressure; {points}. SKU {sku}."
         " Measure your waist and hip; Asian sizing; made in China."
     )

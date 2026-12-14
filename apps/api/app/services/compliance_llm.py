@@ -243,14 +243,27 @@ def _normalize(generation: Generation, raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, dict) and item.get("rule_id") in {s["rule_id"] for s in RULE_SPECS}:
             by_id[item["rule_id"]] = item
 
+    # 规则轨结果只算一次，作为“本地权威”：
+    # - COMPOSITION 为 high 时整份报告直接用本地结果（85/1 high/固定文案），
+    #   避免 LLM 在别的规则上多加一个 warn 造成 85/79 波动；
+    # - COMPOSITION 为 pass 时本地判 pass，LLM 只能补 detail，不能改级。
+    local_report = check_listing(generation)
+    local_by_id = {item["rule_id"]: item for item in local_report["checks"]}
+    if local_by_id["COMPOSITION"]["level"] == "high":
+        local_report["rules_version"] = RULES_VERSION
+        return local_report
+
     checks: list[dict[str, Any]] = []
     for spec in RULE_SPECS:
+        local = local_by_id[spec["rule_id"]]
         item = by_id.get(spec["rule_id"])
+        if spec["rule_id"] == "COMPOSITION" or local["level"] == "high":
+            item = local
         if not item:
-            item = _fallback_check(generation, spec["rule_id"])
+            item = local
         level = item.get("level")
         if level not in {"pass", "warn", "high"}:
-            item = _fallback_check(generation, spec["rule_id"])
+            item = local
             level = item["level"]
         checks.append(
             {
@@ -389,9 +402,14 @@ def _normalize_single(generation: Generation, spec: dict[str, str], raw: dict[st
     回退：level 不合法直接 _fallback_check；CLAIM_EFFICACY/ABSOLUTE 命中正则强制 high。
     流程：第4步 合规检查。
     """
+    local = _fallback_check(generation, spec["rule_id"])
     level = raw.get("level")
+    # 单条重查同样本地优先：COMPOSITION 与任何本地 high（医疗/绝对化/成分）
+    # 都不允许模型改级或改文案，避免“点一次修复换一个分数”。
+    if spec["rule_id"] == "COMPOSITION" or local["level"] == "high":
+        return local
     if level not in {"pass", "warn", "high"}:
-        return _fallback_check(generation, spec["rule_id"])
+        return local
     check = {
         "rule_id": spec["rule_id"],
         "category": spec["category"],

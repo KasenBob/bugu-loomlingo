@@ -66,11 +66,11 @@ SEED_DOCS = [
     },
     {
         "id": "KN-SIZE-011",
-        "doc_id": "size-women-waist-hip",
-        "title": "尺码库 · 女裤腰围/臀围换算",
+        "doc_id": "size-pants-waist-hip",
+        "title": "尺码库 · 裤装腰围/臀围换算",
         "category": "尺码",
-        "content": "女裤/内裤按腰围与臀围厘米数选码：腰围量腰部最细处，臀围量臀部最丰满处；listing 必须同时给出两列并注明测量方式，不要只写 S/M/L。",
-        "source": "普宁内衣尺码库 v0.1 · 示例",
+        "content": "裤装按腰围与臀围厘米数选码：腰围量腰部最细处，臀围量臀部最丰满处；listing 必须同时给出两列并注明测量方式，不要只写 S/M/L。",
+        "source": "普宁裤装尺码库 v0.1 · 示例",
     },
     {
         "id": "KN-COMP-001",

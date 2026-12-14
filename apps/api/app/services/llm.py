@@ -172,7 +172,7 @@ def _prompt(
     extra_rule = (
         "\n7. 这是女裤：不得出现文胸术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、bra、cup、underwire）。"
         if is_women
-        else "\n7. 这是男裤：不得出现文胸/女裤术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、panty、women、女裤），版型只用平角裤/三角裤/运动/宽松。"
+        else "\n7. 这是男裤：只用 waistband（腰头）、care label（洗标）、pouch/U-pouch（囊袋）、leg opening（裤脚）；不得出现文胸/女裤术语（back neck、neck label、neckline、bra、underwire、cup、women's、panty、女裤、胸围、下胸围）。版型只用平角裤/三角裤/运动/宽松。\n8. 面料为“其他”时只写 fabric composition as per care label，禁止编造百分比或具体纤维。"
         if is_men
         else ""
     )
@@ -494,7 +494,7 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
             if translated:
                 break
             last_error = "模型返回内容为空"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 翻译失败统一重试/回落
             if isinstance(exc, (httpx.TransportError, OSError)):
                 last_error = "翻译服务网络不可用，请稍后重试"
             else:

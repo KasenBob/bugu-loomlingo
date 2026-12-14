@@ -176,6 +176,23 @@ def _seed_generation(sku: str | None = None, compliance_score: int | None = None
         return product.id, generation.id
 
 
+def _set_compliant_content(generation_id: str) -> None:
+    """给种子 generation 补齐可通过本地规则轨的文案（成分/尺码/原产地）。"""
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = {
+            "title": "Seamless Bra",
+            "description": "Measure your underbust and bust. Made in China.",
+            "bullets": ["Breathable stretch fabric"],
+            "keywords": ["seamless bra"],
+            "fabric": "Nylon 82% / Spandex 18%",
+            "care": "Hand wash cold / Line dry",
+            "size_chart": [{"size": "M", "underbust": "73-77", "bust": "83-87"}],
+        }
+        db.commit()
+
+
 def _passing_compliance(generation: Generation) -> dict:
     return {
         "generation_id": generation.id,
@@ -1631,13 +1648,15 @@ def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, mo
     from app.services.compliance_llm import RULE_SPECS, assess_compliance
 
     _, generation_id = _seed_generation()
+    _set_compliant_content(generation_id)
 
     # Deterministic stand-in for the LLM: one semantic warning, seven passes.
+    # 用 ORIGIN 而不是 COMPOSITION：COMPOSITION 现在由本地规则定级，LLM 不能改。
     raw = {
         "checks": [
             {
                 "rule_id": item["rule_id"],
-                "level": "warn" if item["rule_id"] == "COMPOSITION" else "pass",
+                "level": "warn" if item["rule_id"] == "ORIGIN" else "pass",
                 "message": "test message",
                 "suggestion": "test suggestion",
             }
@@ -1667,10 +1686,8 @@ def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, mo
     body = response.json()
     assert body["score"] == 94  # 100 - one warn * 6, not the forged 100
     assert body["counts"] == {"pass": 7, "warn": 1, "high": 0}
-    composition = next(
-        item for item in body["checks"] if item["rule_id"] == "COMPOSITION"
-    )
-    assert composition["level"] == "warn"
+    origin = next(item for item in body["checks"] if item["rule_id"] == "ORIGIN")
+    assert origin["level"] == "warn"
 
     with SessionLocal() as db:
         stored = db.get(Generation, generation_id)
@@ -1716,6 +1733,7 @@ def test_commit_single_rule_reuses_stored_checks(client, auth, monkeypatch):
     from app.services.compliance_llm import RULE_SPECS
 
     _, generation_id = _seed_generation()
+    _set_compliant_content(generation_id)
     raw = {
         "checks": [
             {
