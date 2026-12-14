@@ -16,7 +16,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { garmentLabel, type GarmentType } from "@/lib/api";
+import { garmentLabel, marketRegionLabel, type GarmentType } from "@/lib/api";
 
 type ProductNavProps = {
   title: string;
@@ -24,6 +24,8 @@ type ProductNavProps = {
   status: string;
   /** 品类；老调用方不传时按文胸展示，保持向后兼容。 */
   garmentType?: GarmentType;
+  /** 目标市场；老样衣没有该字段时传 GLOBAL，显示为“待选市场”。 */
+  marketRegion?: string | null;
   actions?: ReactNode;
 };
 
@@ -44,6 +46,7 @@ export function ProductNav({
   sku,
   status,
   garmentType = "bra",
+  marketRegion = "GLOBAL",
   actions,
 }: ProductNavProps) {
   // 后端新增状态时前端可能还没同步；这里用“原样显示 status”兜底，
@@ -74,6 +77,13 @@ export function ProductNav({
           {/* 品类徽章和状态徽章并列：状态回答“走到哪一步”，品类回答“这是什么商品”。 */}
           <span className="rounded-full border border-[#d9c9a3] bg-[#fbf7ec] px-2.5 py-1 text-[10px] text-[#8a5a16]">
             {garmentLabel(garmentType)}
+          </span>
+          {/* 目标市场回答“按哪个市场的平台规则检查”；与品类、状态并列显示。 */}
+          <span
+            className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-2.5 py-1 text-[10px] text-[#0f6b5c]"
+            title="目标市场：决定 TikTok 平台规则按哪个地区过滤"
+          >
+            市场 {marketRegionLabel(marketRegion)}
           </span>
           <span className="text-[11px] text-[#8a9a9a]">{sku}</span>
         </div>

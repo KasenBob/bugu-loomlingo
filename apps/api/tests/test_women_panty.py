@@ -463,7 +463,7 @@ def test_real_women_pants_full_export(client, auth) -> None:
 
     generated = client.post(
         f"/api/v1/products/{product['id']}/generate",
-        json={"platform": "tiktok", "language": "en", "variant": "stable"},
+        json={"platform": "shopee", "language": "en", "variant": "stable"},
     )
     assert generated.status_code == 201, generated.text
     generation = generated.json()

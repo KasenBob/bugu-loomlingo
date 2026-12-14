@@ -20,6 +20,7 @@ import { useParams } from "next/navigation";
 import { Suspense, forwardRef, useEffect, useImperativeHandle, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
+import { SellerProfileCard } from "@/components/product-steps/seller-profile-card";
 import {
   API_BASE,
   ATTRIBUTE_LABELS,
@@ -745,6 +746,7 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
           title={product.title}
           sku={product.sku}
           status={product.status}
+          marketRegion={product.market_region}
           actions={
             <button
               className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#0f6b5c] hover:border-[#0f6b5c] disabled:cursor-not-allowed disabled:opacity-60"
@@ -938,6 +940,12 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
               <p className="mt-3 rounded-lg bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
                 {sizeChartError}
               </p>
+            ) : null}
+
+            {/* t90：把 t88 新增的卖家联系/原产地/价格活动字段放到第 2 步可编辑；
+                key=product.id 保证切换商品时重新初始化草稿，不在 effect 里 setState。 */}
+            {phase === 2 ? (
+              <SellerProfileCard key={product.id} product={product} onSaved={setProduct} />
             ) : null}
 
             {recognition && ordered.length > 0 ? (

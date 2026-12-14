@@ -89,7 +89,14 @@ from app.auth import get_current_user, get_optional_user, require_roles
 from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
-from app.models import Annotation, Generation, Product, ProductImage, User
+from app.models import (
+    Annotation,
+    ComplianceManualReview,
+    Generation,
+    Product,
+    ProductImage,
+    User,
+)
 from app.schemas import (
     ActiveGenerationUpdate,
     AnnotationOut,
@@ -107,19 +114,23 @@ from app.schemas import (
     ComplianceFixSuggestion,
     ComplianceFixSuggestionRequest,
     ComplianceOut,
-    ModelEditOut,
     ContentUpdate,
     ExportRequest,
     GenerateRequest,
     GenerationOut,
     ImageOrderUpdate,
     ImageSetRequest,
+    ManualReviewCreate,
+    ManualReviewOut,
     ModelDetailPolicy,
+    ModelEditOut,
     ModelImageOut,
     ModelImageRequest,
+    PlatformComplianceCheck,
     ProductCreate,
     ProductImageOut,
     ProductOut,
+    ProductUpdate,
     ProductWorkflowOut,
     SizeChartUpdate,
     TranslateBatchOut,
@@ -128,6 +139,7 @@ from app.schemas import (
     TranslateRequest,
     UploadOut,
 )
+from app.services import visual_detail
 from app.services.annotation import (
     AnnotationPermissionError,
     fields_for,
@@ -152,7 +164,6 @@ from app.services.content import (
 )
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
-from app.services.model_edit import ModelEditError, edit_model_image
 from app.services.image_edit import (
     generate_model_images,
     model_shots_for,
@@ -160,8 +171,13 @@ from app.services.image_edit import (
 from app.services.image_set import build_image_set
 from app.services.llm import CopyGenerationError, suggest_compliance_fix, translate_text
 from app.services.long_image import build_ordered_long_image
+from app.services.model_edit import ModelEditError, edit_model_image
+from app.services.platform_rules import (
+    evaluate_platform_rules,
+    is_platform_rule,
+    platform_rule_ids,
+)
 from app.services.recognition import recognize
-from app.services import visual_detail
 from app.services.retrieval import retrieve_for_product, search_knowledge
 from app.services.workflow import (
     build_product_workflow,
@@ -237,6 +253,8 @@ MAX_IMAGE_PIXELS = 40_000_000
 CONTENT_WRITE_ROLES = ("admin", "labeler", "user")
 require_content_editor = require_roles(*CONTENT_WRITE_ROLES)
 require_uploader = require_roles("admin", "labeler", "user")
+# t89：人工复核确认与标注复核同权限，普通卖家不能自己确认平台规则。
+require_manual_reviewer = require_roles("admin", "labeler", "reviewer")
 
 
 def _assert_product_access(product: Product | None, user: User | None) -> None:
@@ -268,11 +286,16 @@ def _assert_generation_access(
         raise HTTPException(status_code=404, detail="生成记录不存在")
 
 
-def _validate_image(content: bytes) -> None:
-    """用 Pillow 真正解码一次图片，校验“内容确实是图片且不太大”。
+def _validate_image(content: bytes) -> tuple[int, int]:
+    """用 Pillow 真正解码一次图片，校验“内容确实是图片且不太大”，并返回宽高。
 
     为什么不能只看扩展名：改后缀的 HTML/压缩包也能叫 .jpg，Pillow 解码会失败；
     为什么限制像素：40MP 的图解码会吃掉数百 MB 内存，是廉价的 DoS 面。
+    返回的宽高会在落 ProductImage 时写入 width_px/height_px，平台规则据此
+    判断最小尺寸/方图；缺宽高的历史图片不会被猜成合格。
+
+    返回:
+        (width, height)：Pillow 报告的真实像素尺寸。
 
     异常:
         HTTPException(400)：不是有效图片；
@@ -286,6 +309,7 @@ def _validate_image(content: bytes) -> None:
         raise HTTPException(status_code=400, detail="文件内容不是有效图片") from exc
     if width * height > MAX_IMAGE_PIXELS:
         raise HTTPException(status_code=400, detail="图片像素过大，请压缩后再上传")
+    return width, height
 
 
 
@@ -421,7 +445,7 @@ async def add_product_image(
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 10MB")
-    _validate_image(content)
+    width, height = _validate_image(content)
     rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     if len(rows) >= 20:
         raise HTTPException(status_code=400, detail="单款套图最多 20 张")
@@ -440,6 +464,8 @@ async def add_product_image(
         kind="upload",
         source="upload",
         sort_order=next_order,
+        width_px=width,
+        height_px=height,
     )
     db.add(image)
     try:
@@ -476,6 +502,8 @@ def _persist_model_image(
     filename = f"{uuid4().hex}.png"
     target = directory / filename
     target.write_bytes(data)
+    with Image.open(BytesIO(data)) as rendered:
+        width, height = rendered.size
     rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     next_order = max((item.sort_order for item in rows), default=-1) + 1
     image = ProductImage(
@@ -486,6 +514,8 @@ def _persist_model_image(
         kind="model",
         source="ai",
         sort_order=next_order,
+        width_px=width,
+        height_px=height,
     )
     db.add(image)
     try:
@@ -947,6 +977,11 @@ def generate_image_set(
         platform=generation.platform,
         language=generation.language,
         variant=generation.variant,
+        market_region=(
+            generation.market_region
+            or getattr(generation.product, "market_region", None)
+            or "GLOBAL"
+        ),
         content=content,
         compliance_score=generation.compliance_score,
         cost_cny=generation.cost_cny,
@@ -999,6 +1034,8 @@ def generate_image_set(
             target = directory / filename
             target.write_bytes(data)
             written.append(target)
+            with Image.open(BytesIO(data)) as rendered:
+                width, height = rendered.size
             image = ProductImage(
                 id=str(uuid4()),
                 product_id=product_id,
@@ -1007,6 +1044,8 @@ def generate_image_set(
                 kind=kind,
                 source="generated",
                 sort_order=index,
+                width_px=width,
+                height_px=height,
             )
             db.add(image)
             created.append(image)
@@ -1153,6 +1192,28 @@ def create_product(
         image_url=payload.image_url,
         attributes={},
         garment_type=payload.garment_type,
+        market_region=payload.market_region,
+        brand=payload.brand,
+        brand_authorized=payload.brand_authorized,
+        brand_authorization_document=payload.brand_authorization_document,
+        price=payload.price,
+        sale_price=payload.sale_price,
+        shipping_fee=payload.shipping_fee,
+        tax=payload.tax,
+        currency=payload.currency,
+        certifications=payload.certifications,
+        ocr_text=payload.ocr_text,
+        visual_analysis=payload.visual_analysis,
+        contact_name=payload.contact_name,
+        contact_phone=payload.contact_phone,
+        contact_email=payload.contact_email,
+        contact_address=payload.contact_address,
+        response_time=payload.response_time,
+        origin_country=payload.origin_country,
+        imported_goods=payload.imported_goods,
+        price_history=payload.price_history,
+        market_reference_price=payload.market_reference_price,
+        activity_record=payload.activity_record,
         status="draft",
         owner_id=user.id if user.role == "user" else None,
     )
@@ -1193,6 +1254,29 @@ def get_product(
     _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    return product
+
+
+@router.patch("/products/{product_id}", response_model=ProductOut)
+def update_product(
+    product_id: str,
+    payload: ProductUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_uploader),
+) -> Product:
+    """更新卖家资料 / 原产地 / 价格与活动 / 市场。
+
+    只写请求里显式出现的字段（exclude_unset），因此传 null 才会清空；
+    字段为空不补默认值，由平台规则报告 skipped 并提示人工提供。
+    """
+    product = db.get(Product, product_id)
+    _assert_product_access(product, user)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(product, key, value)
+    db.commit()
+    db.refresh(product)
     return product
 
 
@@ -1517,6 +1601,7 @@ def _create_generation(
         platform=platform,
         language=language,
         variant=variant,
+        market_region=getattr(product, "market_region", None) or "GLOBAL",
         content=content,
         original_content=content,
         compliance_score=content["scores"]["comp"],
@@ -1875,7 +1960,7 @@ def commit_generation_compliance(
     # 传 rule_id 时只重判该条，其余复用 generation 上最近一次完整结论；
     # 没传就整篇重跑规则引擎。
     base = generation.compliance_checks or []
-    if payload.rule_id and base:
+    if payload.rule_id and base and not is_platform_rule(payload.rule_id):
         updated = assess_single(generation, payload.rule_id)
         merged = [
             updated if item.get("rule_id") == payload.rule_id else item
@@ -1891,7 +1976,115 @@ def commit_generation_compliance(
     return result
 
 
-@router.post("/generations/{generation_id}/compliance/{rule_id}", response_model=ComplianceCheck)
+@router.get(
+    "/generations/{generation_id}/manual-reviews",
+    response_model=list[ManualReviewOut],
+)
+def list_manual_reviews(
+    generation_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[ComplianceManualReview]:
+    """列出该生成版本的人工复核确认记录。
+
+    只返回 confirmed 历史记录；未确认的规则由合规响应
+    ``manual_review_pending_rule_ids`` / ``manual_fields`` 给出。GET 不限制为
+    复核角色，本方式让卖家也能看到“哪些已被人工确认”，写操作才限制角色。
+    """
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
+    return (
+        db.query(ComplianceManualReview)
+        .filter(ComplianceManualReview.generation_id == generation_id)
+        .order_by(ComplianceManualReview.rule_id)
+        .all()
+    )
+
+
+@router.post(
+    "/generations/{generation_id}/manual-reviews",
+    response_model=ManualReviewOut,
+)
+def confirm_manual_review(
+    generation_id: str,
+    payload: ManualReviewCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_manual_reviewer),
+) -> ComplianceManualReview:
+    """人工确认一条 manual-only skipped 规则；同 rule_id 重复提交幂等覆盖。
+
+    参数:
+        generation_id: 生成版本 id；
+        payload.rule_id: 必须属于当前 TikTok 平台的 manual_review_rule_ids；
+        payload.fields: 被确认的缺失字段/data_id；不传时采用规则评估结果；
+        payload.note: 复核备注（可选）。
+
+    异常:
+        404 生成记录不存在或无权访问；
+        409 非 TikTok、没有待人工项、rule_id 不属于 manual-only（blocking skipped
+            不能靠确认绕过）。
+
+    为什么先重新评估再落库：不能信客户端传来的“人工确认了某条规则”，
+    必须先证明它当前确实是 manual-only skipped，否则 blocking 缺数据会被
+    一条伪造记录洗成可导出。
+    """
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
+    if generation.platform != "tiktok":
+        raise HTTPException(status_code=409, detail="只有 TikTok 生成记录需要人工复核确认")
+    report = evaluate_platform_rules(generation)
+    manual_rule_ids = list(report.get("manual_review_rule_ids") or [])
+    if not manual_rule_ids:
+        raise HTTPException(status_code=409, detail="当前生成记录没有待人工复核的平台规则")
+    if payload.rule_id not in manual_rule_ids:
+        raise HTTPException(
+            status_code=409,
+            detail=f"规则 {payload.rule_id} 不是可人工确认的 manual-only 项，不能绕过自动检查",
+        )
+    detail = next(
+        (
+            item
+            for item in report.get("rules_skipped_details", [])
+            if item.get("rule_id") == payload.rule_id
+        ),
+        {},
+    )
+    default_fields = list(detail.get("missing_fields") or detail.get("manual_fields") or [])
+    fields = payload.fields if payload.fields is not None else default_fields
+    review = (
+        db.query(ComplianceManualReview)
+        .filter(
+            ComplianceManualReview.generation_id == generation_id,
+            ComplianceManualReview.rule_id == payload.rule_id,
+        )
+        .one_or_none()
+    )
+    if review is None:
+        review = ComplianceManualReview(
+            id=str(uuid4()),
+            generation_id=generation_id,
+            rule_id=payload.rule_id,
+        )
+        db.add(review)
+    review.fields = list(dict.fromkeys(str(item) for item in fields))
+    review.note = payload.note
+    review.confirmed_by = user.display_name
+    review.confirmed_by_id = user.id
+    review.confirmed_at = datetime.now(UTC)
+    review.status = payload.status
+    db.commit()
+    db.refresh(review)
+    return review
+
+
+@router.post(
+    "/generations/{generation_id}/compliance/{rule_id}",
+    response_model=PlatformComplianceCheck | ComplianceCheck,
+)
 def check_generation_item(
     generation_id: str,
     rule_id: str,
@@ -1906,7 +2099,10 @@ def check_generation_item(
     if not generation:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
     _assert_generation_access(generation, user)
-    if rule_id not in {item["rule_id"] for item in RULE_SPECS}:
+    allowed_rule_ids = {item["rule_id"] for item in RULE_SPECS}
+    if generation.platform == "tiktok":
+        allowed_rule_ids |= platform_rule_ids()
+    if rule_id not in allowed_rule_ids:
         raise HTTPException(status_code=404, detail="合规规则不存在")
     return assess_single(generation, rule_id)
 
@@ -1996,6 +2192,11 @@ def export_generation(
         platform=generation.platform,
         language=generation.language,
         variant=generation.variant,
+        market_region=(
+            generation.market_region
+            or getattr(generation.product, "market_region", None)
+            or "GLOBAL"
+        ),
         content=content,
         compliance_score=generation.compliance_score,
         cost_cny=generation.cost_cny,
@@ -2004,10 +2205,148 @@ def export_generation(
     )
     snapshot.product = product
     report = check_listing(snapshot)
-    if not report["export_allowed"] or report["score"] < 100:
+    if (
+        not report["export_allowed"]
+        or report["score"] < 100
+        or any(item["level"] != "pass" for item in report["checks"])
+    ):
         raise HTTPException(
             status_code=409,
-            detail="当前合规检查未通过，请先修复问题后再导出",
+            detail="当前通用合规检查未通过，请先修复问题后再导出",
+        )
+    # t84 TikTok 硬闸门：通用 8 条全 pass 后，再跑平台规则。
+    # 平台层仍有 warn/high、缺数据（可补）或未实现规则时拒绝导出；
+    # 仅“人工复核”类 skipped 可以放行，但必须在响应与 manifest 留下 warning，
+    # 不能把“没自动验证”伪装成“平台审核通过”。
+    if generation.platform == "tiktok":
+        # t89：把该版本的人工确认记录挂到临时 snapshot 上，规则评估才能
+        # 判断 manual-only skipped 是否已全部确认；snapshot 不写库。
+        snapshot.manual_reviews = (
+            db.query(ComplianceManualReview)
+            .filter(ComplianceManualReview.generation_id == generation_id)
+            .all()
+        )
+        platform_report = evaluate_platform_rules(snapshot)
+        # 人工确认状态始终以数据库记录为准，不从 evaluate_platform_rules 的返回值
+        # 继承：这样即使测试/插件返回同一份缓存报告，或客户端伪造字段，也不会
+        # 把未确认误当通过。source of truth = snapshot.manual_reviews。
+        required_manual_ids = list(platform_report.get("manual_review_rule_ids") or [])
+        confirmed_ids = {
+            review.rule_id
+            for review in (snapshot.manual_reviews or [])
+            if review.status == "confirmed"
+        }
+        platform_report["manual_review_confirmed"] = not required_manual_ids or set(
+            required_manual_ids
+        ) <= confirmed_ids
+        platform_report["manual_review_pending_rule_ids"] = [
+            rule_id for rule_id in required_manual_ids if rule_id not in confirmed_ids
+        ]
+        platform_report["manual_reviews"] = [
+            {
+                "id": review.id,
+                "generation_id": review.generation_id,
+                "rule_id": review.rule_id,
+                "fields": list(review.fields or []),
+                "note": review.note,
+                "confirmed_by": review.confirmed_by,
+                "confirmed_by_id": review.confirmed_by_id,
+                "confirmed_at": (
+                    review.confirmed_at.isoformat() if review.confirmed_at else None
+                ),
+                "status": review.status,
+            }
+            for review in (snapshot.manual_reviews or [])
+            if review.status == "confirmed"
+        ]
+        if platform_report.get("market_region_required"):
+            raise HTTPException(
+                status_code=409,
+                detail=platform_report.get("platform_error")
+                or "TikTok 必须选择目标市场（market_region）后再导出",
+            )
+        if (
+            platform_report.get("manual_review_required")
+            and not platform_report.get("manual_review_confirmed", True)
+            and platform_report.get("platform_export_allowed")
+        ):
+            pending = list(platform_report.get("manual_review_pending_rule_ids") or [])
+            details = {
+                item["rule_id"]: item
+                for item in platform_report.get("rules_skipped_details", [])
+                if item.get("rule_id") in set(pending)
+            }
+            reasons: list[str] = []
+            for rule_id in pending[:8]:
+                detail = details.get(rule_id, {})
+                fields = detail.get("missing_fields") or detail.get("manual_fields") or []
+                field_text = "、".join(fields) if fields else "（未记录字段）"
+                reasons.append(f"{rule_id}（字段：{field_text}）")
+            if not reasons:
+                reasons.append("存在未确认的人工复核规则")
+            raise HTTPException(
+                status_code=409,
+                detail="TikTok 人工复核项未全部确认，禁止导出：" + "；".join(reasons),
+            )
+        if not platform_report["platform_export_allowed"]:
+            failed = [
+                item
+                for item in platform_report.get("platform_checks", [])
+                if item["level"] in {"warn", "high"}
+            ]
+            blocking_ids = set(platform_report.get("platform_blocking_skipped") or [])
+            blocking = [
+                item
+                for item in platform_report.get("rules_skipped_details", [])
+                if item["rule_id"] in blocking_ids
+            ]
+            reasons: list[str] = []
+            if platform_report.get("platform_fallback"):
+                reasons.append("TikTok 平台规则数据未加载，无法完成平台合规检查")
+            for item in failed[:8]:
+                reasons.append(
+                    f"{item['rule_id']}（{item['level']}）：{item['message']}"
+                )
+            for item in blocking[:8]:
+                missing = "、".join(item.get("missing_fields") or [])
+                extra = f"；缺 {missing}" if missing else ""
+                reasons.append(f"{item['rule_id']}：{item['detail']}{extra}")
+            if not reasons:
+                reasons.append("平台规则未全部通过")
+            raise HTTPException(
+                status_code=409,
+                detail="TikTok 平台合规未通过，禁止导出：" + "；".join(reasons),
+            )
+        report.update(
+            {
+                "platform": "tiktok",
+                "platform_score": platform_report["platform_score"],
+                "platform_export_allowed": platform_report["platform_export_allowed"],
+                "platform_checks": platform_report["platform_checks"],
+                "platform_skipped": platform_report["platform_skipped"],
+                "manual_review_required": platform_report["manual_review_required"],
+                "manual_fields": platform_report["manual_fields"],
+                "manual_review_rule_ids": platform_report["manual_review_rule_ids"],
+                "manual_review_warning": platform_report["manual_review_warning"],
+                "manual_reviews": platform_report.get("manual_reviews", []),
+                "manual_review_confirmed": platform_report.get(
+                    "manual_review_confirmed", False
+                ),
+                "manual_review_pending_rule_ids": platform_report.get(
+                    "manual_review_pending_rule_ids", []
+                ),
+                "platform_blocking_skipped": platform_report["platform_blocking_skipped"],
+                "rules_version": platform_report["rules_version"] or report["rules_version"],
+                "rules_applied": platform_report["rules_applied"],
+                "rules_skipped": platform_report["rules_skipped"],
+                "rules_skipped_details": platform_report["rules_skipped_details"],
+                "rule_sources": platform_report["rule_sources"],
+                "market_region": platform_report["market_region"],
+                "export_allowed": bool(
+                    report["export_allowed"]
+                    and platform_report["platform_export_allowed"]
+                ),
+            }
         )
     # 历史 AI 背景不再进入第 6 步素材包；只导出标准套图、AI 模特和用户自定义图。
     set_images = [
@@ -2025,13 +2364,20 @@ def export_generation(
         except ValueError:
             detail_png = None
     data, filename = build_export(snapshot, product, set_images, detail_png, report)
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Export-Files": "listing,size_chart,compliance,attributes,images,manifest",
+    }
+    if report.get("manual_review_required"):
+        headers["X-Compliance-Warning"] = "manual-review-required"
+        headers["X-Manual-Review-Fields"] = ",".join(report.get("manual_fields") or [])
+        headers["X-Manual-Review-Confirmed"] = (
+            "true" if report.get("manual_review_confirmed") else "false"
+        )
     return Response(
         content=data,
         media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Export-Files": "listing,size_chart,compliance,attributes,images,manifest",
-        },
+        headers=headers,
     )
 
 

@@ -337,9 +337,9 @@ def test_llm_composition_local_message_stable(monkeypatch) -> None:
         assert composition["message"] == COMPOSITION_ACTION
         assert composition["suggestion"] == COMPOSITION_ACTION
 
-    real = compliance_llm.assess_compliance(
-        _composition_generation("92% Polyester / 8% Spandex")
-    )
+    real_generation = _composition_generation("92% Polyester / 8% Spandex")
+    real_generation.platform = "shopee"  # 通用 8 条；TikTok 平台硬闸门另测
+    real = compliance_llm.assess_compliance(real_generation)
     assert real["score"] == 100
     assert real["export_allowed"] is True
 
@@ -425,7 +425,7 @@ def test_men_panty_six_step_api_chain(client, auth, monkeypatch) -> None:
 
     generated = client.post(
         f"/api/v1/products/{product_id}/generate",
-        json={"platform": "tiktok", "language": "en", "variant": "stable"},
+        json={"platform": "shopee", "language": "en", "variant": "stable"},
     )
     assert generated.status_code == 201, generated.text
     generation = generated.json()

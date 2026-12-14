@@ -55,6 +55,40 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _shown(value: Any) -> str:
+    """空值统一显示“未提供”，避免 listing 里出现 None/空白让人误以为已填。"""
+    text = _text(value).strip()
+    return text if text else "未提供"
+
+
+def _json_shown(value: Any) -> str:
+    """JSON 字段（价格历史/活动）转单行文本；空值显示“未提供”。"""
+    if value is None or value == [] or value == {}:
+        return "未提供"
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _seller_profile_lines(product: Product) -> list[str]:
+    """卖家联系信息 + 原产地 + 价格/活动；只在 listing 文档输出，不写进文案字段。"""
+    return [
+        "Contact person: " + _shown(getattr(product, "contact_name", None)),
+        "Email: " + _shown(getattr(product, "contact_email", None)),
+        "Phone: " + _shown(getattr(product, "contact_phone", None)),
+        "Address: " + _shown(getattr(product, "contact_address", None)),
+        "Response time: " + _shown(getattr(product, "response_time", None)),
+        "Origin country: " + _shown(getattr(product, "origin_country", None)),
+        "Imported goods: " + _shown(getattr(product, "imported_goods", None)),
+        "Price: " + _shown(getattr(product, "price", None)),
+        "Sale price: " + _shown(getattr(product, "sale_price", None)),
+        "Shipping fee: " + _shown(getattr(product, "shipping_fee", None)),
+        "Tax: " + _shown(getattr(product, "tax", None)),
+        "Currency: " + _shown(getattr(product, "currency", None)),
+        "Market reference price: " + _shown(getattr(product, "market_reference_price", None)),
+        "Price history: " + _json_shown(getattr(product, "price_history", None)),
+        "Activity record: " + _json_shown(getattr(product, "activity_record", None)),
+    ]
+
+
 # 人可读的 listing 文档：头部是商品与版本元信息（SKU/平台/语言/版本/
 # 模型/生成时间），正文是可复制的标题/卖点/描述/关键词，
 # 再附尺码表、成分洗护、知识来源、合规汇总和"发布前人工复核"声明。
@@ -100,6 +134,14 @@ def _listing_markdown(product: Product, generation: Generation, report: dict[str
         "## Keywords",
         "",
         ", ".join(_text(item) for item in keywords),
+        "",
+        "## Seller contact",
+        "",
+        *[f"- {line}" for line in _seller_profile_lines(product)[:5]],
+        "",
+        "## Origin & pricing",
+        "",
+        *[f"- {line}" for line in _seller_profile_lines(product)[5:]],
         "",
         "## Size chart (cm)",
         "",
@@ -190,6 +232,12 @@ def _listing_text(product: Product, generation: Generation) -> str:
                 if isinstance(row, dict)
             ]
         ),
+        "",
+        "Seller contact:",
+        *[line for line in _seller_profile_lines(product)[:5]],
+        "",
+        "Origin & pricing:",
+        *[line for line in _seller_profile_lines(product)[5:]],
         "",
         f"Fabric: {_text(content.get('fabric'))}",
         f"Care: {_text(content.get('care'))}",
@@ -624,6 +672,23 @@ def build_export(
             "counts": report["counts"],
             "rules_version": report["rules_version"],
             "checked_at": report["checked_at"],
+            # t84：TikTok 平台层与人工复核 warning 一并写进 manifest；
+            # 下载方不打开合规报告也能看到“哪些是自动判定、哪些需人工”。
+            "platform": report.get("platform"),
+            "platform_score": report.get("platform_score"),
+            "platform_export_allowed": report.get("platform_export_allowed"),
+            "platform_skipped": report.get("platform_skipped", 0),
+            "manual_review_required": report.get("manual_review_required", False),
+            "manual_fields": report.get("manual_fields", []),
+            "manual_review_rule_ids": report.get("manual_review_rule_ids", []),
+            "manual_review_warning": report.get("manual_review_warning"),
+            # t89：人工确认记录与总标记；只有全部 manual-only 项确认后才允许导出。
+            "manual_reviews": report.get("manual_reviews", []),
+            "manual_review_confirmed": report.get("manual_review_confirmed", False),
+            "manual_review_pending_rule_ids": report.get(
+                "manual_review_pending_rule_ids", []
+            ),
+            "rules_skipped": report.get("rules_skipped", []),
         },
         "files": sorted([*files.keys(), "manifest.json"]),
     }

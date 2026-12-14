@@ -99,6 +99,44 @@ def init_db() -> None:
                 "not null default 'bra'"
             )
         )
+        # t76 地区/数据源字段：旧库补列；没有填过的数据保持 NULL，
+        # 平台规则会按 missing 处理并交人工，不会被默认值伪装成“已合规”。
+        for statement in (
+            (
+                "alter table if exists products add column if not exists "
+                "market_region varchar(16) not null default 'GLOBAL'"
+            ),
+            "alter table if exists products add column if not exists brand varchar(128)",
+            "alter table if exists products add column if not exists brand_authorized boolean",
+            (
+                "alter table if exists products add column if not exists "
+                "brand_authorization_document varchar(500)"
+            ),
+            "alter table if exists products add column if not exists price numeric(12,2)",
+            "alter table if exists products add column if not exists sale_price numeric(12,2)",
+            "alter table if exists products add column if not exists shipping_fee numeric(12,2)",
+            "alter table if exists products add column if not exists tax numeric(12,2)",
+            "alter table if exists products add column if not exists currency varchar(8)",
+            "alter table if exists products add column if not exists certifications jsonb",
+            "alter table if exists products add column if not exists ocr_text text",
+            "alter table if exists products add column if not exists visual_analysis jsonb",
+            # t88 卖家资料 / 原产地 / 价格历史与活动；旧库保留 NULL=未提供。
+            "alter table if exists products add column if not exists contact_name varchar(128)",
+            "alter table if exists products add column if not exists contact_phone varchar(64)",
+            "alter table if exists products add column if not exists contact_email varchar(254)",
+            "alter table if exists products add column if not exists contact_address varchar(500)",
+            "alter table if exists products add column if not exists response_time varchar(64)",
+            "alter table if exists products add column if not exists origin_country varchar(64)",
+            "alter table if exists products add column if not exists imported_goods varchar(16)",
+            "alter table if exists products add column if not exists price_history jsonb",
+            "alter table if exists products add column if not exists market_reference_price numeric(12,2)",
+            "alter table if exists products add column if not exists activity_record jsonb",
+            "alter table if exists product_images add column if not exists width_px integer",
+            "alter table if exists product_images add column if not exists height_px integer",
+            "alter table if exists product_images add column if not exists video_meta jsonb",
+            "alter table if exists generations add column if not exists market_region varchar(16)",
+        ):
+            conn.execute(text(statement))
         conn.execute(
             text(
                 "alter table if exists generations "

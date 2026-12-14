@@ -19,7 +19,17 @@ ProductImage 对应第 6 步，Annotation 是独立的标注/复核分支。
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -66,6 +76,37 @@ class Product(Base):
     garment_type: Mapped[str] = mapped_column(
         String(32), default="bra", server_default="bra"
     )
+    # 目标市场：GLOBAL=待选/未限定（保留全量 advisory 检查）；具体国家只跑该国规则。
+    market_region: Mapped[str] = mapped_column(
+        String(16), default="GLOBAL", server_default="GLOBAL"
+    )
+    # 平台规则需要的商品数据。字段允许为空：缺数据时规则进 skipped 交人工，
+    # 不把“没填”伪装成“合规”或“违规”。价格字段是 t75 新表的过渡落点。
+    brand: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    brand_authorized: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    brand_authorization_document: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    sale_price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    shipping_fee: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    tax: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    certifications: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_analysis: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # t88 卖家资料 / 原产地 / 价格与活动。全部可空：空表示“未提供”，
+    # 平台规则据此进 skipped；不允许把空值自动当成合规或某个默认国家。
+    contact_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    contact_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    contact_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    response_time: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    origin_country: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # ORIGIN-002 用 Yes/No 文本判断进口商是否披露；不用 bool，避免与平台数据契约冲突。
+    imported_goods: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # 价格历史是 [{date, price}, ...] 数组；活动记录是促销活动说明 JSON。
+    price_history: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    market_reference_price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    activity_record: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     owner_id: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -105,6 +146,8 @@ class Generation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
     platform: Mapped[str] = mapped_column(String(32))
+    # 生成时的目标市场快照；为空时回退 product.market_region，再回退 GLOBAL。
+    market_region: Mapped[str | None] = mapped_column(String(16), nullable=True)
     language: Mapped[str] = mapped_column(String(16))
     # variant: stable 稳健 / social 种草 / promo 促销；与 platform、language
     # 一起构成业务上的“一版”，批量生成按这三个维度去重。
@@ -121,6 +164,47 @@ class Generation(Base):
     product: Mapped[Product] = relationship(
         back_populates="generations", foreign_keys="Generation.product_id"
     )
+    manual_reviews: Mapped[list["ComplianceManualReview"]] = relationship(
+        back_populates="generation", cascade="all, delete-orphan"
+    )
+
+
+class ComplianceManualReview(Base):
+    """TikTok 人工复核确认记录：一条规则在一个生成版本下最多一行。
+
+    只保存“人工确认”这个动作，不保存可伪造的 pass 结论：真正的导出闸门
+    仍由 platform_rules 重新评估，再检查 manual-only skipped 是否都有 confirmed
+    记录。按 generation_id + rule_id 唯一，重复 POST 走 upsert。
+    """
+
+    __tablename__ = "compliance_manual_reviews"
+    __table_args__ = (
+        UniqueConstraint(
+            "generation_id", "rule_id", name="uq_compliance_manual_reviews_generation_rule"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    generation_id: Mapped[str] = mapped_column(
+        ForeignKey("generations.id", ondelete="CASCADE"), index=True
+    )
+    rule_id: Mapped[str] = mapped_column(String(128))
+    # 被人工确认的字段/数据源 id（如 image.visual_analysis）；只作记录与展示。
+    fields: Mapped[list] = mapped_column(JSONB, default=list)
+    note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # 快照显示名 + 账号 id：用户改名/停用后仍能追溯，风格同 Annotation.labeler。
+    confirmed_by: Mapped[str] = mapped_column(String(64))
+    confirmed_by_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="confirmed", server_default="confirmed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    generation: Mapped[Generation] = relationship(back_populates="manual_reviews")
 
 
 class ProductImage(Base):
@@ -140,9 +224,25 @@ class ProductImage(Base):
     kind: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
     source: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # 真实像素宽高：上传/生成时用 Pillow 读取并落库，平台规则按它判断尺寸/方图。
+    # 字段名按 t75 数据契约 width_px/height_px；width/height 是给调用方的别名。
+    width_px: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height_px: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 可选视频元数据（url/size_bytes/duration_seconds/...）；None 表示没有采集过视频。
+    video_meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     product: Mapped[Product] = relationship(back_populates="images")
+
+    @property
+    def width(self) -> int | None:
+        """图片像素宽；兼容平台规则上下文读取 image.width。"""
+        return self.width_px
+
+    @property
+    def height(self) -> int | None:
+        """图片像素高；兼容平台规则上下文读取 image.height。"""
+        return self.height_px
 
 
 class KnowledgeChunk(Base):

@@ -158,6 +158,8 @@ def _seed_generation(sku: str | None = None, compliance_score: int | None = None
             title="图片集测试样衣",
             attributes={},
             status="recognized",
+            # t88 起 TikTok 必须选市场；测试种子用 TH，避免 GLOBAL 被闸门拦下。
+            market_region="TH",
         )
         generation = Generation(
             id=str(uuid4()),
@@ -1215,6 +1217,7 @@ def _seed_workflow_product(
     with_attributes: bool = True,
     generation_score: int | None = None,
     with_images: bool = False,
+    platform: str = "shopee",
 ) -> tuple[str, str | None]:
     with SessionLocal() as db:
         product = Product(
@@ -1223,6 +1226,7 @@ def _seed_workflow_product(
             title="流程测试样衣",
             status=status,
             attributes=_workflow_attributes() if with_attributes else {},
+            market_region="TH",
         )
         db.add(product)
         generation_id = None
@@ -1230,7 +1234,7 @@ def _seed_workflow_product(
             generation = Generation(
                 id=str(uuid4()),
                 product_id=product.id,
-                platform="tiktok",
+                platform=platform,
                 language="en",
                 variant="stable",
                 content={"title": "Seamless Bra"},
@@ -1439,7 +1443,7 @@ def _seed_versions(
         old = Generation(
             id=old_id,
             product_id=stored.id,
-            platform="tiktok",
+            platform="shopee",
             language="en",
             variant="stable",
             content={"title": "旧版标题"},
@@ -1450,7 +1454,7 @@ def _seed_versions(
         latest = Generation(
             id=latest_id,
             product_id=stored.id,
-            platform="tiktok",
+            platform="shopee",
             language="en",
             variant="stable",
             content={"title": "最新版标题"},
@@ -1685,6 +1689,162 @@ def test_generation_export_only_allows_current_active_generation(client, auth) -
     current = client.post(f"/api/v1/generations/{old_id}/export")
     assert current.status_code == 200, current.text
 
+def _platform_report(**overrides) -> dict:
+    """构造最小平台报告，用于隔离测试导出硬闸门。"""
+    report = {
+        "platform": "tiktok",
+        "platform_checks": [],
+        "platform_score": 100,
+        "platform_export_allowed": True,
+        "platform_fallback": False,
+        "rules_version": "tiktok-test",
+        "rule_sources": [],
+        "rules_applied": [],
+        "rules_skipped": [],
+        "rules_skipped_details": [],
+        "rules_not_applicable": [],
+        "market_region": "GLOBAL",
+        "platform_skipped": 0,
+        "manual_review_required": False,
+        "manual_fields": [],
+        "manual_review_rule_ids": [],
+        "manual_review_warning": None,
+        "platform_blocking_skipped": [],
+    }
+    report.update(overrides)
+    return report
+
+
+# 保护 t84 硬闸门：TikTok 平台规则 warn/high 必须 409，不能出 ZIP 或写文件。
+def test_tiktok_export_blocks_platform_warn_or_high(client, auth, monkeypatch) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    report = _platform_report(
+        platform_export_allowed=False,
+        platform_checks=[
+            {
+                "rule_id": "TIKTOK-TITLE-FORMAT-001",
+                "level": "warn",
+                "message": "标题过短",
+            }
+        ],
+        platform_score=94,
+    )
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
+    files_before = _storage_snapshot()
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert "TikTok 平台合规未通过" in detail
+    assert "TIKTOK-TITLE-FORMAT-001" in detail
+    assert _storage_snapshot() == files_before
+
+
+# 保护 t84 硬闸门：缺数据（可补）或未实现 skipped 必须 409，且写明原因。
+def test_tiktok_export_blocks_missing_data_or_unimplemented(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    files_before = _storage_snapshot()
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert "TikTok 平台合规未通过" in detail
+    assert "缺 " in detail or "缺少必需数据" in detail
+    assert "TIKTOK-" in detail
+    assert _storage_snapshot() == files_before
+
+
+# t89：manual-only skipped 未确认必须 409；确认后导出 200，manifest 标记已确认。
+def test_tiktok_export_requires_manual_confirmation(
+    client, auth, monkeypatch
+) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    warning = "人工复核项未自动验证：image.visual_analysis（需人工确认）。"
+    report = _platform_report(
+        platform_skipped=1,
+        manual_review_required=True,
+        manual_fields=["image.visual_analysis"],
+        manual_review_rule_ids=["TIKTOK-IMAGE-005"],
+        manual_review_warning=warning,
+        rules_skipped=["TIKTOK-IMAGE-005"],
+        rules_skipped_details=[
+            {
+                "rule_id": "TIKTOK-IMAGE-005",
+                "reason": "missing_data",
+                "missing_fields": ["image.visual_analysis"],
+                "manual_fields": ["image.visual_analysis"],
+                "detail": "人工未提供",
+            }
+        ],
+    )
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
+    files_before = _storage_snapshot()
+    blocked = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert blocked.status_code == 409, blocked.text
+    assert "TIKTOK-IMAGE-005" in blocked.json()["detail"]
+    assert "image.visual_analysis" in blocked.json()["detail"]
+    assert _storage_snapshot() == files_before
+
+    # 人工确认（幂等 upsert）：没传 fields 时由后端从 missing_fields 补。
+    confirmed = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={"rule_id": "TIKTOK-IMAGE-005", "note": "已人工查看原图"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    body = confirmed.json()
+    assert body["rule_id"] == "TIKTOK-IMAGE-005"
+    assert body["fields"] == ["image.visual_analysis"]
+    assert body["confirmed_by"] == "管理员"
+    assert body["status"] == "confirmed"
+
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 200, response.text
+    assert response.headers["X-Compliance-Warning"] == "manual-review-required"
+    assert response.headers["X-Manual-Review-Fields"] == "image.visual_analysis"
+    assert response.headers["X-Manual-Review-Confirmed"] == "true"
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    compliance = manifest["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["manual_review_required"] is True
+    assert compliance["manual_fields"] == ["image.visual_analysis"]
+    assert compliance["manual_review_warning"] == warning
+    assert compliance["manual_review_confirmed"] is True
+    assert compliance["manual_reviews"][0]["rule_id"] == "TIKTOK-IMAGE-005"
+
+
+# 保护 t84 正常路径：平台无 skipped 且全 pass 时，即使带人工复核 warning 也不阻断。
+def test_tiktok_export_allows_clean_platform_report_without_skipped(
+    client, auth, monkeypatch
+) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    report = _platform_report()
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    compliance = manifest["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["platform_export_allowed"] is True
+    assert compliance["manual_review_required"] is False
+    assert "X-Compliance-Warning" not in response.headers
+
+
 # 保护 init_db 幂等：重复初始化不清空既有产品数据。
 def test_init_db_is_idempotent_and_preserves_existing_products(client, auth) -> None:
     client.headers.update(auth["admin"])
@@ -1720,7 +1880,7 @@ def test_batch_generation_and_export_require_previous_steps(client, auth) -> Non
         assert "upload-guide.md" in names
         assert "images/long-image.png" in names
         guide = archive.read("upload-guide.md").decode("utf-8")
-        assert "TikTok Shop" in guide
+        assert "Shopee" in guide
         assert "size_chart.csv" in guide
         assert "images/long-image.png" in guide
 
@@ -1802,6 +1962,61 @@ def test_commit_compliance_recomputes_and_ignores_forged_checks(client, auth, mo
     assert body["counts"] == expected["counts"]
     assert body["checks"] == expected["checks"]
     assert body["rules_version"] == expected["rules_version"]
+
+
+# 保护平台规则接入：TikTok 响应带 platform/rules_version/rule_sources 和独立
+# platform_checks；Shopee 等没有官方规则表的平台必须显式标 generic fallback。
+def test_compliance_response_carries_tiktok_platform_metadata(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_generation()
+    _set_compliant_content(generation_id)
+
+    response = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["platform"] == "tiktok"
+    assert body["platform_fallback"] is False
+    assert body["rules_version"].startswith("tiktok-")
+    assert body["engine_version"]
+    assert body["platform_checks"]
+    assert body["rule_sources"]
+    assert body["rules_applied"]
+    assert all(item["source_url"] for item in body["platform_checks"])
+    assert all(item["platform"] == "tiktok" for item in body["platform_checks"])
+    # 通用 8 条仍是原形状：platform 字段只在 platform_checks 里。
+    assert len(body["checks"]) == 8
+    assert all("platform" not in item for item in body["checks"])
+
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.platform = "shopee"
+        db.commit()
+
+    fallback = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert fallback.status_code == 200, fallback.text
+    fallback_body = fallback.json()
+    assert fallback_body["platform"] == "shopee"
+    assert fallback_body["platform_fallback"] is True
+    assert fallback_body["platform_checks"] == []
+    assert fallback_body["rules_version"].startswith("generic-")
+    assert len(fallback_body["rules_applied"]) == 8
+
+
+# 保护平台单条重查：TIKTOK-* 不在通用 RULE_SPECS，也必须能按 id 返回。
+def test_platform_single_rule_recheck(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_generation()
+    _set_compliant_content(generation_id)
+
+    response = client.post(
+        f"/api/v1/generations/{generation_id}/compliance/TIKTOK-COMPOSITION-001"
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["rule_id"] == "TIKTOK-COMPOSITION-001"
+    assert body["platform"] == "tiktok"
+    assert body["source_url"].startswith("https://")
 
 
 # 保护修正建议接口：返回 rule_id/文案/model，且走产品上下文生成。
@@ -2178,3 +2393,373 @@ def test_edit_model_image_rejects_bra(client, auth) -> None:
     )
     assert response.status_code == 400
     assert "只支持裤装" in response.json()["detail"]
+
+
+def test_product_region_fields_and_uploaded_image_dimensions_roundtrip(client, auth) -> None:
+    """t76：市场/价格/品牌数据可落库，上传图片写入真实宽高并回读。"""
+    client.headers.update(auth["admin"])
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"REGION-{uuid4().hex[:8]}",
+            "title": "泰国市场男裤",
+            "garment_type": "men_panty",
+            "market_region": "TH",
+            "brand": "UTO",
+            "brand_authorized": True,
+            "brand_authorization_document": "/media/auth.pdf",
+            "price": 199.0,
+            "sale_price": 159.0,
+            "shipping_fee": 0.0,
+            "tax": 7.0,
+            "currency": "THB",
+            "certifications": [{"type": "OEKO-TEX"}],
+            "ocr_text": "UTO",
+            "visual_analysis": {"is_front_view": True},
+        },
+    )
+    assert created.status_code == 201, created.text
+    product = created.json()
+    assert product["market_region"] == "TH"
+    assert product["brand"] == "UTO"
+    assert product["brand_authorized"] is True
+    assert product["price"] == 199.0
+    assert product["currency"] == "THB"
+    assert product["certifications"] == [{"type": "OEKO-TEX"}]
+    assert product["ocr_text"] == "UTO"
+    assert product["visual_analysis"] == {"is_front_view": True}
+
+    uploaded = client.post(
+        f"/api/v1/products/{product['id']}/images",
+        files={"file": ("main.png", _png((20, 30)), "image/png")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    image = uploaded.json()
+    assert image["width_px"] == 20
+    assert image["height_px"] == 30
+    assert image["width"] == 20
+    assert image["height"] == 30
+
+    with SessionLocal() as db:
+        stored = db.get(ProductImage, image["id"])
+        assert stored is not None
+        assert stored.width_px == 20
+        assert stored.height_px == 30
+
+
+def test_compliance_exposes_region_and_skipped_details(client, auth) -> None:
+    """t76：响应带 market_region/rules_skipped_details；缺宽高时明确 skipped。"""
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_generation()
+    _set_compliant_content(generation_id)
+    with SessionLocal() as db:
+        product = db.get(Product, product_id)
+        assert product is not None
+        product.market_region = "TH"
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.market_region = "TH"
+        db.commit()
+
+    response = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["market_region"] == "TH"
+    assert body["rules_not_applicable"]
+    assert body["rules_skipped_details"]
+    assert any(
+        item["rule_id"] == "TIKTOK-IMAGE-001" and item["missing_fields"]
+        for item in body["rules_skipped_details"]
+    )
+    assert "TIKTOK-COMPOSITION-003" in body["rules_not_applicable"]
+
+
+def test_seller_profile_create_patch_roundtrip(client, auth) -> None:
+    """t88：卖家联系信息/原产地/价格历史/活动字段经 API 创建、PATCH、回读。"""
+    client.headers.update(auth["admin"])
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"SELLER-{uuid4().hex[:8]}",
+            "title": "卖家资料测试款",
+            "garment_type": "women_panty",
+            "market_region": "TH",
+            "contact_name": "卖家陈",
+            "contact_phone": "+66 2 000 0000",
+            "contact_email": "seller@example.com",
+            "contact_address": "Bangkok 10110, Thailand",
+            "response_time": "24 hours",
+            "origin_country": "China",
+            "imported_goods": "Yes",
+            "price": 299,
+            "currency": "THB",
+            "market_reference_price": 250,
+            "price_history": [{"date": "2026-11-01", "price": 299}],
+            "activity_record": {"activity": "11.11", "price": 199},
+        },
+    )
+    assert created.status_code == 201, created.text
+    product = created.json()
+    assert product["contact_name"] == "卖家陈"
+    assert product["contact_email"] == "seller@example.com"
+    assert product["origin_country"] == "China"
+    assert product["imported_goods"] == "Yes"
+    assert product["price_history"] == [{"date": "2026-11-01", "price": 299}]
+    assert product["activity_record"] == {"activity": "11.11", "price": 199}
+
+    patched = client.patch(
+        f"/api/v1/products/{product['id']}",
+        json={
+            "contact_email": "after-sales@example.com",
+            "response_time": "12 hours",
+            "origin_country": "Vietnam",
+            "imported_goods": "No",
+            "market_reference_price": 260,
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    updated = patched.json()
+    assert updated["contact_email"] == "after-sales@example.com"
+    assert updated["response_time"] == "12 hours"
+    assert updated["origin_country"] == "Vietnam"
+    assert updated["imported_goods"] == "No"
+    assert updated["market_reference_price"] == 260
+    # 未提交的字段保持不变（局部更新）
+    assert updated["contact_name"] == "卖家陈"
+
+
+def test_listing_export_contains_seller_profile_and_missing_placeholders(
+    client, auth, monkeypatch
+) -> None:
+    """t88：ZIP 的 listing.md/txt 输出卖家联系/原产地/价格；空值写“未提供”。"""
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    assert generation_id is not None
+    _set_compliant_content(generation_id)
+    patched = client.patch(
+        f"/api/v1/products/{product_id}",
+        json={
+            "contact_name": "卖家陈",
+            "contact_phone": "+66 2 000 0000",
+            "contact_email": "seller@example.com",
+            "contact_address": "Bangkok 10110, Thailand",
+            "response_time": "24 hours",
+            "origin_country": "China",
+            "imported_goods": "Yes",
+            "price": 299,
+            "currency": "THB",
+            "market_reference_price": 250,
+            "price_history": [{"date": "2026-11-01", "price": 299}],
+            "activity_record": {"activity": "11.11", "price": 199},
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    monkeypatch.setattr(
+        "app.routes.evaluate_platform_rules",
+        lambda generation: _platform_report(
+            platform_export_allowed=True, market_region="TH"
+        ),
+    )
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        markdown = archive.read("listing.md").decode("utf-8")
+        text = archive.read("listing.txt").decode("utf-8")
+    assert "## Seller contact" in markdown
+    assert "- Contact person: 卖家陈" in markdown
+    assert "- Email: seller@example.com" in markdown
+    assert "- Response time: 24 hours" in markdown
+    assert "- Origin country: China" in markdown
+    assert "- Imported goods: Yes" in markdown
+    assert "- Tax: 未提供" in markdown
+    assert "Activity record:" in markdown and "11.11" in markdown
+    assert "Seller contact:" in text
+    assert "Email: seller@example.com" in text
+    assert "Origin & pricing:" in text
+    assert "Tax: 未提供" in text
+
+
+def test_tiktok_global_region_blocks_compliance_and_export(client, auth) -> None:
+    """t88：TikTok 未选市场时合规返回 platform_error，导出 409，不再按 GLOBAL 误判。"""
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    assert generation_id is not None
+    _set_compliant_content(generation_id)
+    with SessionLocal() as db:
+        product = db.get(Product, product_id)
+        assert product is not None
+        product.market_region = "GLOBAL"
+        db.commit()
+
+    response = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["market_region"] == "GLOBAL"
+    assert body["market_region_required"] is True
+    assert "market_region" in body["platform_error"]
+    assert body["platform_checks"] == []
+    assert body["platform_export_allowed"] is False
+    assert body["export_allowed"] is False
+
+    exported = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert exported.status_code == 409, exported.text
+    assert "目标市场" in exported.json()["detail"]
+
+
+def test_tiktok_manual_review_partial_and_blocking_skipped(
+    client, auth, monkeypatch
+) -> None:
+    """部分确认仍 409；blocking skipped 即使人工确认 manual 项也不能导出。"""
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    report = _platform_report(
+        platform_skipped=2,
+        manual_review_required=True,
+        manual_fields=["image.visual_analysis", "product.attributes.brand"],
+        manual_review_rule_ids=["TIKTOK-IMAGE-005", "TIKTOK-IP-002"],
+        manual_review_warning="需人工确认",
+        rules_skipped=["TIKTOK-IMAGE-005", "TIKTOK-IP-002"],
+        rules_skipped_details=[
+            {
+                "rule_id": "TIKTOK-IMAGE-005",
+                "reason": "missing_data",
+                "missing_fields": ["image.visual_analysis"],
+                "manual_fields": ["image.visual_analysis"],
+                "detail": "人工未提供",
+            },
+            {
+                "rule_id": "TIKTOK-IP-002",
+                "reason": "missing_data",
+                "missing_fields": ["product.attributes.brand"],
+                "manual_fields": ["product.attributes.brand"],
+                "detail": "人工未提供",
+            },
+        ],
+    )
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
+
+    first = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={"rule_id": "TIKTOK-IMAGE-005"},
+    )
+    assert first.status_code == 200, first.text
+    partial = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert partial.status_code == 409, partial.text
+    assert "TIKTOK-IP-002" in partial.json()["detail"]
+    assert "product.attributes.brand" in partial.json()["detail"]
+
+    # 幂等 upsert：同一 rule_id 再确认只更新原记录，GET 仍只有一条。
+    again = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={
+            "rule_id": "TIKTOK-IMAGE-005",
+            "fields": ["image.visual_analysis", "image.ocr_text"],
+            "note": "复核完成",
+        },
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["fields"] == ["image.visual_analysis", "image.ocr_text"]
+    listed = client.get(f"/api/v1/generations/{generation_id}/manual-reviews")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["note"] == "复核完成"
+
+    # 确认第二条后放行；换成 blocking skipped 仍必须 409。
+    second = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={"rule_id": "TIKTOK-IP-002"},
+    )
+    assert second.status_code == 200, second.text
+    assert client.post(f"/api/v1/generations/{generation_id}/export").status_code == 200
+
+    blocking_report = _platform_report(
+        platform_skipped=2,
+        platform_export_allowed=False,
+        manual_review_required=True,
+        manual_fields=["image.visual_analysis"],
+        manual_review_rule_ids=["TIKTOK-IMAGE-005"],
+        manual_review_warning="需人工确认",
+        rules_skipped=["TIKTOK-IMAGE-005", "TIKTOK-IMAGE-001"],
+        rules_skipped_details=[
+            report["rules_skipped_details"][0],
+            {
+                "rule_id": "TIKTOK-IMAGE-001",
+                "reason": "missing_data",
+                "missing_fields": ["image.width", "image.height"],
+                "manual_fields": [],
+                "detail": "缺少必需数据",
+            },
+        ],
+        platform_blocking_skipped=["TIKTOK-IMAGE-001"],
+    )
+    monkeypatch.setattr(
+        "app.routes.evaluate_platform_rules", lambda generation: blocking_report
+    )
+    still_blocked = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert still_blocked.status_code == 409, still_blocked.text
+    assert "TikTok 平台合规未通过" in still_blocked.json()["detail"]
+    assert "TIKTOK-IMAGE-001" in still_blocked.json()["detail"]
+
+
+def test_tiktok_manual_review_roles_and_invalid_rule(client, auth, monkeypatch) -> None:
+    """reviewer/labeler 可确认；缺失的 blocking 规则不能被人工确认绕过。"""
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    report = _platform_report(
+        platform_skipped=1,
+        platform_export_allowed=False,
+        manual_review_required=True,
+        manual_fields=["image.visual_analysis"],
+        manual_review_rule_ids=["TIKTOK-IMAGE-005"],
+        manual_review_warning="需人工确认",
+        rules_skipped=["TIKTOK-IMAGE-005", "TIKTOK-IMAGE-001"],
+        rules_skipped_details=[
+            {
+                "rule_id": "TIKTOK-IMAGE-005",
+                "reason": "missing_data",
+                "missing_fields": ["image.visual_analysis"],
+                "manual_fields": ["image.visual_analysis"],
+                "detail": "人工未提供",
+            },
+            {
+                "rule_id": "TIKTOK-IMAGE-001",
+                "reason": "missing_data",
+                "missing_fields": ["image.width"],
+                "manual_fields": [],
+                "detail": "缺少必需数据",
+            },
+        ],
+        platform_blocking_skipped=["TIKTOK-IMAGE-001"],
+    )
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
+
+    reviewer = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={"rule_id": "TIKTOK-IMAGE-005"},
+        headers=auth["reviewer"],
+    )
+    assert reviewer.status_code == 200, reviewer.text
+    labeler = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={"rule_id": "TIKTOK-IMAGE-005", "note": "labeler 确认"},
+        headers=auth["labeler"],
+    )
+    assert labeler.status_code == 200, labeler.text
+    assert labeler.json()["confirmed_by"] == "标注员"
+
+    bypass = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews",
+        json={"rule_id": "TIKTOK-IMAGE-001"},
+        headers=auth["admin"],
+    )
+    assert bypass.status_code == 409, bypass.text
+    assert "不是可人工确认" in bypass.json()["detail"]

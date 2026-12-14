@@ -23,10 +23,15 @@ import {
 } from "react";
 
 import {
+  checkCompliance,
   confirmGeneration,
+  dataFieldLabel,
+  marketRegionLabel,
   translateBatch,
+  type ComplianceResult,
   type Generation,
   type GenerationContent,
+  type Product,
 } from "@/lib/api";
 import { sizeChartText, sizeChartTitle } from "@/lib/size-chart";
 
@@ -39,6 +44,7 @@ import { sizeChartText, sizeChartTitle } from "@/lib/size-chart";
  */
 type Props = {
   generation: Generation;
+  product: Product;
   onConfirmed: () => void;
   onBlocked: (message: string) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -106,7 +112,7 @@ function translationSource(fields: ReturnType<typeof textOf>): Record<Translatab
 }
 
 const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfirmStep(
-  { generation, onConfirmed, onBlocked, onBusyChange },
+  { generation, product, onConfirmed, onBlocked, onBusyChange },
   ref,
 ) {
   const [translating, setTranslating] = useState(false);
@@ -117,6 +123,12 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     original: TranslationMap;
     current: TranslationMap;
   }>({ original: {}, current: {} });
+  // t90：文案确认页展示“引用市场 / 规则版本 / 卖家资料 / 人工复核状态”。
+  // 这里重新调用合规检查是为了取得当前 generation 的规则版本与人工确认记录；
+  // 不展示“平台通过/分数”结论，避免把第 5 步当成第二个合规页。
+  const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
+  const [complianceLoading, setComplianceLoading] = useState(false);
+  const [complianceError, setComplianceError] = useState("");
   const original = useMemo(
     () => textOf(generation.original_content ?? generation.content),
     [generation],
@@ -136,6 +148,33 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
   const changedLabels = (Object.keys(changed) as FieldKey[])
     .filter((key) => changed[key])
     .map((key) => FIELD_LABELS[key]);
+
+  useEffect(() => {
+    // 拉取当前版本的规则版本与人工复核记录；用 active 防止卸载后 setState。
+    // 先让出当前任务再 setState，避免 react-hooks/set-state-in-effect 报级联渲染。
+    let active = true;
+    Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        setComplianceLoading(true);
+        setComplianceError("");
+        return checkCompliance(generation.id);
+      })
+      .then((result) => {
+        if (result && active) setCompliance(result);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setComplianceError(err instanceof Error ? err.message : "合规信息加载失败");
+        }
+      })
+      .finally(() => {
+        if (active) setComplianceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [generation.id]);
 
   useEffect(() => {
     // 翻译是异步且可能很慢的，effect 必须用 active 标志防止“卸载后 setState”。
@@ -206,6 +245,43 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
       ? { original: translationSource(original), current: translationSource(current) }
       : translations;
   const showTranslating = generation.language !== "zh" && translating;
+  const isTikTok = generation.platform === "tiktok";
+  const marketText = marketRegionLabel(compliance?.market_region ?? product.market_region);
+  const rulesVersion = compliance?.rules_version ?? (complianceLoading ? "检查中…" : "—");
+  const multiMaterialWarning = (compliance?.platform_checks ?? []).find(
+    (check) => check.rule_id === "TIKTOK-COMPOSITION-003" && check.level === "warn",
+  );
+  // 只展示“当前目标市场/规则版本仍要求人工复核”的确认记录：
+  // 切换市场或规则重算后，manual_reviews 里可能还留着上一次检查的旧规则记录，
+  // 例如 TH 确认过 IMAGE-005，切到 US 后当前 manual_review_rule_ids 为空。
+  // 不按当前 manual_review_rule_ids 过滤，会让卖家误以为当前市场也已经人工确认。
+  const manualRuleIds = compliance?.manual_review_rule_ids ?? [];
+  const manualReviews = (compliance?.manual_reviews ?? []).filter((review) =>
+    manualRuleIds.includes(review.rule_id),
+  );
+  const manualPending = compliance?.manual_review_pending_rule_ids ?? [];
+  const sellerFields: { label: string; value: string }[] = [
+    { label: "联系人", value: product.contact_name || "未提供" },
+    { label: "电话", value: product.contact_phone || "未提供" },
+    { label: "邮箱", value: product.contact_email || "未提供" },
+    { label: "地址", value: product.contact_address || "未提供" },
+    { label: "响应时间", value: product.response_time || "未提供" },
+    { label: "原产国", value: product.origin_country || "未提供" },
+    {
+      label: "进口商品",
+      value:
+        product.imported_goods === "Yes"
+          ? "是（本地进口）"
+          : product.imported_goods === "No"
+            ? "否（本地生产）"
+            : "未提供",
+    },
+  ];
+  const confirmedAt = (value?: string | null) => {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN");
+  };
 
   useEffect(() => {
     // 翻译真实进度不可得，用“趋近 90%”的缓动进度条安抚等待；
@@ -307,6 +383,89 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
           </div>
         ) : null}
       </div>
+
+      <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
+        <h3 className="text-sm font-semibold text-[#1f2a2a]">
+          文案引用信息（目标市场 / 规则版本 / 卖家资料 / 人工复核）
+        </h3>
+        {complianceError ? (
+          <p className="mt-2 text-xs text-[#b42318]">合规信息加载失败：{complianceError}</p>
+        ) : null}
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-[#1f2a2a]">
+            目标市场：{marketText}
+          </span>
+          <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-[#1f2a2a]">
+            规则版本：{rulesVersion}
+          </span>
+          <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-[#1f2a2a]">
+            平台：{generation.platform}
+          </span>
+        </div>
+        <div className="mt-4">
+          <p className="text-xs font-medium text-[#5b6b6b]">卖家资料（随 listing / 素材包导出；缺失显示“未提供”）</p>
+          <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            {sellerFields.map((item) => (
+              <div
+                className="rounded-lg border border-[#e8efed] bg-[#f7faf9] px-3 py-2"
+                key={item.label}
+              >
+                <div className="text-[#8a9a9a]">{item.label}</div>
+                <div className="mt-0.5 break-words text-[#1f2a2a]">{item.value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        {multiMaterialWarning ? (
+          <div className="mt-4 rounded-lg border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-3 text-xs leading-5 text-[#8a5a16]">
+            <div className="font-semibold">多材质提示（TIKTOK-COMPOSITION-003）</div>
+            <p className="mt-1">{multiMaterialWarning.message}</p>
+            {multiMaterialWarning.suggestion ? (
+              <p className="mt-1">建议：{multiMaterialWarning.suggestion}</p>
+            ) : null}
+          </div>
+        ) : null}
+        {isTikTok ? (
+          <div className="mt-4 rounded-lg border border-[#e1e9e6] bg-[#f7faf9] px-4 py-3 text-xs leading-5">
+            <div className="font-semibold text-[#1f2a2a]">人工复核确认</div>
+            {compliance?.manual_review_required ? (
+              compliance.manual_review_confirmed ? (
+                <p className="mt-1 text-[#0f6b5c]">
+                  全部人工复核项已确认（{manualReviews.length} 条），可进入第 6 步导出；导出仍会附带人工复核 warning。
+                </p>
+              ) : (
+                <p className="mt-1 text-[#8a5a16]">
+                  仍有 {manualPending.length} 条人工复核规则待确认
+                  {manualPending.length > 0 ? `：${manualPending.join("、")}` : ""}。请回到第 4 步逐条确认，否则导出会被 409 拒绝。
+                </p>
+              )
+            ) : (
+              <p className="mt-1 text-[#5b6b6b]">
+                {complianceLoading ? "正在读取人工复核状态…" : "当前版本没有人工复核项，无需人工确认。"}
+              </p>
+            )}
+            {manualReviews.length > 0 ? (
+              <div className="mt-2 space-y-1">
+                {manualReviews.map((review) => (
+                  <div className="rounded border border-[#e1e9e6] bg-white px-2.5 py-2" key={review.id}>
+                    <span className="font-medium text-[#1f2a2a]">{review.rule_id}</span>
+                    <span className="ml-2 text-[#5b6b6b]">
+                      确认人：{review.confirmed_by || "—"} · 确认时间：{confirmedAt(review.confirmed_at)}
+                    </span>
+                    <div className="mt-1 text-[#5b6b6b]">
+                      确认字段：
+                      {review.fields.length > 0
+                        ? review.fields.map((field) => `${dataFieldLabel(field)}（${field}）`).join("、")
+                        : "—"}
+                      {review.note ? ` · 备注：${review.note}` : ""}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
 
       {translationPartial ? (
         <div className="rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-2.5 text-xs text-[#8a5a16]">

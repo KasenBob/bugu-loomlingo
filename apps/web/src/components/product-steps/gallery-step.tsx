@@ -21,6 +21,9 @@
  *
  * 关键设计：
  * - 门禁 generationGate：文案必须“已确认”且合规分 ≥100，否则所有生成/导出按钮禁用；
+ * - t84：TikTok 导出还要过平台硬闸门。第 6 步会为当前文案版本调一次 checkCompliance，
+ *   把 platform_blocking_skipped / manual_review_* 展示出来并禁用导出；不能只读响应头，
+ *   因为跨域响应未 expose X-Compliance-Warning / X-Manual-Review-Fields；
  * - 需要登录的下载手动 fetch 带 Authorization，再转 Blob 下载（<a href> 带不上 token）；
  * - 拖拽排序采用“乐观更新 + 失败回滚”，避免每次拖动都等网络；
  * - 第 1–5 步不再出现任何下载/导出按钮，避免“导出锁定”状态分散在流程中间。
@@ -36,6 +39,8 @@ import {
 import {
   API_BASE,
   ApiError,
+  checkCompliance,
+  dataFieldLabel,
   editModelImage,
   deleteProductImage,
   exportGeneration,
@@ -48,6 +53,7 @@ import {
   longImageUrl,
   reorderProductImages,
   uploadProductImage,
+  type ComplianceResult,
   type Generation,
   type GenerationContent,
   type Product,
@@ -266,6 +272,15 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const [longPreview, setLongPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // t84：TikTok 平台硬闸门检查结果。按 generationId 关联，避免切换文案版本时把旧结果当新结果用。
+  // result 为 null 且 error 为空表示还在检查；error 非空表示检查请求失败（同样先禁用导出，避免误以为可导出）。
+  const [platformGate, setPlatformGate] = useState<{
+    generationId: string;
+    result: ComplianceResult | null;
+    error: string;
+  } | null>(null);
+  const [platformGateLoading, setPlatformGateLoading] = useState(false);
+  const [platformCheckSeq, setPlatformCheckSeq] = useState(0);
 
   // 统一刷新：产品、图片、文案版本并发拉取。
   // 版本优先级：服务端 active_generation_id > sessionStorage 记录 > 列表第一条。
@@ -328,6 +343,38 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       if (longPreview) URL.revokeObjectURL(longPreview);
     };
   }, [longPreview]);
+
+  // t84：TikTok 的导出闸门包含平台规则，但 workflow/generation 上只带通用分；
+  // 这里在进入第 6 步或切换文案版本时按需调一次 checkCompliance（只读校验、不发图、不改库），
+  // 把阻断原因和人工复核 warning 取回来。非 TikTok 不发请求，保持原有体验。
+  useEffect(() => {
+    const active = generation;
+    if (!active || active.platform !== "tiktok") return;
+    let cancelled = false;
+    (async () => {
+      // 先让出当前任务再 setState，避免 react-hooks/set-state-in-effect 把 effect 里的同步 setState 判为级联渲染。
+      await Promise.resolve();
+      if (cancelled) return;
+      setPlatformGateLoading(true);
+      try {
+        const result = await checkCompliance(active.id);
+        if (!cancelled) setPlatformGate({ generationId: active.id, result, error: "" });
+      } catch (err) {
+        if (!cancelled) {
+          setPlatformGate({
+            generationId: active.id,
+            result: null,
+            error: err instanceof Error ? err.message : "TikTok 平台规则检查失败",
+          });
+        }
+      } finally {
+        if (!cancelled) setPlatformGateLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [generation, platformCheckSeq]);
 
   // 生成 5 张标准套图（第 6 步唯一的生成按钮）：
   // - 调用普通 image-set/generate，不再带 scene、不再生成 AI 背景；
@@ -603,12 +650,27 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     }
     setExporting(true);
     setError("");
+    setNotice("");
     try {
       const corrected = readCorrected(id);
       const content =
         corrected?.generationId === active.id ? corrected.content : undefined;
       const blob = await exportGeneration(active.id, content);
       saveBlob(blob, `bundle-${product?.sku ?? id}.zip`);
+      // 仅人工复核类 skipped 时导出是 200，但人工复核项没有被自动验证：
+      // 后端不会再抛错，前端必须自己把 warning 留在页面上（不要静默下载完就消失）。
+      const gateForActive =
+        platformGate?.generationId === active.id ? platformGate : null;
+      const warning =
+        active.platform === "tiktok" &&
+        gateForActive?.result?.manual_review_required
+          ? gateForActive.result.manual_review_warning ??
+            "人工复核项未自动验证，导出仅代表通用 8 条与平台可自动判定规则通过。"
+          : "";
+      if (warning) {
+        setNotice(`素材包已开始下载。warning：${warning}`);
+        onRefresh?.();
+      }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 401)) {
         onBlocked?.(err.message);
@@ -653,6 +715,61 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const activeReady = activeGate.ready;
   const gateMessage = activeGate.message;
 
+  // t84：TikTok 平台硬闸门派生状态（全部来自后端字段，禁止用 platform_score 推断）。
+  const isTikTok = activeGeneration?.platform === "tiktok";
+  const platformGateForActive =
+    isTikTok && platformGate?.generationId === activeGeneration?.id ? platformGate : null;
+  const platformResult = platformGateForActive?.result ?? null;
+  const platformError = platformGateForActive?.error ?? "";
+  // 刚进入页面/切换版本时 platformGate 还没回来，也算 loading，此时导出按钮应禁用而不是放行。
+  const platformCheckLoading =
+    isTikTok && (platformGateLoading || !platformGateForActive);
+  const platformFailedChecks =
+    platformResult?.platform_checks?.filter(
+      (check) => check.level === "warn" || check.level === "high",
+    ) ?? [];
+  const platformBlockingSkipped = platformResult?.platform_blocking_skipped ?? [];
+  const platformBlockingDetails = platformBlockingSkipped.map((ruleId) => ({
+    ruleId,
+    detail: platformResult?.rules_skipped_details?.find((item) => item.rule_id === ruleId),
+  }));
+  const platformManualRequired = Boolean(platformResult?.manual_review_required);
+  const platformManualFields = platformResult?.manual_fields ?? [];
+  const platformManualRuleIds = platformResult?.manual_review_rule_ids ?? [];
+  const platformPendingRuleIds = platformResult?.manual_review_pending_rule_ids ?? [];
+  const platformManualConfirmed = platformResult?.manual_review_confirmed === true;
+  const platformManualReviews = platformResult?.manual_reviews ?? [];
+  // t89：manual-only skipped 不再算“平台未通过”。纯人工复核 pending 时
+  // platform_export_allowed 仍为 true，但 export_allowed=false、导出会 409；
+  // 前端要把“平台自动规则通过”与“人工确认未完成”分开提示，按钮文案也要不同。
+  const platformManualPending =
+    isTikTok &&
+    Boolean(platformResult) &&
+    platformManualRuleIds.length > 0 &&
+    !platformManualConfirmed &&
+    !platformResult?.platform_error &&
+    !platformResult?.platform_fallback &&
+    platformBlockingSkipped.length === 0 &&
+    platformFailedChecks.length === 0;
+  const platformBlocked =
+    isTikTok &&
+    Boolean(platformResult) &&
+    (Boolean(platformResult?.platform_error) ||
+      Boolean(platformResult?.platform_fallback) ||
+      platformBlockingSkipped.length > 0 ||
+      platformFailedChecks.length > 0 ||
+      (platformResult?.platform_export_allowed === false && !platformManualPending));
+  const platformManualWarning =
+    platformResult?.manual_review_warning ??
+    (platformManualRequired
+      ? "人工复核项未自动验证，导出仅代表通用 8 条与平台可自动判定规则通过。"
+      : "");
+  // 导出总闸门：通用（已确认 + 100 分）+ TikTok 平台检查通过且没有阻断项。
+  // 注意：生成长图/套图仍只看 activeReady，不受平台规则影响，避免把“导出闸门”扩大成全页锁死。
+  const platformExportReady =
+    !isTikTok ||
+    (!platformCheckLoading && !platformError && !platformBlocked && !platformManualPending);
+
   return (
     <div className="text-[#1f2a2a]">
       <section className="mx-auto max-w-6xl px-6 py-10">
@@ -671,17 +788,41 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               </button>
               <button
                 className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0b554a] disabled:opacity-60"
-                disabled={!activeGeneration || exporting || !activeReady}
+                disabled={
+                  !activeGeneration ||
+                  exporting ||
+                  !activeReady ||
+                  !platformExportReady ||
+                  platformManualPending
+                }
                 onClick={downloadBundle}
+                title={
+                  isTikTok && platformBlocked
+                    ? "TikTok 平台规则未通过，导出会被 409 拒绝，请查看页面上的阻断原因"
+                    : isTikTok && platformManualPending
+                      ? "人工复核项尚未确认，导出会被 409 拒绝，请回到第 4 步完成确认"
+                      : isTikTok && (platformCheckLoading || platformError)
+                        ? "正在核对 TikTok 平台规则"
+                        : undefined
+                }
                 type="button"
               >
-                {exporting ? "打包中…" : "下载素材包"}
+                {exporting
+                  ? "打包中…"
+                  : isTikTok && platformBlocked
+                    ? "平台未通过，无法导出"
+                    : isTikTok && platformManualPending
+                      ? "待人工确认，无法导出"
+                      : isTikTok && (platformCheckLoading || platformError)
+                        ? "平台规则核对中…"
+                        : "下载素材包"}
               </button>
             </>
           }
           garmentType={product.garment_type ?? "bra"}
           sku={product.sku}
           status={product.status}
+          marketRegion={product.market_region}
           title={product.title}
         />
 
@@ -707,6 +848,141 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         {!activeReady && !error ? (
           <div className="mb-4 rounded-lg border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-3 text-sm text-[#8a5a16]">
             {gateMessage}
+          </div>
+        ) : null}
+        {/* t84：以下三块只在 TikTok 显示，解释“为什么现在不能导出/为什么可导出但要人工复核”。 */}
+        {isTikTok && platformCheckLoading ? (
+          <div className="mb-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-4 py-3 text-sm text-[#5b6b6b]">
+            正在核对 TikTok 平台规则（导出闸门）…
+          </div>
+        ) : null}
+        {isTikTok && platformError ? (
+          <div className="mb-4 rounded-lg border border-[#f1c7c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#b42318]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>TikTok 平台规则检查失败：{platformError}。请重新检查后再导出。</span>
+              <button
+                className="rounded-lg border border-[#f1c7c2] bg-white px-3 py-1.5 text-xs font-medium text-[#b42318] hover:bg-[#fbeae6]"
+                onClick={() => setPlatformCheckSeq((seq) => seq + 1)}
+                type="button"
+              >
+                重新检查平台规则
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {isTikTok && platformBlocked && platformResult ? (
+          <div className="mb-4 rounded-lg border border-[#f1c7c2] bg-[#fdf2f0] px-4 py-3 text-sm text-[#b42318]">
+            <div className="font-semibold">
+              TikTok 平台规则未通过，导出会被 409 拒绝（不是网络错误，是后端导出闸门）
+            </div>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5">
+              {platformResult.platform_error ? (
+                <li>{platformResult.platform_error}</li>
+              ) : null}
+              {platformResult.platform_fallback ? (
+                <li>TikTok 平台规则数据未加载，无法完成平台合规检查（platform_fallback=true）。</li>
+              ) : null}
+              {platformFailedChecks.map((check) => (
+                <li key={check.rule_id}>
+                  <b>{check.rule_id}</b>（{check.level}）：{check.message}
+                </li>
+              ))}
+              {platformBlockingDetails.map(({ ruleId, detail }) => (
+                <li key={ruleId}>
+                  <b>{ruleId}</b>（blocking skipped）：
+                  {detail?.missing_fields?.length
+                    ? `缺少数据 ${detail.missing_fields
+                        .map(
+                          (field) =>
+                            `${detail.missing_field_labels?.[field] ?? dataFieldLabel(field)}（${field}）`,
+                        )
+                        .join("、")}`
+                    : "未列出缺失字段（见第 4 步平台规则明细）"}
+                  {detail?.detail ? `；${detail.detail}` : ""}
+                </li>
+              ))}
+              {platformFailedChecks.length === 0 &&
+              platformBlockingSkipped.length === 0 &&
+              !platformResult.platform_fallback ? (
+                <li>平台规则未通过（platform_export_allowed=false），请回到第 4 步查看明细。</li>
+              ) : null}
+            </ul>
+            <div className="mt-2 text-xs">
+              解决方式：回到第 4 步按提示补齐数据或修正平台规则；仅“人工复核”类不会阻断导出。
+            </div>
+          </div>
+        ) : null}
+        {isTikTok && platformManualPending && !platformBlocked ? (
+          <div className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf6e9] px-4 py-3 text-sm text-[#8a5a0a]">
+            <div className="font-semibold">
+              人工复核待确认：平台自动规则已通过，但人工复核项尚未确认，导出会被 409 拒绝
+            </div>
+            <div className="mt-1 text-xs leading-5">
+              待确认规则：{platformPendingRuleIds.length > 0 ? platformPendingRuleIds.join("、") : "—"}
+            </div>
+            {platformManualFields.length > 0 ? (
+              <div className="mt-1 text-xs leading-5">
+                需人工确认字段：
+                {platformManualFields
+                  .map((field) => `${dataFieldLabel(field)}（${field}）`)
+                  .join("、")}
+              </div>
+            ) : null}
+            <div className="mt-1 text-xs leading-5">
+              请回到第 4 步“人工复核确认”逐条勾选并保存；确认后按钮会变为可导出，导出仍会附带人工复核 warning。
+            </div>
+          </div>
+        ) : null}
+        {isTikTok && !platformBlocked && platformManualRequired && platformResult ? (
+          <div className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf6e9] px-4 py-3 text-sm text-[#8a5a0a]">
+            <div className="font-semibold">
+              人工复核 warning（不阻断导出，但人工复核项未被自动验证）
+            </div>
+            <p className="mt-1 text-xs leading-5">{platformManualWarning}</p>
+            {platformManualFields.length > 0 ? (
+              <div className="mt-2 text-xs">
+                <span className="font-medium">manual_fields：</span>
+                <span className="flex flex-wrap gap-1">
+                  {platformManualFields.map((field) => (
+                    <span
+                      className="inline-flex items-center gap-1 rounded border border-[#efd3a3] bg-white px-1.5 py-0.5 text-[10px]"
+                      key={field}
+                      title={field}
+                    >
+                      {dataFieldLabel(field)}
+                      <span className="text-[#9a6512]">（{field}）</span>
+                    </span>
+                  ))}
+                </span>
+              </div>
+            ) : null}
+            {platformManualRuleIds.length > 0 ? (
+              <div className="mt-2 text-xs">
+                <span className="font-medium">manual_review_rule_ids：</span>
+                <span className="break-all">{platformManualRuleIds.join("、")}</span>
+              </div>
+            ) : null}
+            <div className="mt-2 text-xs">
+              {platformManualConfirmed ? (
+                <span className="text-[#0f6b5c]">
+                  人工复核已确认（{platformManualReviews.length} 条），可导出。
+                  {platformManualReviews.map((review) => (
+                    <span className="mt-1 block text-[#5b6b6b]" key={review.id}>
+                      {review.rule_id}：确认人 {review.confirmed_by || "—"} · 确认时间{" "}
+                      {review.confirmed_at
+                        ? new Date(review.confirmed_at).toLocaleString("zh-CN")
+                        : "—"}
+                      {review.note ? ` · 备注：${review.note}` : ""}
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                <span className="text-[#8a5a16]">
+                  尚未确认：{platformPendingRuleIds.length > 0 ? platformPendingRuleIds.join("、") : "请回到第 4 步确认"}
+                  （导出会被 409 拒绝）。
+                </span>
+              )}
+            </div>
           </div>
         ) : null}
         {error ? (

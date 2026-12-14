@@ -1,0 +1,290 @@
+"use client";
+
+/**
+ * 第 4 步「人工复核确认」面板（t89 接口 / t90 前端）
+ *
+ * 位置：compliance-step.tsx 的 TikTok 导出闸门区域内。
+ * 输入：generationId（当前文案版本 id）、compliance（最近一次合规检查结果）、
+ *       onRefreshed(next)（确认成功并重新检查后回写父组件）。
+ * 输出：调用 createManualReview 提交 rule_id/fields/note，然后重新 checkCompliance；
+ *       父组件用新结果刷新 export_allowed 与人工确认记录。
+ * 依赖：lib/api 的 createManualReview / checkCompliance / ManualReview 类型；
+ *       components/auth-provider 的 useAuth 判断角色（仅 admin/labeler/reviewer 可确认）。
+ * 阅读顺序：可确认规则推导 → 确认函数 → 每行规则 UI（勾选 + 备注 + 确认人/时间）。
+ *
+ * 为什么这样写：
+ * - 后端规定只有 manual-only skipped 的规则可以确认；缺数据（blocking）提交会被 409，
+ *   前端只列出 manual_review_rule_ids 中的规则，不要给用户“点一下就能绕过”的错觉。
+ * - 人工确认不会把规则变成“通过”，也不改合规分；它只是允许导出并附带 warning。
+ * - 确认动作以**服务端返回**为准：POST 成功后必须重新跑 checkCompliance 拿最新
+ *   manual_review_confirmed / pending_rule_ids，不能前端自己把 pending 清掉。
+ * 学生容易踩的坑：
+ * - 勾选框是用户“声明已人工核对”，不勾时确认按钮必须禁用；
+ * - 重复确认是幂等 upsert，允许改备注后再次确认；
+ * - 403 表示当前角色无权限，409 表示规则不是 manual-only / 缺少字段，要原样展示中文错误。
+ */
+
+import { useState } from "react";
+
+import { useAuth } from "@/components/auth-provider";
+import {
+  checkCompliance,
+  createManualReview,
+  dataFieldLabel,
+  type ComplianceResult,
+  type ManualReview,
+} from "@/lib/api";
+
+type SkippedDetail = NonNullable<
+  ComplianceResult["rules_skipped_details"]
+>[number];
+
+// 后端 t89 只允许确认 rule_id 出现在 manual_review_rule_ids 且 reason=missing_data、
+// 所有 missing_fields 都属于 manual_fields 的规则（即“仅人工复核类 skipped”）。
+function isManualOnlyRule(
+  detail: SkippedDetail,
+  manualFieldSet: Set<string>,
+): boolean {
+  if (detail.reason !== "missing_data") return false;
+  const fields = detail.missing_fields ?? [];
+  return fields.length > 0 && fields.every((field) => manualFieldSet.has(field));
+}
+
+function latestReview(
+  reviews: ManualReview[] | undefined,
+  ruleId: string,
+): ManualReview | null {
+  const matched = (reviews ?? []).filter((item) => item.rule_id === ruleId);
+  return matched.length > 0 ? matched[matched.length - 1] : null;
+}
+
+export function ManualReviewPanel({
+  generationId,
+  compliance,
+  onRefreshed,
+}: {
+  generationId: string;
+  compliance: ComplianceResult;
+  onRefreshed: (next: ComplianceResult) => void;
+}) {
+  const { user } = useAuth();
+  const canConfirm =
+    !!user && ["admin", "labeler", "reviewer"].includes(user.role);
+
+  // 行内表单状态按 rule_id 保存；checkbox 只控制对应行按钮是否可点。
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [savingRule, setSavingRule] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const manualFieldSet = new Set(compliance.manual_fields ?? []);
+  const manualRuleIds = compliance.manual_review_rule_ids ?? [];
+  const pendingIds = compliance.manual_review_pending_rule_ids ?? [];
+  const skippedDetails = compliance.rules_skipped_details ?? [];
+  // flatMap 直接过滤掉“manual_rule_ids 有、但 rules_skipped_details 没给出明细”的规则，
+  // 同时让 TypeScript 把 detail 收窄为非 undefined，避免渲染/提交处反复判空。
+  const ruleDetails = manualRuleIds.flatMap((ruleId) => {
+    const detail = skippedDetails.find((item) => item.rule_id === ruleId);
+    if (!detail || !isManualOnlyRule(detail, manualFieldSet)) return [];
+    return [{ ruleId, detail }];
+  });
+  const pendingSet = new Set(pendingIds);
+  const allConfirmed =
+    compliance.manual_review_confirmed === true && pendingIds.length === 0;
+
+  async function confirmRule(ruleId: string, detail: SkippedDetail) {
+    if (!canConfirm || savingRule) return;
+    if (!checked[ruleId]) return;
+    setSavingRule(ruleId);
+    setError(null);
+    try {
+      await createManualReview(generationId, {
+        rule_id: ruleId,
+        fields: detail.missing_fields ?? [],
+        note: notes[ruleId]?.trim() || undefined,
+      });
+      // 以服务端重算结果为准：确认完成状态、剩余 pending、导出闸门都可能变化。
+      const fresh = await checkCompliance(generationId);
+      onRefreshed(fresh);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "人工确认提交失败，请稍后重试。",
+      );
+    } finally {
+      setSavingRule(null);
+    }
+  }
+
+  if (manualRuleIds.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e1e9e6] bg-white p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">人工复核确认（t89）</h2>
+          <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+            仅“手动录入类”skipped 可逐条确认：确认后只代表人工已核对、允许导出并附带 warning，
+            不代表规则自动通过，也不改变合规分。缺数据/未实现类 skipped 不能在这里确认。
+          </p>
+        </div>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-semibold ${
+            allConfirmed
+              ? "bg-[#0f6b5c] text-white"
+              : "bg-[#c8912f] text-white"
+          }`}
+        >
+          {allConfirmed
+            ? "人工复核已全部确认"
+            : `待确认 ${pendingIds.length || manualRuleIds.length} 项`}
+        </span>
+      </div>
+
+      {allConfirmed ? (
+        <p className="mt-3 rounded-lg border border-[#cfe0da] bg-[#f4faf7] px-3 py-2 text-[10px] leading-5 text-[#0f6b5c]">
+          全部人工复核项已确认，导出闸门放行并附带 warning；确认人/时间见下表。
+        </p>
+      ) : (
+        <p className="mt-3 rounded-lg border border-[#efd3a3] bg-[#fffaf1] px-3 py-2 text-[10px] leading-5 text-[#8a5a0a]">
+          还有人工复核项未确认：导出仍会被后端 409 拒绝；请逐条勾选“已人工核对”并保存确认。
+          {pendingIds.length > 0 ? `（待确认：${pendingIds.join("、")}）` : ""}
+        </p>
+      )}
+
+      {error ? (
+        <p className="mt-3 rounded-lg border border-[#ecc5bd] bg-[#fbeae6] px-3 py-2 text-xs text-[#7a2a1e]">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mt-3 space-y-2">
+        {ruleDetails.map(({ ruleId, detail }) => {
+          const review = latestReview(compliance.manual_reviews, ruleId);
+          const confirmed = Boolean(review) && !pendingSet.has(ruleId);
+          const missingFields = detail.missing_fields ?? [];
+          const disabled = !canConfirm || savingRule !== null || confirmed;
+          return (
+            <div
+              className={`rounded-xl border px-3 py-2.5 ${
+                confirmed
+                  ? "border-[#cfe0da] bg-[#f4faf7]"
+                  : "border-[#efd3a3] bg-[#fffaf1]"
+              }`}
+              key={ruleId}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold">{ruleId}</span>
+                  <span className="rounded-full border border-[#e6c27a] bg-white px-1.5 py-0.5 text-[9px] text-[#8a5a0a]">
+                    manual-only skipped
+                  </span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                      confirmed
+                        ? "bg-[#0f6b5c] text-white"
+                        : "bg-[#c8912f] text-white"
+                    }`}
+                  >
+                    {confirmed ? "已确认" : "待确认"}
+                  </span>
+                </div>
+                {review?.confirmed_at ? (
+                  <span className="text-[9px] text-[#5b6b6b]">
+                    确认人：{review.confirmed_by} ·{" "}
+                    {new Date(review.confirmed_at).toLocaleString("zh-CN")}
+                  </span>
+                ) : null}
+              </div>
+
+              <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                缺失字段（人工未提供）：
+                {missingFields.length > 0
+                  ? missingFields
+                      .map(
+                        (field) =>
+                          `${detail.missing_field_labels?.[field] ?? dataFieldLabel(field)}（${field}）`,
+                      )
+                      .join("、")
+                  : "未列出"}
+              </p>
+              {detail.detail ? (
+                <p className="mt-0.5 text-[10px] leading-5 text-[#8a9a9a]">
+                  {detail.detail}
+                </p>
+              ) : null}
+              {review ? (
+                <p className="mt-1 text-[10px] leading-5 text-[#0f6b5c]">
+                  已确认字段：
+                  {review.fields
+                    .map((field) => `${dataFieldLabel(field)}（${field}）`)
+                    .join("、") || "—"}
+                  {review.note ? ` · 备注：${review.note}` : ""}
+                </p>
+              ) : null}
+
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1 text-[10px] text-[#5b6b6b]">
+                  <input
+                    checked={Boolean(checked[ruleId])}
+                    disabled={disabled}
+                    onChange={(event) =>
+                      setChecked((current) => ({
+                        ...current,
+                        [ruleId]: event.target.checked,
+                      }))
+                    }
+                    type="checkbox"
+                  />
+                  我已人工核对上述字段
+                </label>
+                <input
+                  aria-label={`${ruleId} 人工确认备注`}
+                  className="min-w-[180px] flex-1 rounded-md border border-[#d9e2e0] bg-white px-2 py-1 text-[10px] text-[#1f2a2a] outline-none focus:border-[#0f6b5c] disabled:bg-[#f7faf9]"
+                  disabled={disabled}
+                  maxLength={500}
+                  onChange={(event) =>
+                    setNotes((current) => ({
+                      ...current,
+                      [ruleId]: event.target.value,
+                    }))
+                  }
+                  placeholder="备注（可选），如“已核对卖家提供的联系方式”"
+                  value={notes[ruleId] ?? ""}
+                />
+                <button
+                  className="rounded-md bg-[#0f6b5c] px-2.5 py-1 text-[10px] font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:bg-[#9fb8b1]"
+                  disabled={
+                    disabled ||
+                    !checked[ruleId] ||
+                    savingRule === ruleId
+                  }
+                  onClick={() => void confirmRule(ruleId, detail)}
+                  type="button"
+                >
+                  {confirmed
+                    ? "已确认"
+                    : savingRule === ruleId
+                      ? "提交中…"
+                      : "保存人工确认"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+        {ruleDetails.length === 0 ? (
+          <p className="text-[10px] text-[#8a9a9a]">
+            当前没有可确认的 manual-only skipped 明细（可能被缺数据/阻断项覆盖）。
+          </p>
+        ) : null}
+      </div>
+
+      {!canConfirm ? (
+        <p className="mt-2 text-[10px] text-[#8a9a9a]">
+          当前账号角色只读，仅管理员/标注员/评审员可以保存人工确认。
+        </p>
+      ) : null}
+    </section>
+  );
+}

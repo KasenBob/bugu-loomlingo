@@ -29,6 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field
 # 品类枚举：文胸是历史默认值，女裤/男裤是新增分支。写成 Literal 让 FastAPI
 # 在进入业务前就把非法值变成 422，也作为前后端契约。
 GarmentType = Literal["bra", "women_panty", "men_panty"]
+# 目标市场：GLOBAL=待选（保留全量 advisory 规则）；具体国家只跑该国规则。
+MarketRegion = Literal["GLOBAL", "ID", "TH", "MY", "VN", "PH", "US"]
 
 
 class HealthResponse(BaseModel):
@@ -59,6 +61,61 @@ class ProductCreate(BaseModel):
     image_url: str | None = Field(default=None, max_length=500)
     # 不传时按文胸处理，老前端/老脚本无需改动。
     garment_type: GarmentType = "bra"
+    # 目标市场不传=待选 GLOBAL；平台规则仍会检查，但不会按某国过滤。
+    market_region: MarketRegion = "GLOBAL"
+    brand: str | None = Field(default=None, max_length=128)
+    brand_authorized: bool | None = None
+    brand_authorization_document: str | None = Field(default=None, max_length=500)
+    price: float | None = None
+    sale_price: float | None = None
+    shipping_fee: float | None = None
+    tax: float | None = None
+    currency: str | None = Field(default=None, max_length=8)
+    certifications: list[Any] | dict[str, Any] | None = None
+    ocr_text: str | None = None
+    visual_analysis: dict[str, Any] | None = None
+    # t88 卖家资料 / 原产地 / 价格与活动；空值由前端显示“未提供”。
+    contact_name: str | None = Field(default=None, max_length=128)
+    contact_phone: str | None = Field(default=None, max_length=64)
+    contact_email: str | None = Field(default=None, max_length=254)
+    contact_address: str | None = Field(default=None, max_length=500)
+    response_time: str | None = Field(default=None, max_length=64)
+    origin_country: str | None = Field(default=None, max_length=64)
+    imported_goods: Literal["Yes", "No"] | None = None
+    price_history: list[dict[str, Any]] | None = None
+    market_reference_price: float | None = None
+    activity_record: dict[str, Any] | None = None
+
+
+class ProductUpdate(BaseModel):
+    """卖家资料 / 价格 / 市场的局部更新（PATCH /products/{id}）。
+
+    所有字段可选，只更新请求里出现的字段；显式传 null 表示清空为“未提供”。
+    进口商字段只接受 Yes/No，和 ORIGIN-002 的 allowed_values 保持一致。
+    """
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    market_region: MarketRegion | None = None
+    brand: str | None = Field(default=None, max_length=128)
+    brand_authorized: bool | None = None
+    brand_authorization_document: str | None = Field(default=None, max_length=500)
+    price: float | None = None
+    sale_price: float | None = None
+    shipping_fee: float | None = None
+    tax: float | None = None
+    currency: str | None = Field(default=None, max_length=8)
+    certifications: list[Any] | dict[str, Any] | None = None
+    ocr_text: str | None = None
+    visual_analysis: dict[str, Any] | None = None
+    contact_name: str | None = Field(default=None, max_length=128)
+    contact_phone: str | None = Field(default=None, max_length=64)
+    contact_email: str | None = Field(default=None, max_length=254)
+    contact_address: str | None = Field(default=None, max_length=500)
+    response_time: str | None = Field(default=None, max_length=64)
+    origin_country: str | None = Field(default=None, max_length=64)
+    imported_goods: Literal["Yes", "No"] | None = None
+    price_history: list[dict[str, Any]] | None = None
+    market_reference_price: float | None = None
+    activity_record: dict[str, Any] | None = None
 
 
 class ProductOut(BaseModel):
@@ -77,6 +134,30 @@ class ProductOut(BaseModel):
     attributes: dict[str, Any]
     # 老库行在 ORM 层可能还是 None，响应统一按 bra 兜底。
     garment_type: GarmentType = "bra"
+    # 地区/平台数据字段：旧库补列后已有行默认 GLOBAL；其余缺省为空，
+    # 表示“未采集”，对应规则会进 skipped 而不是伪造 pass。
+    market_region: MarketRegion = "GLOBAL"
+    brand: str | None = None
+    brand_authorized: bool | None = None
+    brand_authorization_document: str | None = None
+    price: float | None = None
+    sale_price: float | None = None
+    shipping_fee: float | None = None
+    tax: float | None = None
+    currency: str | None = None
+    certifications: list[Any] | dict[str, Any] | None = None
+    ocr_text: str | None = None
+    visual_analysis: dict[str, Any] | None = None
+    contact_name: str | None = None
+    contact_phone: str | None = None
+    contact_email: str | None = None
+    contact_address: str | None = None
+    response_time: str | None = None
+    origin_country: str | None = None
+    imported_goods: Literal["Yes", "No"] | None = None
+    price_history: list[dict[str, Any]] | None = None
+    market_reference_price: float | None = None
+    activity_record: dict[str, Any] | None = None
     owner_id: str | None = None
     active_generation_id: str | None = None
     created_at: datetime
@@ -128,6 +209,11 @@ class ProductImageOut(BaseModel):
     kind: str
     source: str
     sort_order: int
+    width_px: int | None = None
+    height_px: int | None = None
+    width: int | None = None
+    height: int | None = None
+    video_meta: dict[str, Any] | None = None
     created_at: datetime
 
 
@@ -208,6 +294,24 @@ class ComplianceCheck(BaseModel):
     message: str
     suggestion: str
     location: str
+
+
+class PlatformComplianceCheck(ComplianceCheck):
+    """TikTok 平台规则检查项：在通用检查 6 字段上增加可追溯来源。
+
+    单独建模而不是给 ComplianceCheck 加可选字段，是为了让通用 8 条
+    保持原来的 JSON 形状（老客户端/历史断言不会突然多出 null 字段）。
+    """
+    platform: str
+    source_url: str = ""
+    source_title: str = ""
+    effective_date: str = ""
+    confidence: str = ""
+    # t76：地区不适用 / 缺数据跳过的显式标记。level 仍保持 pass/warn/high
+    # 兼容旧前端；看到 skipped=true 时前端应显示“未自动判定，需人工复核”。
+    applicable: bool = True
+    skipped: bool = False
+    missing_fields: list[str] = Field(default_factory=list)
 
 
 class ComplianceFixSuggestionRequest(BaseModel):
@@ -343,10 +447,42 @@ class ImageOrderUpdate(BaseModel):
     image_ids: list[str]
 
 
+class ManualReviewCreate(BaseModel):
+    """人工确认一条 manual-only skipped 规则。
+
+    rule_id 必须属于当前平台的 manual_review_rule_ids；fields 不传时由后端
+    填入该规则缺失的 data_id。status 先只允许 confirmed，留给未来 pending 扩展。
+    """
+
+    rule_id: str = Field(min_length=1, max_length=128)
+    fields: list[str] | None = None
+    note: str | None = Field(default=None, max_length=1000)
+    status: Literal["confirmed"] = "confirmed"
+
+
+class ManualReviewOut(BaseModel):
+    """人工复核记录响应；confirmed_by 是当时显示名快照，id 是账号主键。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    generation_id: str
+    rule_id: str
+    fields: list[str] = Field(default_factory=list)
+    note: str | None = None
+    confirmed_by: str
+    confirmed_by_id: str | None = None
+    confirmed_at: datetime | None = None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class ComplianceOut(BaseModel):
     """合规检查响应。
 
-    score 是导出分（0–100），export_allowed 等价于 score==100；
+    score 是导出分（0–100）；TikTok 下 export_allowed 还要求平台规则无
+    warn/high 且没有“缺数据/未实现”类 skipped（仅人工复核 skipped 可放行并带 warning）；
     counts 按 high/warn/pass 统计，前端据此显示红黄绿；
     rules_version 记录规则集版本，便于解释“为什么上次能过这次不能”。
     """
@@ -357,6 +493,38 @@ class ComplianceOut(BaseModel):
     checks: list[ComplianceCheck]
     rules_version: str
     checked_at: datetime
+    # --- 平台规则元数据：checks 仍是通用 8 条，platform_checks 单独放 TikTok
+    # 平台规则；score/export_allowed 保持原有通用规则语义，方便老客户端兼容。---
+    platform: str = "generic"
+    engine_version: str | None = None
+    platform_fallback: bool = True
+    rule_sources: list[dict[str, Any]] = Field(default_factory=list)
+    rules_applied: list[str] = Field(default_factory=list)
+    rules_skipped: list[str] = Field(default_factory=list)
+    # skipped 的结构化原因：缺哪些 data_id / 是否地区不适用；前端用它解释“为什么没判”。
+    rules_skipped_details: list[dict[str, Any]] = Field(default_factory=list)
+    rules_not_applicable: list[str] = Field(default_factory=list)
+    market_region: str = "GLOBAL"
+    # t88：TikTok 未选市场时这里是中文错误，export_allowed=false；
+    # GLOBAL 不再按全量规则误判。非 TikTok 为 null/false。
+    platform_error: str | None = None
+    market_region_required: bool = False
+    platform_checks: list[PlatformComplianceCheck] = Field(default_factory=list)
+    platform_score: int | None = None
+    platform_export_allowed: bool | None = None
+    # --- t84 硬闸门：TikTok 的 export_allowed 同时要求通用 8 条与平台规则
+    # 通过；仅“人工复核”类 skipped 放行并在响应/导出 manifest 带 warning。---
+    platform_skipped: int = 0
+    manual_review_required: bool = False
+    manual_fields: list[str] = Field(default_factory=list)
+    manual_review_rule_ids: list[str] = Field(default_factory=list)
+    manual_review_warning: str | None = None
+    # t89：人工确认记录与“是否全部确认”。没有 manual-only skipped 时视为已确认，
+    # 不影响非 TikTok / 无人工项的导出行为。
+    manual_reviews: list[dict[str, Any]] = Field(default_factory=list)
+    manual_review_confirmed: bool = True
+    manual_review_pending_rule_ids: list[str] = Field(default_factory=list)
+    platform_blocking_skipped: list[str] = Field(default_factory=list)
 
 
 # ==================== 标注 / 复核 ====================

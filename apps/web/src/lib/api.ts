@@ -112,6 +112,112 @@ export function garmentLabel(value?: GarmentType | string | null): string {
 }
 
 /**
+ * 目标市场（TikTok Shop 地区矩阵的 6 个市场 + 旧数据的 GLOBAL 待选）。
+ * 新建样衣时选择具体市场；GLOBAL 只用于兼容旧样衣——平台规则仍会检查，
+ * 但不按地区过滤（见后端 _not_applicable）。
+ */
+export type MarketRegion = "GLOBAL" | "ID" | "TH" | "MY" | "VN" | "PH" | "US";
+
+/** 新建表单里的目标市场选项与默认币种（币种只作自动填充，用户仍可手动改）。 */
+export const MARKET_REGION_OPTIONS: {
+  value: MarketRegion;
+  label: string;
+  currency: string;
+}[] = [
+  { value: "ID", label: "印尼（ID）", currency: "IDR" },
+  { value: "TH", label: "泰国（TH）", currency: "THB" },
+  { value: "MY", label: "马来西亚（MY）", currency: "MYR" },
+  { value: "VN", label: "越南（VN）", currency: "VND" },
+  { value: "PH", label: "菲律宾（PH）", currency: "PHP" },
+  { value: "US", label: "美国（US）", currency: "USD" },
+];
+
+/** 市场代码 → 中文展示；未知代码原样返回，避免新市场直接显示为空。 */
+export function marketRegionLabel(region?: string | null): string {
+  switch ((region ?? "GLOBAL").toUpperCase()) {
+    case "ID":
+      return "印尼 ID";
+    case "TH":
+      return "泰国 TH";
+    case "MY":
+      return "马来西亚 MY";
+    case "VN":
+      return "越南 VN";
+    case "PH":
+      return "菲律宾 PH";
+    case "US":
+      return "美国 US";
+    default:
+      return region && region.toUpperCase() !== "GLOBAL" ? region : "待选市场";
+  }
+}
+
+/** 市场默认币种；不在列表里的 GLOBAL 留空，让用户自己填。 */
+export function defaultCurrencyForRegion(region: MarketRegion): string {
+  return MARKET_REGION_OPTIONS.find((item) => item.value === region)?.currency ?? "";
+}
+
+/**
+ * t76 平台规则的 data_id → 中文名，用于把 skipped 原因里的“缺哪些字段”
+ * 翻译成运营看得懂的话（例如 pricing.list_price → 标价）。
+ * 未收录的新 data_id 会原样显示，提醒开发者补映射。
+ */
+export const DATA_FIELD_LABELS: Record<string, string> = {
+  "content.title": "标题",
+  "content.description": "描述",
+  "content.bullets": "卖点",
+  "content.keywords": "关键词",
+  "content.fabric": "面料成分",
+  "content.care": "洗护说明",
+  "content.size_chart": "尺码表",
+  "product.garment_type": "品类",
+  "product.attributes": "商品属性",
+  "product.attributes.material": "材质",
+  "product.attributes.origin_country": "原产地",
+  "product.attributes.imported_goods": "进口信息",
+  "product.origin_country": "原产国",
+  "product.imported_goods": "进口商品（Yes/No）",
+  "skus.sizes": "SKU 尺码",
+  "image.list": "图片列表",
+  "image.width": "图片宽度",
+  "image.height": "图片高度",
+  "image.ocr_text": "图片文字（OCR）",
+  "image.visual_analysis": "图片视觉分析",
+  "video.list": "视频列表",
+  "video.count": "视频数量",
+  "video.size_bytes": "视频大小",
+  "video.visual_analysis": "视频视觉分析",
+  "pricing.currency": "币种",
+  "pricing.list_price": "标价",
+  "pricing.sale_price": "促销价",
+  "pricing.shipping_fee": "运费",
+  "pricing.tax": "税费",
+  "pricing.historical_price": "历史价",
+  "pricing.activity_record": "促销活动记录",
+  "pricing.market_reference": "市场参考价",
+  certifications: "认证/资质",
+  qualifications: "资质文件",
+  test_reports: "检测报告",
+  award_documents: "获奖/荣誉文件",
+  authorization_documents: "品牌授权文件",
+  "brand.name": "品牌名称",
+  "brand.authorized": "品牌授权状态",
+  "brand.authorization_document": "品牌授权文件",
+  "store.name": "店铺名称",
+  "store.contact_links": "店铺联系方式",
+  "store.contact_name": "卖家联系人",
+  "store.contact_phone": "卖家联系电话",
+  "store.contact_email": "卖家联系邮箱",
+  "store.contact_address": "卖家联系地址",
+  "store.response_time": "回复时效",
+};
+
+/** 把 data_id 数组翻译成中文标签；用于 skipped 明细与检查项提示。 */
+export function dataFieldLabel(dataId: string): string {
+  return DATA_FIELD_LABELS[dataId] ?? dataId;
+}
+
+/**
  * AI 模特取景形态：文胸看上半身，女裤/男裤看下半身腰胯/腿部。
  * 男裤独立成 lower_body_men：后端已按 men_panty 出男模三角度，
  * 文案与角标都和女裤分开，避免把“女模”提示套到男裤。
@@ -154,6 +260,31 @@ export type Product = {
   attributes: Recognition | Record<string, never>;
   /** 品类；老数据/老响应没有该字段时页面按 bra 兜底。 */
   garment_type?: GarmentType;
+  /** 目标市场；旧数据缺省时按 GLOBAL（待选）展示。 */
+  market_region?: MarketRegion | string;
+  /** t76 平台数据源字段：缺省/空值表示“未提供”，合规会把它算进 skipped。 */
+  brand?: string | null;
+  brand_authorized?: boolean | null;
+  brand_authorization_document?: string | null;
+  price?: number | null;
+  sale_price?: number | null;
+  shipping_fee?: number | null;
+  tax?: number | null;
+  currency?: string | null;
+  certifications?: unknown;
+  ocr_text?: string | null;
+  visual_analysis?: Record<string, unknown> | null;
+  /** t88 卖家资料 / 原产地 / 价格与活动：null 或空表示“未提供”，合规会按 skipped 展示。 */
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  contact_email?: string | null;
+  contact_address?: string | null;
+  response_time?: string | null;
+  origin_country?: string | null;
+  imported_goods?: "Yes" | "No" | null;
+  price_history?: { date: string; price: number }[] | null;
+  market_reference_price?: number | null;
+  activity_record?: Record<string, unknown> | null;
   active_generation_id?: string | null;
   created_at: string;
 };
@@ -338,6 +469,32 @@ export function createProduct(input: {
   image_url: string;
   /** 不传时后端按 bra 处理；女裤/男裤必须显式传 women_panty / men_panty。 */
   garment_type?: GarmentType;
+  /** 目标市场：不传后端按 GLOBAL（待选），新建表单默认传 ID。 */
+  market_region?: MarketRegion;
+  /** 以下均为可选的平台数据源；不传 = 未采集，平台规则会据此 skipped，而不是伪造通过。 */
+  brand?: string;
+  brand_authorized?: boolean;
+  brand_authorization_document?: string;
+  price?: number;
+  sale_price?: number;
+  shipping_fee?: number;
+  tax?: number;
+  currency?: string;
+  certifications?: string[];
+  ocr_text?: string;
+  /** t88 卖家联系信息（IP-003 联系字段；空=未提供，不伪造通过）。 */
+  contact_name?: string;
+  contact_phone?: string;
+  contact_email?: string;
+  contact_address?: string;
+  response_time?: string;
+  /** 原产地与进口商：imported_goods 只接受 "Yes" / "No"。 */
+  origin_country?: string;
+  imported_goods?: "Yes" | "No";
+  /** 价格历史/市场参考价/活动记录：无值时不传，有值后对应规则才真正参与判定。 */
+  price_history?: { date: string; price: number }[];
+  market_reference_price?: number;
+  activity_record?: Record<string, unknown>;
 }) {
   return request<Product>("/api/v1/products", {
     method: "POST",
@@ -425,6 +582,46 @@ export function listProducts() {
  */
 export function getProduct(id: string) {
   return request<Product>(`/api/v1/products/${id}`);
+}
+
+/**
+ * t88 局部更新商品资料（PATCH /products/{id}）。
+ * 只传要改的字段；显式传 null 表示清空为“未提供”，未传字段保持原值。
+ * 卖家联系信息、原产地/进口商、价格历史/市场参考价/活动记录都走这个接口。
+ */
+export type ProductUpdateInput = Partial<{
+  title: string;
+  market_region: MarketRegion;
+  brand: string | null;
+  brand_authorized: boolean | null;
+  brand_authorization_document: string | null;
+  price: number | null;
+  sale_price: number | null;
+  shipping_fee: number | null;
+  tax: number | null;
+  currency: string | null;
+  certifications: unknown;
+  ocr_text: string | null;
+  contact_name: string | null;
+  contact_phone: string | null;
+  contact_email: string | null;
+  contact_address: string | null;
+  response_time: string | null;
+  origin_country: string | null;
+  imported_goods: "Yes" | "No" | null;
+  price_history: { date: string; price: number }[] | null;
+  market_reference_price: number | null;
+  activity_record: Record<string, unknown> | null;
+}>;
+
+export function updateProduct(
+  productId: string,
+  input: ProductUpdateInput,
+) {
+  return request<Product>(`/api/v1/products/${productId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 }
 
 /**
@@ -619,11 +816,41 @@ export type ComplianceCheck = {
   message: string;
   suggestion: string;
   location: string;
+  /** TikTok 平台规则才有来源字段；通用 8 条保持无这些字段。 */
+  platform?: string;
+  source_url?: string;
+  source_title?: string;
+  effective_date?: string;
+  confidence?: string;
+  /** t76：地区不适用（false）或缺数据跳过（skipped=true）时，页面不能显示成“通过”。 */
+  applicable?: boolean;
+  skipped?: boolean;
+  missing_fields?: string[];
+};
+
+/**
+ * 一条平台规则来源；同一份官方页面可能覆盖多条规则，
+ * rule_ids 让页面可以回答“这条来源支撑了哪些检查”。
+ */
+export type ComplianceRuleSource = {
+  source_url: string;
+  source_title: string;
+  effective_date: string;
+  confidence: string;
+  platform: string;
+  rule_ids: string[];
 };
 
 /**
  * 合规结果：score + export_allowed 决定能否导出，
- * checks 是逐条规则命中项，counts 用于顶部汇总。
+ * checks 是逐条通用规则命中项，counts 用于顶部汇总。
+ *
+ * t84：TikTok 的平台规则已接入硬闸门，export_allowed 变为最终闸门：
+ * - 非 TikTok：只看通用 8 条；
+ * - TikTok：通用 8 条 + 平台规则都必须通过；平台 skipped 里只有“人工复核”类
+ *   可以放行（导出时附带 manual_review_warning），缺数据/未实现类会阻断导出。
+ * 页面要展示阻断原因时必须读取 platform_blocking_skipped / manual_review_*，
+ * 不能只根据 platform_score 推断（分数高也可能有阻断 skipped）。
  */
 export type ComplianceResult = {
   generation_id: string;
@@ -633,7 +860,106 @@ export type ComplianceResult = {
   checks: ComplianceCheck[];
   rules_version: string;
   checked_at: string;
+  platform?: string;
+  engine_version?: string | null;
+  platform_fallback?: boolean;
+  rule_sources?: ComplianceRuleSource[];
+  rules_applied?: string[];
+  rules_skipped?: string[];
+  /**
+   * 结构化 skipped 原因（t76/t81）：缺哪个字段 / 规则尚未实现 / 哪些字段只能人工提供。
+   * 合规页据此把“未判定”分成缺数据（可补）、人工复核、未实现三类，
+   * 三类都不是通过，也不影响通用 8 条导出闸门。
+   */
+  rules_skipped_details?: {
+    rule_id: string;
+    platform: string;
+    market_region: string;
+    /** missing_data | rule_not_implemented（后端可扩展，未知值原样展示）。 */
+    reason: string;
+    missing_fields: string[];
+    /** t81：data_id → 中文字段名；缺省时前端用 dataFieldLabel 兜底。 */
+    missing_field_labels?: Record<string, string>;
+    /** t81：其中无法自动获取、必须人工补录/复核的 data_id 列表。 */
+    manual_fields?: string[];
+    /** t81：data_id → 中文原因（人工未提供 / 字段未提供或尚未自动采集）。 */
+    field_reasons?: Record<string, string>;
+    detail: string;
+  }[];
+  /** 当前市场不适用的规则 id：不进 checks，也不是通过。 */
+  rules_not_applicable?: string[];
+  /** 本次检查采用的目标市场（generation 快照优先，其次 product）。 */
+  market_region?: string;
+  platform_checks?: ComplianceCheck[];
+  platform_score?: number | null;
+  /** t84：平台规则单独是否通过（TikTok 硬闸门）；非 TikTok 为 null。 */
+  platform_export_allowed?: boolean | null;
+  /** t84：平台 skipped 总数（未判定，不算通过）。 */
+  platform_skipped?: number;
+  /** t84：是否存在必须人工确认的 skipped；仅 manual 类，不阻断导出。 */
+  manual_review_required?: boolean;
+  /** t84：需要人工复核的 data_id 列表（如 image.visual_analysis、store.name）。 */
+  manual_fields?: string[];
+  /** t84：因人工复核字段被跳过的平台规则 id 列表。 */
+  manual_review_rule_ids?: string[];
+  /** t84：人工复核 warning 全文；前端不能靠响应头跨域读取，必须展示这个字段。 */
+  manual_review_warning?: string | null;
+  /** t84：因缺数据/未实现而阻断导出的平台规则 id（TikTok 导出 409 原因之一）。 */
+  platform_blocking_skipped?: string[];
+  /** t88：TikTok 未选目标市场时的中文前置错误；此时平台规则不运行、导出 409。 */
+  platform_error?: string | null;
+  /** t88：true 表示需要先引导用户选择目标市场。 */
+  market_region_required?: boolean;
+  /** t89：已提交的人工复核确认记录（含确认人、确认时间、字段、备注）。 */
+  manual_reviews?: ManualReview[];
+  /** t89：所有 manual-only skipped 是否都已确认；仅人工类时需为 true 才能导出。 */
+  manual_review_confirmed?: boolean;
+  /** t89：尚未确认的 manual-only 规则 id；非空时导出会被 409 拒绝。 */
+  manual_review_pending_rule_ids?: string[];
 };
+
+/**
+ * 人工复核确认记录（t89）。
+ * 确认只豁免 manual-only skipped，不代表规则变“通过”，也不改变合规分。
+ */
+export type ManualReview = {
+  id: string;
+  generation_id: string;
+  rule_id: string;
+  fields: string[];
+  note: string | null;
+  confirmed_by: string;
+  confirmed_by_id?: string | null;
+  confirmed_at?: string | null;
+  status: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+/** 列表读取当前文案版本的人工复核记录（按 rule_id 排序）。 */
+export function listManualReviews(generationId: string) {
+  return request<ManualReview[]>(
+    `/api/v1/generations/${generationId}/manual-reviews`,
+  );
+}
+
+/**
+ * 确认一条 manual-only skipped 规则。
+ * 仅 admin/labeler/reviewer 可写；fields 省略时由后端取该规则 missing_fields；
+ * 同规则重复提交是幂等 upsert；blocking skipped 规则会被后端 409 拒绝。
+ */
+export function createManualReview(
+  generationId: string,
+  input: { rule_id: string; fields?: string[]; note?: string },
+) {
+  return request<ManualReview>(
+    `/api/v1/generations/${generationId}/manual-reviews`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
 
 /**
  * 产品图片库（主图/卖点图/面料图/尺码图/场景图）。

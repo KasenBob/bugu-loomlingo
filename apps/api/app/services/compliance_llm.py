@@ -28,6 +28,11 @@ from app.services.compliance import (
     check_listing,
 )
 from app.services.llm import _message_content, _parse_json, _post
+from app.services.platform_rules import (
+    attach_platform_fields,
+    evaluate_platform_rule,
+    is_platform_rule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +256,9 @@ def _normalize(generation: Generation, raw: dict[str, Any]) -> dict[str, Any]:
     local_by_id = {item["rule_id"]: item for item in local_report["checks"]}
     if local_by_id["COMPOSITION"]["level"] == "high":
         local_report["rules_version"] = RULES_VERSION
-        return local_report
+        # 早退也必须过平台层：否则成分缺失时 TikTok 响应会丢
+        # platform/platform_checks/rules_version 等字段（t72 P1）。
+        return attach_platform_fields(generation, local_report)
 
     checks: list[dict[str, Any]] = []
     for spec in RULE_SPECS:
@@ -332,7 +339,7 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
     for item in checks:
         counts[item["level"]] += 1
     score = max(0, 100 - counts["warn"] * PENALTY["warn"] - counts["high"] * PENALTY["high"])
-    return {
+    result = {
         "generation_id": generation.id,
         "score": score,
         "export_allowed": counts["warn"] == 0 and counts["high"] == 0,
@@ -341,6 +348,8 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
         "rules_version": RULES_VERSION,
         "checked_at": datetime.now(UTC),
     }
+    # 平台层是“附加报告”，不改变上面的 score/export_allowed。
+    return attach_platform_fields(generation, result)
 
 
 # 只重算分数、不再调模型：卖家改完文案后，重查单条规则时
@@ -436,6 +445,12 @@ def assess_single(generation: Generation, rule_id: str) -> dict[str, Any]:
     回退：IMAGE 规则不调 LLM（图片要人看），直接用规则轨；LLM 异常也回落规则轨。
     流程：第4步 合规检查（单条修复接口的后端实现）。
     """
+    # 平台规则 id（TIKTOK-*）不参与通用 8 条，单独走平台判定。
+    if is_platform_rule(rule_id):
+        check = evaluate_platform_rule(generation, rule_id)
+        if check is None:
+            raise KeyError(rule_id)
+        return check
     spec = next((item for item in RULE_SPECS if item["rule_id"] == rule_id), None)
     if spec is None:
         raise KeyError(rule_id)
@@ -467,4 +482,4 @@ def assess_compliance(generation: Generation) -> dict[str, Any]:
         logger.exception("LLM compliance review failed; falling back to rules")
         result = check_listing(generation)
         result["rules_version"] = f"{result['rules_version']}-fallback"
-        return result
+        return attach_platform_fields(generation, result)

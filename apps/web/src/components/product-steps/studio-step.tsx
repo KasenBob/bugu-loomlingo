@@ -379,6 +379,7 @@ function StudioView({ onRefresh, onBlocked }: StepProps) {
           title={product.title}
           sku={product.sku}
           status={product.status}
+          marketRegion={product.market_region}
           actions={
             <>
               {/* 空状态卡片里已有“生成这一版文案”主按钮；

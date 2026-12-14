@@ -13,6 +13,8 @@
  *
  * 关键设计：
  * - 合规分与 export_allowed 由后端计算，前端只展示；但每条规则的修正会走“只复检本项”来省 token。
+ * - t84：TikTok 平台规则已接入硬闸门（export_allowed 是最终闸门）；本页负责解释 409 原因与人工复核 warning，
+ *   真正导出按钮在第 6 步素材包页。通用 8 条全过但平台阻断时，自动保存仍要写回用户改好的通用文案。
  * - 切换文案版本会触发整篇重新检查；修正后则用 skipNextCheck 跳过整篇检查，避免覆盖刚合并的结果。
  * - 修正内容允许中文输入，保存前翻译为目标语言，避免运营被迫写英文；
  * - 第 1–5 步不出现下载/导出按钮，合规通过后统一用页面底部“下一步：文案确认”前进。
@@ -22,6 +24,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 
+import { ManualReviewPanel } from "@/components/product-steps/manual-review-panel";
 import { ProductNav } from "@/components/product-nav";
 import {
   ApiError,
@@ -29,8 +32,10 @@ import {
   checkComplianceItem,
   suggestComplianceFix,
   commitCompliance,
+  dataFieldLabel,
   getProduct,
   listGenerations,
+  marketRegionLabel,
   saveGenerationContent,
   translateText,
   type ComplianceCheck,
@@ -65,6 +70,70 @@ const LEVEL_STYLE: Record<
     label: "高风险",
   },
 };
+
+// ---- t82：平台 skipped 三分类 -------------------------------------------
+// t81 后端给 rules_skipped_details 增加了 manual_fields / field_reasons /
+// missing_field_labels。页面据此把“未判定”拆成三类（都不是通过）：
+//   - 人工复核：缺少的是无法自动获取的字段（OCR/视觉分析/店铺信息/历史价等）；
+//   - 缺数据（可补）：缺少的是可以通过补齐商品字段/价格等自动数据解决的信息；
+//   - 未实现：规则类型后端还没实现自动判定，已转人工复核。
+// 分类只影响展示与文案，不改变后端 skipped 语义，也不进入通用 8 条导出闸门。
+type SkippedDetail = NonNullable<ComplianceResult["rules_skipped_details"]>[number];
+type SkippedKind = "manual" | "missing" | "unimplemented";
+
+function skippedKindOf(detail: SkippedDetail): SkippedKind {
+  if (detail.reason === "rule_not_implemented") return "unimplemented";
+  const manualFields = detail.manual_fields ?? [];
+  const fieldReasons = detail.field_reasons ?? {};
+  // 兼容只返回 field_reasons 的旧响应：只要任一字段原因含“人工”，就归人工复核。
+  if (
+    manualFields.length > 0 ||
+    Object.values(fieldReasons).some((reason) => reason.includes("人工"))
+  ) {
+    return "manual";
+  }
+  return "missing";
+}
+
+const SKIPPED_KIND_META: Record<
+  SkippedKind,
+  { label: string; hint: string; badge: string; panel: string }
+> = {
+  manual: {
+    label: "人工复核",
+    hint: "字段无法自动获取，当前为人工未提供；请补录或人工复核，不是通过。",
+    badge: "border-[#e6c27a] bg-[#fdf1de] text-[#8a5a0a]",
+    panel: "border-[#efd3a3] bg-[#fff8ec]",
+  },
+  missing: {
+    label: "缺数据（可补）",
+    hint: "补齐商品数据并重新生成文案后平台规则才会重新评估，当前不是通过。",
+    badge: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]",
+    panel: "border-[#f0ddb9] bg-[#fffaf1]",
+  },
+  unimplemented: {
+    label: "未实现",
+    hint: "后端尚未实现该类型规则的自动判定，已转人工复核，不是通过。",
+    badge: "border-[#efd3a3] bg-[#fdf6e9] text-[#9a6512]",
+    panel: "border-[#f0ddb9] bg-[#fffaf1]",
+  },
+};
+
+// 展示顺序：人工复核最需要运营注意，其次缺数据，最后未实现。
+const SKIPPED_KIND_ORDER: SkippedKind[] = ["manual", "missing", "unimplemented"];
+
+// 后端 platform 是机器值，页面只做展示映射；未知值原样显示，便于排查新平台。
+const PLATFORM_LABELS: Record<string, string> = {
+  tiktok: "TikTok Shop",
+  shopee: "Shopee",
+  lazada: "Lazada",
+  generic: "通用规则",
+};
+
+function platformLabel(platform: string | undefined | null): string {
+  if (!platform) return "通用规则";
+  return PLATFORM_LABELS[platform] ?? platform;
+}
 
 // 深拷贝：后续修正会直接改对象字段，不能污染 React state 里的原对象。
 // structuredClone 在旧浏览器/部分环境不可用，JSON 往返对纯文本结构足够。
@@ -247,6 +316,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
       return;
     }
     let cancelled = false;
+    // 换版本/重建后必须先把旧版本的结果清掉：否则检查期间会继续展示
+    // 上一版的 skipped/通过明细，看起来像“新市场已经被判通过”。
+    setCompliance(null);
     setChecking(true);
     setCheckFailed(false);
     setCheckProgress(6);
@@ -306,21 +378,119 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
 
   // 展示用派生值；未检查完成时用 0/— 占位，避免闪出错误数字。
   const activeChecks = compliance?.checks ?? [];
+  const platformChecks = compliance?.platform_checks ?? [];
+  const platformSources = compliance?.rule_sources ?? [];
   const warnings = compliance?.counts.warn ?? 0;
   const highs = compliance?.counts.high ?? 0;
   const score = compliance?.score ?? 0;
   const displayScore = compliance ? score : "—";
   const displayCount = compliance ? activeChecks.length : "—";
+  // t84：export_allowed 是后端最终闸门（非 TikTok 只看通用；TikTok 还要求平台规则通过）。
+  // 不能再把平台规则当“附加提示”，否则通用 100 分时页面会误显示“可导出”，实际导出返回 409。
   const exportAllowed = compliance?.export_allowed ?? false;
+  const isTikTok = generation?.platform === "tiktok";
+  const platformScore = compliance?.platform_score ?? null;
+  const platformSkipped = compliance?.rules_skipped?.length ?? 0;
+  const platformApplied = compliance?.rules_applied?.length ?? platformChecks.length;
+  // 通用 8 条是否全过：自动保存必须看它，不能看 export_allowed（TikTok 可能被平台规则单独阻断）。
+  const genericPassed = Boolean(compliance) && warnings === 0 && highs === 0;
+  // 平台未通过/阻断 skipped/人工复核字段都直接取后端字段，不靠分数推断：
+  // 平台分可能很高但同时存在“缺数据/未实现”类 skipped，必须按后端字段展示阻断原因。
+  const platformBlockingSkipped = compliance?.platform_blocking_skipped ?? [];
+  const platformFailedChecks = platformChecks.filter(
+    (check) => check.level === "warn" || check.level === "high",
+  );
+  const platformFallback = Boolean(compliance?.platform_fallback);
+  // t88：未选目标市场时后端返回 platform_error，平台规则不会运行，导出一定 409；
+  // 这不是“待检查”，必须作为平台阻断/前置错误展示，不能让用户误以为等一等就好。
+  const platformError = compliance?.platform_error ?? null;
+  // t89：只有“缺数据/未实现/平台规则失败/规则未加载”才是硬阻断；
+  // 纯 manual-only skipped 走人工确认，不再把 platform_export_allowed===false 一律当硬阻断。
+  const platformBlocked =
+    isTikTok &&
+    Boolean(compliance) &&
+    (platformFallback ||
+      Boolean(platformError) ||
+      platformBlockingSkipped.length > 0 ||
+      platformFailedChecks.length > 0);
+  const manualReviewRequired = Boolean(compliance?.manual_review_required);
+  const manualFields = compliance?.manual_fields ?? [];
+  const manualReviewRuleIds = compliance?.manual_review_rule_ids ?? [];
+  const manualReviewPendingRuleIds = compliance?.manual_review_pending_rule_ids ?? [];
+  const manualReviewConfirmed = compliance?.manual_review_confirmed === true;
+  // 仅人工复核类 skipped：平台自动规则通过，但还有规则未逐条确认 → 导出仍 409。
+  // 标注为“待人工确认”，页面与第 6 步都用它区分“平台未通过”和“等人确认”。
+  const manualReviewPending =
+    isTikTok &&
+    Boolean(compliance) &&
+    !platformBlocked &&
+    manualReviewRuleIds.length > 0 &&
+    (!manualReviewConfirmed || manualReviewPendingRuleIds.length > 0);
+  // 后端一定给 manual_review_warning；这里保留兜底拼接，避免旧响应时 warning 空白。
+  const manualReviewWarning =
+    compliance?.manual_review_warning ??
+    (manualReviewRequired
+      ? `人工复核项未自动验证：${manualFields.join("、")}（需人工确认；导出仅代表通用 8 条与平台可自动判定规则通过）。`
+      : "");
+  // t89：多材质未分层时 COMPOSITION-003 是 warn；单独给出醒目提示，
+  // 避免淹没在平台规则明细里，同时提示“不是通过、不影响通用 8 条”。
+  const compositionWarning = platformChecks.find(
+    (check) => check.rule_id === "TIKTOK-COMPOSITION-003" && check.level === "warn",
+  );
+  const platformState:
+    | "pending"
+    | "blocked"
+    | "manual"
+    | "manual-confirmed"
+    | "pass" = !isTikTok
+    ? "pending"
+    : !compliance
+      ? "pending"
+      : platformBlocked
+        ? "blocked"
+        : manualReviewPending
+          ? "manual"
+          : manualReviewRequired
+            ? "manual-confirmed"
+            : "pass";
+  const currentPlatform = platformLabel(compliance?.platform ?? generation?.platform);
+  // t76：skipped 原因与“本市场不适用”的规则 id。两者都不是通过，
+  // 所以不能从 platformChecks 的“通过”徽章推断，必须单独展示。
+  const skippedDetails = compliance?.rules_skipped_details ?? [];
+  const notApplicableRules = compliance?.rules_not_applicable ?? [];
+  // 阻断 skipped 的完整原因（缺哪些 data_id、为什么人工未提供）在 rules_skipped_details 里；
+  // platform_blocking_skipped 只有 rule_id，所以要按 rule_id 关联明细，避免只显示一串编号。
+  const blockingSkippedDetails = platformBlockingSkipped.map((ruleId) => ({
+    ruleId,
+    detail: skippedDetails.find((item) => item.rule_id === ruleId),
+  }));
+  // t82：把 skipped 明细按后端 manual_fields/reason 分成三类，供汇总与分组展示。
+  const skippedGroups = SKIPPED_KIND_ORDER.map((kind) => ({
+    kind,
+    meta: SKIPPED_KIND_META[kind],
+    items: skippedDetails.filter((detail) => skippedKindOf(detail) === kind),
+  }));
+  const skippedKindCounts: Record<SkippedKind, number> = {
+    manual: skippedGroups[0].items.length,
+    missing: skippedGroups[1].items.length,
+    unimplemented: skippedGroups[2].items.length,
+  };
+  const productRegion = product?.market_region ?? "GLOBAL";
+  const checkedRegion = compliance?.market_region ?? productRegion;
+  // generation 带市场快照：老样衣的目标市场改过之后，旧版本仍按旧市场检查，
+  // 这里明确提示不一致，并引导重新生成文案（新快照）而不是误以为重新检查即可。
+  const regionMismatch = Boolean(compliance && checkedRegion !== productRegion);
 
   // 自动保存修正后的文案：
-  // - 仅在 export_allowed（全部通过）时写 sessionStorage 与服务端，避免保存半成品；
+  // - 仅在通用 8 条全过（genericPassed）时写 sessionStorage 与服务端，避免保存半成品；
+  // - t84：不能等 export_allowed——TikTok 平台阻断时它一直是 false，
+  //   若也拦住保存，用户刚改好的通用修正文案会丢，下一次检查仍看到旧文案；
   // - savedContentRef 记录已保存的 generationId，防止每次渲染重复 PATCH；
   // - sessionStorage 供第 6 步套图页读取“合规修正后的正文”，服务端保存失败时清除标记以便重试。
   const savedContentRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!product || !generation || !content || !exportAllowed) return;
+    if (!product || !generation || !content || !genericPassed) return;
     window.sessionStorage.setItem(
       `bugu:compliance:${product.id}`,
       JSON.stringify({ generationId: generation.id, content }),
@@ -330,12 +500,13 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
     saveGenerationContent(generation.id, content).catch(() => {
       savedContentRef.current = null;
     });
-  }, [content, exportAllowed, generation, product]);
+  }, [content, genericPassed, generation, product]);
   const pending = warnings + highs;
 
   // 单条规则复检后，把它合并回整篇结果：
-  // counts 重新统计，score 用固定公式（warn 扣 6、high 扣 15），
-  // export_allowed 只有在 warn/high 都为 0 时才为 true —— 与后端规则保持一致。
+  // counts 重新统计，score 用固定公式（warn 扣 6、high 扣 15）。
+  // 本地合并只用于 checks 展示，真正闸门以 commitCompliance 返回的完整结果为准，
+  // 因此保留原 export_allowed，避免 TikTok 平台阻断时被本地误改成 true。
   function mergeCheck(prev: ComplianceResult, updated: ComplianceCheck): ComplianceResult {
     const checks = prev.checks.map((item) =>
       item.rule_id === updated.rule_id ? updated : item,
@@ -352,7 +523,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
       checks,
       counts,
       score: Math.max(0, 100 - counts.warn * 6 - counts.high * 15),
-      export_allowed: counts.warn === 0 && counts.high === 0,
+      export_allowed: prev.export_allowed,
       checked_at: new Date().toISOString(),
     };
   }
@@ -683,6 +854,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
           title={product.title}
           sku={product.sku}
           status={product.status}
+          marketRegion={product.market_region}
           actions={
             <>
               <button
@@ -698,11 +870,19 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
         />
 
         <div className="mb-4 flex flex-wrap items-center gap-2 text-[11px] text-[#8a9a9a]">
-          <span>{generation.platform}</span>
+          <span>{currentPlatform}</span>
+          <span>·</span>
+          <span>目标市场 {marketRegionLabel(checkedRegion)}</span>
           <span>·</span>
           <span>{generation.language}</span>
           <span>·</span>
           <span>{generation.variant}</span>
+          {compliance ? (
+            <>
+              <span>·</span>
+              <span title={compliance.rules_version}>{compliance.rules_version}</span>
+            </>
+          ) : null}
         </div>
 
         {checking ? (
@@ -720,6 +900,13 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
           </div>
         ) : null}
 
+        {regionMismatch ? (
+          <div className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf6e9] px-3 py-2 text-[11px] leading-5 text-[#9a6512]">
+            本次合规结果按 <b>{marketRegionLabel(checkedRegion)}</b> 市场检查，但样衣目标市场是{" "}
+            <b>{marketRegionLabel(productRegion)}</b>。合规会沿用文案版本生成时的市场快照，请在内容工厂“重新生成”一版文案后再检查（重新检查不会改变旧版本的快照）。
+          </div>
+        ) : null}
+
         {error ? (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
             <span>{error}</span>
@@ -733,6 +920,273 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               </button>
             ) : null}
           </div>
+        ) : null}
+
+        {compliance ? (
+          <section className="mb-4 rounded-2xl border border-[#e1e9e6] bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold">合规结论</h2>
+                <p className="mt-1 text-[10px] text-[#5b6b6b]">
+                  规则版本 {compliance.rules_version} · 目标市场{" "}
+                  {marketRegionLabel(checkedRegion)} · 检查于{" "}
+                  {new Date(compliance.checked_at).toLocaleString("zh-CN")}
+                </p>
+              </div>
+              <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2 py-0.5 text-[10px] text-[#5b6b6b]">
+                {currentPlatform}
+              </span>
+            </div>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <div className="rounded-xl border border-[#cfe0da] bg-[#f4faf7] px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0f6b5c]">通用合规</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9px] font-semibold text-white ${
+                      exportAllowed
+                        ? "bg-[#0f6b5c]"
+                        : isTikTok && genericPassed
+                          ? "bg-[#c8912f]"
+                          : "bg-[#b3412f]"
+                    }`}
+                  >
+                    {exportAllowed
+                      ? "可导出"
+                      : isTikTok && genericPassed
+                        ? platformBlocked
+                          ? "平台阻断"
+                          : manualReviewPending
+                            ? "待人工确认"
+                            : "平台阻断"
+                        : "不可导出"}
+                  </span>
+                </div>
+                <p className="mt-1 text-lg font-bold text-[#0f6b5c]">{displayScore} 分</p>
+                <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                  {isTikTok
+                    ? "通用 8 条是基础闸门；TikTok 还要求平台规则通过且无阻断 skipped 才能导出，见下方“导出闸门”。"
+                    : "导出闸门只看通用 8 条规则；下方平台规则是附加报告，不改变此分数。"}
+                </p>
+              </div>
+              <div
+                className={`rounded-xl border px-4 py-3 ${
+                  isTikTok && platformState === "blocked"
+                    ? "border-[#ecc5bd] bg-[#fbeae6]"
+                    : isTikTok &&
+                        (platformState === "manual" || platformState === "manual-confirmed")
+                      ? "border-[#efd3a3] bg-[#fdf6e9]"
+                      : "border-[#d9e2e0] bg-[#f7faf9]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">
+                    {isTikTok ? `${currentPlatform} 平台规则（参与导出闸门）` : "平台规则"}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ${
+                      isTikTok
+                        ? platformState === "blocked"
+                          ? "bg-[#b3412f] text-white"
+                          : platformState === "manual" || platformState === "manual-confirmed"
+                            ? "bg-[#c8912f] text-white"
+                            : platformState === "pass"
+                              ? "bg-[#0f6b5c] text-white"
+                              : "bg-[#e6eeeb] text-[#5b6b6b]"
+                        : "bg-[#e6eeeb] text-[#5b6b6b]"
+                    }`}
+                  >
+                    {isTikTok
+                      ? platformState === "blocked"
+                        ? "未通过"
+                        : platformState === "manual"
+                          ? "待人工确认"
+                          : platformState === "manual-confirmed"
+                            ? "人工复核已确认"
+                            : platformState === "pass"
+                            ? "已通过"
+                            : "待检查"
+                      : "待接入"}
+                  </span>
+                </div>
+                {isTikTok ? (
+                  <>
+                    <p className="mt-1 text-lg font-bold">
+                      {platformScore ?? "—"} 分
+                      <span className="ml-2 text-[10px] font-normal text-[#5b6b6b]">
+                        已判 {platformApplied} 项 · 未判定 {platformSkipped} 项
+                      </span>
+                    </p>
+                    <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                      {platformState === "blocked"
+                        ? platformError
+                          ? `TikTok 平台规则尚未运行：${platformError}（请先选择目标市场/重新生成文案后再检查）。`
+                          : `导出闸门未通过：${platformBlockingSkipped.length} 项阻断 skipped、${platformFailedChecks.length} 项平台规则未通过，原因见下方“导出闸门”。`
+                        : platformState === "manual"
+                          ? `平台自动判定已通过；还有 ${manualReviewRuleIds.length} 项人工复核待确认，逐条确认前导出会被 409 拒绝（见下方“人工复核确认”）。`
+                          : platformState === "manual-confirmed"
+                            ? "平台自动判定已通过；人工复核项已全部确认，可导出并附带 warning（见下方）。"
+                            : platformState === "pass"
+                              ? "平台规则已通过：无未通过项、无阻断 skipped，可导出。"
+                              : "正在等待平台规则检查结果。"}
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                    通用规则（平台官方规则待接入）。当前展示的是通用 8 条规则。
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {isTikTok && compliance ? (
+          <section className="mb-4 rounded-2xl border border-[#e1e9e6] bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold">导出闸门：TikTok 平台规则（t84 硬闸门 + t89 人工确认）</h2>
+                <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                  后端导出接口会重新校验通用 8 条、平台规则与人工确认记录；以下为会被 409 拒绝的原因与人工复核提示。
+                  目标市场 {marketRegionLabel(checkedRegion)} · 规则版本 {compliance.rules_version}
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[9px] font-semibold text-white ${
+                  exportAllowed
+                    ? manualReviewRequired
+                      ? "bg-[#c8912f]"
+                      : "bg-[#0f6b5c]"
+                    : "bg-[#b3412f]"
+                }`}
+              >
+                {exportAllowed
+                  ? manualReviewRequired
+                    ? "可导出 · 已确认人工复核"
+                    : "可导出"
+                  : manualReviewPending && genericPassed
+                    ? "待人工确认 · 导出将被 409 拒绝"
+                    : "导出将被 409 拒绝"}
+              </span>
+            </div>
+
+            {!exportAllowed ? (
+              <div className="mt-3 rounded-xl border border-[#ecc5bd] bg-[#fbeae6] px-4 py-3 text-[10px] leading-5 text-[#7a2a1e]">
+                <p className="text-xs font-semibold">平台未通过 / 阻断 skipped 的原因</p>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  {platformError ? (
+                    <li>
+                      <b>平台规则未运行：</b>
+                      {platformError}（未选目标市场 / 规则数据未加载时无法做平台合规判定，导出会被 409 拒绝）。
+                    </li>
+                  ) : null}
+                  {platformFallback ? (
+                    <li>TikTok 平台规则数据未加载，无法完成平台合规检查（platform_fallback=true）。</li>
+                  ) : null}
+                  {!genericPassed ? (
+                    <li>
+                      通用规则仍有 {pending} 项未通过（高风险 {highs} · 待修正 {warnings}），需先在上方检查清单修正。
+                    </li>
+                  ) : null}
+                  {platformFailedChecks.map((check) => (
+                    <li key={check.rule_id}>
+                      <b>{check.rule_id}</b>（{LEVEL_STYLE[check.level].label} / {check.level}）：{check.message}
+                    </li>
+                  ))}
+                  {blockingSkippedDetails.map(({ ruleId, detail }) => (
+                    <li key={ruleId}>
+                      <b>{ruleId}</b>（blocking skipped）：
+                      {detail?.missing_fields?.length
+                        ? `缺少数据 ${detail.missing_fields
+                            .map(
+                              (field) =>
+                                `${detail.missing_field_labels?.[field] ?? dataFieldLabel(field)}（${field}）`,
+                            )
+                            .join("、")}`
+                        : "未列出缺失字段（见下方平台规则明细）"}
+                      {detail?.detail ? `；${detail.detail}` : ""}
+                    </li>
+                  ))}
+                  {platformBlockingSkipped.length > 0 &&
+                  blockingSkippedDetails.every((item) => !item.detail) ? (
+                    <li>阻断 skipped：{platformBlockingSkipped.join("、")}</li>
+                  ) : null}
+                  {manualReviewPending ? (
+                    <li>
+                      <b>人工复核未全部确认：</b>
+                      {(manualReviewPendingRuleIds.length > 0
+                        ? manualReviewPendingRuleIds
+                        : manualReviewRuleIds
+                      ).join("、")}
+                      。仅“人工复核类 skipped”需逐条勾选确认后才能导出；确认不改变合规分，也不代表规则自动通过。
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            ) : (
+              <div className="mt-3 rounded-xl border border-[#cfe0da] bg-[#f4faf7] px-4 py-3 text-[10px] leading-5 text-[#0f6b5c]">
+                {manualReviewRequired
+                  ? "平台规则与人工复核确认均已通过：无未通过项、无阻断 skipped、人工复核项已全部确认，可以导出素材包（导出附带 warning）。"
+                  : "平台规则已通过：无未通过项、无阻断 skipped，可以导出素材包。"}
+              </div>
+            )}
+
+            {compositionWarning ? (
+              <div className="mt-3 rounded-xl border border-[#efd3a3] bg-[#fffaf1] px-4 py-3 text-[10px] leading-5 text-[#8a5a0a]">
+                <p className="text-xs font-semibold">多材质提示（TIKTOK-COMPOSITION-003 · 需修改）</p>
+                <p className="mt-1">{compositionWarning.message}</p>
+                {compositionWarning.suggestion ? (
+                  <p className="mt-0.5 text-[#5b6b6b]">{compositionWarning.suggestion}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {manualReviewRequired ? (
+              <div className="mt-3 rounded-xl border border-[#efd3a3] bg-[#fdf6e9] px-4 py-3 text-[10px] leading-5 text-[#8a5a0a]">
+                <p className="text-xs font-semibold">
+                  {manualReviewPending
+                    ? "人工复核 warning（未自动验证；逐条确认前导出会被 409 拒绝）"
+                    : manualReviewConfirmed
+                      ? "人工复核 warning（已全部确认；导出会附带 warning）"
+                      : "人工复核 warning（不阻断导出，但未自动验证，需人工确认）"}
+                </p>
+                <p className="mt-1">{manualReviewWarning}</p>
+                {manualFields.length > 0 ? (
+                  <div className="mt-2">
+                    <span className="font-medium">manual_fields：</span>
+                    <span className="flex flex-wrap gap-1">
+                      {manualFields.map((field) => (
+                        <span
+                          className="inline-flex items-center gap-1 rounded border border-[#efd3a3] bg-white px-1.5 py-0.5 text-[9px]"
+                          key={field}
+                          title={field}
+                        >
+                          {dataFieldLabel(field)}
+                          <span className="text-[#9a6512]">（{field}）</span>
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ) : null}
+                {manualReviewRuleIds.length > 0 ? (
+                  <div className="mt-2">
+                    <span className="font-medium">manual_review_rule_ids：</span>
+                    <span className="break-all">{manualReviewRuleIds.join("、")}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {generation ? (
+              <ManualReviewPanel
+                compliance={compliance}
+                generationId={generation.id}
+                onRefreshed={(fresh) => {
+                  setCompliance(fresh);
+                  onRefresh?.();
+                }}
+              />
+            ) : null}
+          </section>
         ) : null}
 
         <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
@@ -756,21 +1210,45 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                     : checking
                       ? "正在检查…"
                       : "等待检查"
-                  : exportAllowed
-                    ? "合规通过"
-                    : `还有 ${pending} 项待修正`}
+                  : isTikTok
+                    ? exportAllowed
+                      ? manualReviewRequired
+                        ? "可导出（人工复核已确认）"
+                        : "合规通过"
+                      : manualReviewPending
+                        ? "待人工确认"
+                        : genericPassed
+                          ? "平台规则阻断导出"
+                          : `还有 ${pending} 项待修正`
+                    : exportAllowed
+                      ? "合规通过"
+                      : `还有 ${pending} 项待修正`}
               </h2>
               <p className="mt-2 text-xs leading-6 text-[#5b6b6b]">
-                {exportAllowed
-                  ? "高风险为 0，待修正为 0，可以进入下一步文案确认。"
-                  : "按右侧提示修正后，分数与预览会同步更新。"}
+                {!compliance
+                  ? "按右侧提示修正后，分数与预览会同步更新。"
+                  : isTikTok
+                    ? exportAllowed
+                      ? manualReviewRequired
+                        ? "通用 8 条与平台自动规则已通过；人工复核项已全部确认，导出将附带人工复核 warning。"
+                        : "通用 8 条与 TikTok 平台规则全部通过，可以进入下一步并导出素材包。"
+                      : manualReviewPending
+                        ? "通用 8 条与平台自动规则已通过；仅人工复核项待逐条确认，确认前导出仍会被后端以 409 拒绝（见下方“人工复核确认”）。"
+                        : genericPassed
+                          ? "通用 8 条已通过（100 分），但 TikTok 平台规则未通过，导出会被后端以 409 拒绝；请查看下方“导出闸门”原因。"
+                          : "按右侧提示修正后，分数与预览会同步更新；通用通过后平台规则才能一起通过。"
+                    : exportAllowed
+                      ? "高风险为 0，待修正为 0，可以进入下一步文案确认。"
+                      : "按右侧提示修正后，分数与预览会同步更新。"}
               </p>
               <div className="mt-4 flex items-center justify-center gap-4 border-t border-[#eef2f0] pt-4 text-[10px] text-[#5b6b6b]">
                 <span>人工审核约 30 分钟</span>
                 <span>AI 语义判定</span>
               </div>
               <p className="mt-3 text-[10px] text-[#9aa8a5]">
-                示例规则；实际上线以平台最新规则为准。
+                {isTikTok
+                  ? "导出需通用 8 条与 TikTok 平台规则同时通过；人工复核项会要求人工确认，导出时附带 warning。"
+                  : "导出以通用合规分为准。"}
               </p>
             </section>
 
@@ -782,29 +1260,73 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
               <div className="mt-4 grid grid-cols-2 gap-3 text-center">
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
                   <div className="text-xl font-bold text-[#0f6b5c]">{displayCount}</div>
-                  <div className="text-[10px] text-[#5b6b6b]">条规则</div>
+                  <div className="text-[10px] text-[#5b6b6b]">通用规则</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
-                  <div className="text-xl font-bold text-[#0f6b5c]">2</div>
-                  <div className="text-[10px] text-[#5b6b6b]">个平台</div>
+                  <div className="text-xl font-bold text-[#0f6b5c]">
+                    {isTikTok ? platformChecks.length : "—"}
+                  </div>
+                  <div className="text-[10px] text-[#5b6b6b]">平台规则</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
                   <div className="text-xl font-bold text-[#0f6b5c]">AI</div>
                   <div className="text-[10px] text-[#5b6b6b]">检查耗时</div>
                 </div>
                 <div className="rounded-lg bg-[#f7faf9] px-2 py-3">
-                  <div className="text-xl font-bold text-[#c8912f]">
-                    {compliance ? `v${compliance.rules_version}` : "—"}
+                  <div
+                    className="truncate text-[11px] font-bold text-[#c8912f]"
+                    title={compliance ? compliance.rules_version : undefined}
+                  >
+                    {compliance ? compliance.rules_version : "—"}
                   </div>
                   <div className="text-[10px] text-[#5b6b6b]">规则版本</div>
                 </div>
               </div>
             </section>
 
+            <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">规则来源</h2>
+                <span className="text-[10px] text-[#9aa8a5]">
+                  {isTikTok ? `${platformSources.length} 个页面` : "待接入"}
+                </span>
+              </div>
+              {isTikTok ? (
+                platformSources.length ? (
+                  <div className="mt-3 max-h-56 space-y-3 overflow-auto pr-1">
+                    {platformSources.map((source) => (
+                      <div key={source.source_url} className="border-b border-[#eef2f0] pb-2 last:border-0">
+                        <a
+                          className="line-clamp-2 text-[11px] font-medium leading-5 text-[#0f6b5c] hover:underline"
+                          href={source.source_url}
+                          rel="noopener noreferrer"
+                          target="_blank"
+                          title={source.source_title}
+                        >
+                          {source.source_title}
+                        </a>
+                        <p className="mt-0.5 text-[10px] text-[#8a9a9a]">
+                          生效 {source.effective_date || "未标注"} · 覆盖 {source.rule_ids.length} 条规则
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-[10px] leading-5 text-[#5b6b6b]">本次检查没有返回规则来源。</p>
+                )
+              ) : (
+                <p className="mt-3 text-[10px] leading-5 text-[#5b6b6b]">
+                  通用规则（平台官方规则待接入）。
+                </p>
+              )}
+            </section>
+
             <section className="rounded-2xl border border-[#e1e9e6] bg-[#0e1b21] p-6 text-white">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold">合规闸门</h2>
+                  <h2 className="text-sm font-semibold">
+                    {isTikTok ? "导出闸门（通用 + 平台）" : "合规闸门"}
+                  </h2>
                   <p className="mt-1 text-[10px] text-white/60">
                     高风险 {compliance ? highs : "—"} · 待修正 {compliance ? warnings : "—"} · 合规分 {displayScore}
                   </p>
@@ -816,7 +1338,13 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                       : "bg-white/10 text-white/60"
                   }`}
                 >
-                  {exportAllowed ? "已通过" : "未通过"}
+                  {isTikTok
+                    ? exportAllowed
+                      ? "可导出"
+                      : "不可导出"
+                    : exportAllowed
+                      ? "已通过"
+                      : "未通过"}
                 </span>
               </div>
               <div className="mt-4 grid grid-cols-3 gap-2 text-center text-[10px]">
@@ -834,7 +1362,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                 </div>
               </div>
               <p className="mt-4 text-[10px] leading-5 text-white/50">
-                进入套图前需通过全部平台规则；高风险项需人工处理。
+                {isTikTok
+                  ? "TikTok 导出闸门：通用 8 条全部通过 + 平台规则无未通过项 + 无阻断 skipped；人工复核类不阻断，但导出时需人工确认。"
+                  : "导出闸门只看通用合规分；高风险项需人工处理。平台规则当前为附加提示，不参与此闸门。"}
               </p>
             </section>
           </div>
@@ -864,6 +1394,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`rounded-full border px-2 py-0.5 text-[9px] ${style.badge}`}>
                             {style.label}
+                          </span>
+                          <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2 py-0.5 text-[9px] text-[#5b6b6b]">
+                            通用规则
                           </span>
                           <span className="text-[10px] text-[#9aa8a5]">{check.location}</span>
                         </div>
@@ -898,6 +1431,229 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                 })}
               </div>
             </section>
+
+            {isTikTok ? (
+              <section className="rounded-2xl border border-[#e1e9e6] bg-white p-6">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">TikTok 平台规则明细（参与导出闸门）</h2>
+                    <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                      已判 {platformApplied} 项 · 未判定 {platformSkipped} 项；未判定不是通过：人工复核需确认，缺数据/未实现会阻断导出（409）。
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9px] font-semibold text-white ${
+                      platformState === "blocked"
+                        ? "bg-[#b3412f]"
+                        : platformState === "manual"
+                          ? "bg-[#c8912f]"
+                          : platformState === "pass"
+                            ? "bg-[#0f6b5c]"
+                            : "bg-[#c8912f]"
+                    }`}
+                  >
+                    {platformState === "blocked"
+                      ? "平台规则未通过"
+                      : platformState === "manual"
+                        ? "人工复核待确认（导出被 409 拒绝）"
+                        : platformState === "manual-confirmed"
+                          ? "人工复核已确认（可导出）"
+                          : platformState === "pass"
+                            ? "平台规则已通过"
+                            : "平台规则待检查"}
+                  </span>
+                </div>
+
+                <div className="mt-4 divide-y divide-[#eef2f0]">
+                  {platformChecks.map((check) => {
+                    const levelStyle = LEVEL_STYLE[check.level];
+                    // 防御性处理：后端契约允许 platform_checks 中出现 skipped/不适用项，
+                    // 即使 level 仍是 pass，也不能显示成“通过”。
+                    const isNotApplicable = check.applicable === false;
+                    const isSkipped = check.skipped === true;
+                    const style = isNotApplicable
+                      ? { dot: "bg-[#9aa8a5]", badge: "border-[#d9e2e0] bg-[#f4f7f6] text-[#5b6b6b]", label: "本市场不适用" }
+                      : isSkipped
+                        ? { dot: "bg-[#c8912f]", badge: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]", label: "未判定（skipped）" }
+                        : levelStyle;
+                    return (
+                      <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start" key={check.rule_id}>
+                        <div className="flex items-center gap-2 sm:w-40 sm:shrink-0">
+                          <span className={`h-2 w-2 rounded-full ${style.dot}`} />
+                          <span className="text-xs font-semibold">{check.category}</span>
+                          <span className="text-[9px] text-[#9aa8a5]">{check.rule_id}</span>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`rounded-full border px-2 py-0.5 text-[9px] ${style.badge}`}>
+                              {style.label}
+                            </span>
+                            <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2 py-0.5 text-[9px] text-[#5b6b6b]">
+                              {platformLabel(check.platform)}
+                            </span>
+                            {check.source_url ? (
+                              <a
+                                className="inline-block max-w-[280px] truncate rounded border border-[#d9e2e0] bg-white px-1.5 py-0.5 align-bottom text-[9px] text-[#0f6b5c] hover:underline"
+                                href={check.source_url}
+                                rel="noopener noreferrer"
+                                target="_blank"
+                                title={check.source_title || check.source_url}
+                              >
+                                来源：{check.source_title || check.source_url} ↗
+                              </a>
+                            ) : (
+                              <span className="text-[9px] text-[#9aa8a5]">来源未标注</span>
+                            )}
+                            {check.effective_date ? (
+                              <span className="text-[9px] text-[#9aa8a5]">生效 {check.effective_date}</span>
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-xs leading-5 text-[#1f2a2a]">{check.message}</p>
+                          <p className="text-[10px] leading-5 text-[#5b6b6b]">{check.suggestion}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {(skippedDetails.length > 0 || notApplicableRules.length > 0) ? (
+                  <div className="mt-4 space-y-3 border-t border-[#eef2f0] pt-4">
+                    {skippedDetails.length > 0 ? (
+                      <div className="space-y-3 rounded-xl border border-[#efd3a3] bg-[#fdf6e9] px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#9a6512]">
+                            未判定规则（skipped · 不计为通过）
+                          </span>
+                          <span className="text-[10px] text-[#9a6512]">
+                            共 {skippedDetails.length} 项
+                          </span>
+                        </div>
+                        <p className="text-[10px] leading-5 text-[#9a6512]">
+                          按 {marketRegionLabel(compliance?.market_region ?? checkedRegion)}{" "}
+                          市场跳过，分为“缺数据（可补）/ 人工复核 / 未实现”三类，三类都不是通过。
+                          人工复核类不阻断 TikTok 导出，但导出时需人工确认并带 warning；缺数据/未实现类会阻断导出（409）。
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                          {skippedGroups.map((group) => (
+                            <span
+                              className={`rounded-full border px-2 py-0.5 ${group.meta.badge}`}
+                              key={group.kind}
+                            >
+                              {group.meta.label} {skippedKindCounts[group.kind]} 项
+                            </span>
+                          ))}
+                        </div>
+                        {skippedGroups
+                          .filter((group) => group.items.length > 0)
+                          .map((group) => (
+                            <div
+                              className={`rounded-lg border px-3 py-2 ${group.meta.panel}`}
+                              key={group.kind}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${group.meta.badge}`}
+                                >
+                                  {group.meta.label} · {group.items.length} 项
+                                </span>
+                                <span className="text-[10px] leading-5 text-[#7a5a1a]">
+                                  {group.meta.hint}
+                                </span>
+                              </div>
+                              <ul className="mt-2 space-y-2">
+                                {group.items.map((detail) => {
+                                  const fieldLabels = detail.missing_field_labels ?? {};
+                                  const manualFields = new Set(detail.manual_fields ?? []);
+                                  const fieldReasons = detail.field_reasons ?? {};
+                                  const fields = detail.missing_fields ?? [];
+                                  return (
+                                    <li
+                                      className="rounded-lg border border-[#f0ddb9] bg-white/70 px-3 py-2"
+                                      key={`${detail.rule_id}-${detail.reason}`}
+                                    >
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[11px] font-semibold text-[#1f2a2a]">
+                                          {detail.rule_id}
+                                        </span>
+                                        <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-1.5 py-0.5 text-[9px] text-[#5b6b6b]">
+                                          {marketRegionLabel(detail.market_region)}
+                                        </span>
+                                        <span
+                                          className={`rounded-full border px-1.5 py-0.5 text-[9px] ${group.meta.badge}`}
+                                        >
+                                          {group.meta.label}
+                                        </span>
+                                      </div>
+                                      {fields.length > 0 ? (
+                                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                                          <span className="text-[10px] text-[#5b6b6b]">缺少字段：</span>
+                                          {fields.map((field) => {
+                                            const reason = fieldReasons[field] ?? "";
+                                            const isManual =
+                                              manualFields.has(field) || reason.includes("人工");
+                                            return (
+                                              <span
+                                                className="inline-flex items-center gap-1 rounded border border-[#e1e9e6] bg-white px-1.5 py-0.5 text-[9px] text-[#5b6b6b]"
+                                                key={field}
+                                                title={reason || field}
+                                              >
+                                                {fieldLabels[field] ?? dataFieldLabel(field)}
+                                                {isManual ? (
+                                                  <span className="rounded bg-[#fdf1de] px-1 text-[8px] text-[#9a6512]">
+                                                    人工未提供
+                                                  </span>
+                                                ) : null}
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      ) : null}
+                                      {detail.detail ? (
+                                        <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
+                                          {detail.detail}
+                                        </p>
+                                      ) : null}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
+                    {notApplicableRules.length > 0 ? (
+                      <div className="rounded-xl border border-[#d9e2e0] bg-[#f7faf9] px-4 py-3 text-[10px] leading-5 text-[#5b6b6b]">
+                        <span className="text-xs font-semibold text-[#1f2a2a]">
+                          本市场不适用规则（不计分，也不算通过）：
+                        </span>
+                        <span className="ml-1 break-all">{notApplicableRules.join("、")}</span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* t82：把“哪些数据自动来、哪些只能人工给”说清楚，避免运营以为
+                    skipped 是系统漏判，也避免把人工未提供误当成通过。 */}
+                <div className="mt-4 rounded-xl border border-[#d9e2e0] bg-[#f7faf9] px-4 py-3 text-[10px] leading-5 text-[#5b6b6b]">
+                  <span className="text-xs font-semibold text-[#1f2a2a]">
+                    数据来源说明（自动 / 人工）
+                  </span>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                    <li>
+                      <span className="font-medium text-[#1f2a2a]">自动读取：</span>
+                      图片宽高（上传/生成图片时由服务端写入）；商品品类与属性（第 2 步识别或人工确认后写入）；
+                      新建样衣或第 2 步填写的价格、币种、品牌授权、认证、OCR 文字、卖家联系信息、原产地/进口商品、
+                      价格历史、市场参考价与活动记录（t88 起落入商品资料）。
+                    </li>
+                    <li>
+                      <span className="font-medium text-[#1f2a2a]">人工复核：</span>
+                      图片/视频视觉分析、自动 OCR、店铺名称/联系方式等仍无法自动获取；未提供时归入“人工复核”或“缺数据”，
+                      不计为通过。人工复核类需在第 4 步逐条勾选确认后才能导出（缺数据/未实现仍会 409 阻断）。
+                    </li>
+                  </ul>
+                </div>
+              </section>
+            ) : null}
 
             <section className="rounded-2xl border border-[#e1e9e6] bg-white p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">

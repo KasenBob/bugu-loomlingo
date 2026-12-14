@@ -20,12 +20,15 @@ import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import {
   ATTRIBUTE_LABELS,
   GARMENT_OPTIONS,
+  MARKET_REGION_OPTIONS,
   createProduct,
+  defaultCurrencyForRegion,
   recognizeProduct,
   resolveAttributeFields,
   uploadImage,
   uploadProductImage,
   type GarmentType,
+  type MarketRegion,
 } from "@/lib/api";
 
 // 上传流水线的 5 个阶段；busy 只包含中间三态，idle/error 允许再次提交。
@@ -59,6 +62,61 @@ const SHOOTING_TIPS: Record<GarmentType, string[]> = {
   ],
 };
 
+// 数据源输入框统一小号样式；放在模块常量里避免 JSX 里重复一长串 className。
+const FIELD_CLASS =
+  "mt-1 w-full rounded-md border border-[#d9e2e0] bg-white px-2 py-1 text-[11px] text-[#1f2a2a] outline-none placeholder:text-[#b5c1be] focus:border-[#0f6b5c]";
+
+// 金额字段是“可选项”：空字符串表示用户明确不提供（undefined），
+// 非法输入返回 null 由提交处统一拦截，不能把 NaN 发给后端。
+function parseAmount(raw: string): number | undefined | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+// 认证/资质用逗号、中文逗号、顿号或换行分隔，去重后转成后端接受的字符串数组。
+// t88 价格历史：一行一条“YYYY-MM-DD,价格”。返回 null 表示格式错误；
+// 空文本返回 []（=用户没提供），由提交处决定不传而不是伪造数据。
+type PriceHistoryRow = { date: string; price: number };
+function parsePriceHistory(raw: string): PriceHistoryRow[] | null {
+  const rows: PriceHistoryRow[] = [];
+  for (const line of raw.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)) {
+    const parts = line.split(/[,，]/).map((item) => item.trim());
+    if (parts.length !== 2) return null;
+    const [date, priceRaw] = parts;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+    const value = Number(priceRaw);
+    if (!Number.isFinite(value) || value < 0) return null;
+    rows.push({ date, price: value });
+  }
+  return rows;
+}
+
+// t88 活动记录：可选的 JSON 对象；空文本返回 {}，非法或数组返回 null。
+function parseActivityRecord(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function splitCertifications(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\n,，、;；]+/)
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
 // onDone 的第二个参数很关键：
 // - 2 = 创建+识别都成功，向导直接从“确认属性”开始；
 // - 1 = 产品已创建但识别失败，进入第 1 步让用户重试识别，避免重复创建。
@@ -83,6 +141,36 @@ export function NewProductUpload({ onDone, onGarmentChange }: Props) {
   // 品类是创建请求的一部分，必须在 onSubmit 前确定；
   // 默认文胸，保证老用户不操作也能得到和以前一致的结果。
   const [garmentType, setGarmentType] = useState<GarmentType>("bra");
+  // 目标市场默认印尼（ID），与后端旧数据默认 GLOBAL（待选）区分开：
+  // 新任务主动选一个具体市场，旧样衣没有该字段时才显示“待选市场”。
+  const [marketRegion, setMarketRegion] = useState<MarketRegion>("ID");
+  // 平台数据源全部可选。留空 = 未提供，后端会让相关规则 skipped，
+  // 绝不能为了“看起来通过”塞默认值（如币种默认值对用户有暗示作用，但也允许改）。
+  const [currency, setCurrency] = useState(defaultCurrencyForRegion("ID"));
+  const [price, setPrice] = useState("");
+  const [salePrice, setSalePrice] = useState("");
+  const [shippingFee, setShippingFee] = useState("");
+  const [tax, setTax] = useState("");
+  const [brand, setBrand] = useState("");
+  const [brandAuthorized, setBrandAuthorized] = useState<"unknown" | "yes" | "no">(
+    "unknown",
+  );
+  const [brandDoc, setBrandDoc] = useState("");
+  const [certifications, setCertifications] = useState("");
+  const [ocrText, setOcrText] = useState("");
+  // t88 卖家资料（t89 IP-003 等人工复核规则会引用这些字段）：全部可选，留空=未提供。
+  const [contactName, setContactName] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactAddress, setContactAddress] = useState("");
+  const [responseTime, setResponseTime] = useState("");
+  const [originCountry, setOriginCountry] = useState("");
+  const [importedGoods, setImportedGoods] = useState<"unknown" | "Yes" | "No">(
+    "unknown",
+  );
+  const [priceHistoryText, setPriceHistoryText] = useState("");
+  const [marketReferencePrice, setMarketReferencePrice] = useState("");
+  const [activityRecordText, setActivityRecordText] = useState("");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -186,6 +274,37 @@ export function NewProductUpload({ onDone, onGarmentChange }: Props) {
       return;
     }
 
+    // 先校验金额：非法输入直接提示并停在表单，避免创建出“字段缺一块”的任务。
+    const priceValue = parseAmount(price);
+    const salePriceValue = parseAmount(salePrice);
+    const shippingFeeValue = parseAmount(shippingFee);
+    const taxValue = parseAmount(tax);
+    if (
+      [priceValue, salePriceValue, shippingFeeValue, taxValue].some(
+        (value) => value === null,
+      )
+    ) {
+      setError("标价、促销价、运费、税费需填非负数字；不想提供请留空。");
+      return;
+    }
+    const referencePriceValue = parseAmount(marketReferencePrice);
+    const priceHistory = parsePriceHistory(priceHistoryText);
+    const activityRecord = parseActivityRecord(activityRecordText);
+    if (referencePriceValue === null) {
+      setError("市场参考价需填非负数字；不想提供请留空。");
+      return;
+    }
+    if (priceHistory === null) {
+      setError(
+        "价格历史请按每行“YYYY-MM-DD,价格”填写，例如 2026-01-01,39.9；不想提供请留空。",
+      );
+      return;
+    }
+    if (activityRecord === null) {
+      setError('活动记录需填 JSON 对象，例如 {"campaign":"开年促销"}；不想提供请留空。');
+      return;
+    }
+
     const [main, ...details] = images;
     let createdProductId: string | null = null;
 
@@ -198,10 +317,38 @@ export function NewProductUpload({ onDone, onGarmentChange }: Props) {
       setProgress(30);
       setPhase("creating");
       const title = main.file.name.replace(/\.[^.]+$/, "") || "未命名样衣";
+      // 只把用户填写的平台数据源随创建请求提交；空值不传，语义是“未提供”。
+      // 后端在生成文案/合规时会把它们写进 generation 快照或读取 product 列。
+      const certItems = splitCertifications(certifications);
       const product = await createProduct({
         title,
         image_url: uploaded.url,
         garment_type: garmentType,
+        market_region: marketRegion,
+        currency: currency.trim() || undefined,
+        price: priceValue ?? undefined,
+        sale_price: salePriceValue ?? undefined,
+        shipping_fee: shippingFeeValue ?? undefined,
+        tax: taxValue ?? undefined,
+        brand: brand.trim() || undefined,
+        brand_authorized:
+          brandAuthorized === "unknown" ? undefined : brandAuthorized === "yes",
+        brand_authorization_document: brandDoc.trim() || undefined,
+        certifications: certItems.length ? certItems : undefined,
+        ocr_text: ocrText.trim() || undefined,
+        contact_name: contactName.trim() || undefined,
+        contact_phone: contactPhone.trim() || undefined,
+        contact_email: contactEmail.trim() || undefined,
+        contact_address: contactAddress.trim() || undefined,
+        response_time: responseTime.trim() || undefined,
+        origin_country: originCountry.trim() || undefined,
+        imported_goods: importedGoods === "unknown" ? undefined : importedGoods,
+        price_history: priceHistory.length ? priceHistory : undefined,
+        market_reference_price: referencePriceValue ?? undefined,
+        activity_record:
+          activityRecord && Object.keys(activityRecord).length
+            ? activityRecord
+            : undefined,
       });
       createdProductId = product.id;
 
@@ -267,6 +414,34 @@ export function NewProductUpload({ onDone, onGarmentChange }: Props) {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+
+        <div className="mb-4 rounded-lg border border-[#e1e9e6] bg-[#fbfcfc] px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-[#1f2a2a]">目标市场</span>
+              <p className="mt-0.5 text-[10px] text-[#8a9a9a]">
+                决定 TikTok 平台规则按哪个市场过滤；创建后不可修改，默认印尼（ID）。
+              </p>
+            </div>
+            <select
+              aria-label="目标市场"
+              className="rounded-md border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs text-[#1f2a2a] focus:border-[#0f6b5c] focus:outline-none"
+              onChange={(event) => {
+                const next = event.target.value as MarketRegion;
+                setMarketRegion(next);
+                // 币种跟着市场自动切换；用户之后仍可在数据源里手动改。
+                setCurrency(defaultCurrencyForRegion(next));
+              }}
+              value={marketRegion}
+            >
+              {MARKET_REGION_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -447,6 +622,261 @@ export function NewProductUpload({ onDone, onGarmentChange }: Props) {
       </section>
 
       <aside className="space-y-4">
+        <section className="rounded-xl border border-[#e1e9e6] bg-white p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">平台数据源（可选）</h2>
+              <p className="mt-0.5 text-[10px] leading-5 text-[#8a9a9a]">
+                供 TikTok 地区规则使用；不填也能继续流程，未提供的字段在合规页会显示为“未自动判定”，不会当成通过。
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2 py-0.5 text-[9px] text-[#5b6b6b]">
+              未填=未提供
+            </span>
+          </div>
+
+          <div className="mt-3 space-y-3">
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>价格 / 币种</span>
+                <span className="font-normal text-[#8a9a9a]">币种按市场自动填充</span>
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <input
+                  aria-label="标价"
+                  className={FIELD_CLASS}
+                  inputMode="decimal"
+                  onChange={(event) => setPrice(event.target.value)}
+                  placeholder="标价（未提供）"
+                  value={price}
+                />
+                <input
+                  aria-label="促销价"
+                  className={FIELD_CLASS}
+                  inputMode="decimal"
+                  onChange={(event) => setSalePrice(event.target.value)}
+                  placeholder="促销价（未提供）"
+                  value={salePrice}
+                />
+                <input
+                  aria-label="币种"
+                  className={FIELD_CLASS}
+                  maxLength={8}
+                  onChange={(event) => setCurrency(event.target.value)}
+                  placeholder="币种"
+                  value={currency}
+                />
+                <input
+                  aria-label="运费"
+                  className={FIELD_CLASS}
+                  inputMode="decimal"
+                  onChange={(event) => setShippingFee(event.target.value)}
+                  placeholder="运费（未提供）"
+                  value={shippingFee}
+                />
+                <input
+                  aria-label="税费"
+                  className={`${FIELD_CLASS} col-span-2`}
+                  inputMode="decimal"
+                  onChange={(event) => setTax(event.target.value)}
+                  placeholder="税费（未提供）"
+                  value={tax}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>认证 / 资质</span>
+                <span className="font-normal text-[#8a9a9a]">手动录入</span>
+              </div>
+              <textarea
+                aria-label="认证与资质"
+                className={FIELD_CLASS}
+                onChange={(event) => setCertifications(event.target.value)}
+                placeholder="一行一项，如 GOTS 认证、检测报告编号；留空=未提供"
+                rows={2}
+                value={certifications}
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>品牌授权</span>
+                <span className="font-normal text-[#8a9a9a]">手动录入</span>
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <input
+                  aria-label="品牌名称"
+                  className={FIELD_CLASS}
+                  maxLength={128}
+                  onChange={(event) => setBrand(event.target.value)}
+                  placeholder="品牌名称（未提供）"
+                  value={brand}
+                />
+                <select
+                  aria-label="品牌授权状态"
+                  className={FIELD_CLASS}
+                  onChange={(event) =>
+                    setBrandAuthorized(
+                      event.target.value as "unknown" | "yes" | "no",
+                    )
+                  }
+                  value={brandAuthorized}
+                >
+                  <option value="unknown">授权状态（未提供）</option>
+                  <option value="yes">已获品牌授权</option>
+                  <option value="no">未使用品牌/无授权</option>
+                </select>
+                <input
+                  aria-label="品牌授权文件"
+                  className={`${FIELD_CLASS} col-span-2`}
+                  maxLength={500}
+                  onChange={(event) => setBrandDoc(event.target.value)}
+                  placeholder="授权文件链接或编号（未提供）"
+                  value={brandDoc}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>卖家联系信息</span>
+                <span className="font-normal text-[#8a9a9a]">手动录入 · 留空=未提供</span>
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <input
+                  aria-label="卖家联系人"
+                  className={FIELD_CLASS}
+                  maxLength={100}
+                  onChange={(event) => setContactName(event.target.value)}
+                  placeholder="联系人（未提供）"
+                  value={contactName}
+                />
+                <input
+                  aria-label="卖家联系电话"
+                  className={FIELD_CLASS}
+                  maxLength={60}
+                  onChange={(event) => setContactPhone(event.target.value)}
+                  placeholder="联系电话（未提供）"
+                  value={contactPhone}
+                />
+                <input
+                  aria-label="卖家联系邮箱"
+                  className={FIELD_CLASS}
+                  maxLength={200}
+                  onChange={(event) => setContactEmail(event.target.value)}
+                  placeholder="联系邮箱（未提供）"
+                  value={contactEmail}
+                />
+                <input
+                  aria-label="回复时效"
+                  className={FIELD_CLASS}
+                  maxLength={60}
+                  onChange={(event) => setResponseTime(event.target.value)}
+                  placeholder="回复时效，如 24 小时内（未提供）"
+                  value={responseTime}
+                />
+                <input
+                  aria-label="卖家联系地址"
+                  className={`${FIELD_CLASS} col-span-2`}
+                  maxLength={500}
+                  onChange={(event) => setContactAddress(event.target.value)}
+                  placeholder="联系地址（未提供）"
+                  value={contactAddress}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>原产地 / 进口商品</span>
+                <span className="font-normal text-[#8a9a9a]">手动录入</span>
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <input
+                  aria-label="原产国"
+                  className={FIELD_CLASS}
+                  maxLength={200}
+                  onChange={(event) => setOriginCountry(event.target.value)}
+                  placeholder="原产国，如 China（未提供）"
+                  value={originCountry}
+                />
+                <select
+                  aria-label="是否进口商品"
+                  className={FIELD_CLASS}
+                  onChange={(event) =>
+                    setImportedGoods(
+                      event.target.value as "unknown" | "Yes" | "No",
+                    )
+                  }
+                  value={importedGoods}
+                >
+                  <option value="unknown">进口商品（未提供）</option>
+                  <option value="Yes">Yes · 是进口商品</option>
+                  <option value="No">No · 非进口商品</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>价格历史 / 市场参考价 / 活动记录</span>
+                <span className="font-normal text-[#8a9a9a]">手动录入 · 可选</span>
+              </div>
+              <div className="mt-1 space-y-2">
+                <textarea
+                  aria-label="价格历史"
+                  className={FIELD_CLASS}
+                  onChange={(event) => setPriceHistoryText(event.target.value)}
+                  placeholder={"价格历史：每行 YYYY-MM-DD,价格，如 2026-01-01,39.9；留空=未提供"}
+                  rows={2}
+                  value={priceHistoryText}
+                />
+                <input
+                  aria-label="市场参考价"
+                  className={FIELD_CLASS}
+                  inputMode="decimal"
+                  onChange={(event) => setMarketReferencePrice(event.target.value)}
+                  placeholder="市场参考价（未提供）"
+                  value={marketReferencePrice}
+                />
+                <textarea
+                  aria-label="活动记录"
+                  className={FIELD_CLASS}
+                  onChange={(event) => setActivityRecordText(event.target.value)}
+                  placeholder={'活动记录 JSON，如 {"campaign":"开年促销"}；留空=未提供'}
+                  rows={2}
+                  value={activityRecordText}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[#5b6b6b]">
+                <span>OCR / 图片文字</span>
+                <span className="font-normal text-[#9a6512]">
+                  未提供（后端尚未接自动 OCR）
+                </span>
+              </div>
+              <textarea
+                aria-label="图片文字 OCR"
+                className={FIELD_CLASS}
+                onChange={(event) => setOcrText(event.target.value)}
+                placeholder="可手动粘贴图片上的文字；留空=未提供，相关平台规则会标记为未自动判定（skipped）"
+                rows={2}
+                value={ocrText}
+              />
+            </div>
+          </div>
+          <p className="mt-3 rounded-lg border border-[#e1e9e6] bg-[#f7faf9] px-2.5 py-2 text-[10px] leading-5 text-[#5b6b6b]">
+            <span className="font-medium text-[#1f2a2a]">数据来源：</span>
+            图片宽高由服务端自动写入；商品属性来自第 2 步识别/确认；本卡内容随创建请求提交。
+            价格历史、市场参考价、活动记录、卖家联系人/电话/邮箱/地址/回复时效会写入商品资料，供 TikTok 平台规则判定；
+            未填写时仍按“人工复核/未判定（不是通过）”展示，不影响通用 8 条与流程。
+          </p>
+        </section>
+
         <section className="rounded-xl border border-[#e1e9e6] bg-white p-4">
           <h2 className="text-sm font-semibold">识别字段</h2>
           <div className="mt-3 grid grid-cols-2 gap-2">

@@ -19,7 +19,13 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
-import { API_BASE, garmentLabel, listProducts, type Product } from "@/lib/api";
+import {
+  API_BASE,
+  garmentLabel,
+  listProducts,
+  marketRegionLabel,
+  type Product,
+} from "@/lib/api";
 
 type Filter = "all" | "draft" | "recognized" | "confirmed" | "annotated";
 
@@ -306,6 +312,9 @@ export default function ProductsPage() {
                           <span>{product.sku}</span>
                           <span className="rounded-full border border-[#d9c9a3] bg-[#fbf7ec] px-1.5 py-0.5 text-[9px] text-[#8a5a16]">
                             {garmentLabel(product.garment_type)}
+                          </span>
+                          <span className="rounded-full border border-[#cfe0da] bg-[#eaf4f0] px-1.5 py-0.5 text-[9px] text-[#0f6b5c]">
+                            市场 {marketRegionLabel(product.market_region)}
                           </span>
                         </span>
                       </span>

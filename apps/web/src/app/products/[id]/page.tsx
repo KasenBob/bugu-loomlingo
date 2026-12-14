@@ -342,6 +342,7 @@ function ProductWizard() {
               <CopyConfirmStep
                 ref={confirmRef}
                 generation={selectedGeneration}
+                product={product}
                 onBlocked={setBanner}
                 onBusyChange={setConfirming}
                 onConfirmed={() => {

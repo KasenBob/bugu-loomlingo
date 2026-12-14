@@ -55,7 +55,9 @@ def _pass_all() -> dict:
 # 为什么：少一条规则会让导出闸门误判为“未检查”，学生看到的分数也会跳变。
 def test_normalize_fills_missing_rules(monkeypatch) -> None:
     monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: _pass_all())
-    result = compliance_llm.assess_compliance(_generation())
+    generation = _generation()
+    generation.platform = "shopee"  # 只测通用 8 条；TikTok 平台硬闸门另测
+    result = compliance_llm.assess_compliance(generation)
     assert len(result["checks"]) == 8
     assert result["score"] == 100
     assert result["export_allowed"] is True
