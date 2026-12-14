@@ -2146,3 +2146,43 @@ def test_composite_model_image_rejects_high_waist_without_writing(
             .count()
             == 0
         )
+
+
+# AI 多图编辑：真实商品图 + 已有正面底图 → 一张 ai-model-edit；高腰款也允许。
+def test_edit_model_image_persists_one_shot(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.headers.update(auth["admin"])
+    product_id = _create_women_panty(client, title="高腰侧拼女裤")
+    _add_upload_image(product_id, _png((1200, 1200), color="white"))
+    _add_model_image(product_id)
+    seen: dict[str, object] = {}
+
+    def fake_edit(source: bytes, base: bytes, garment_type: str, prompt=None) -> bytes:
+        seen.update(source=source, base=base, garment_type=garment_type)
+        return _png((768, 1024), color="pink")
+
+    monkeypatch.setattr("app.routes.edit_model_image", fake_edit)
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/edit", json={}
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["image"]["filename"] == "ai-model-edit.png"
+    assert body["image"]["kind"] == "model"
+    assert body["image"]["source"] == "ai"
+    assert "多图编辑" in body["warning"] and "人工复核" in body["warning"]
+    assert seen["source"] and seen["base"]
+    assert seen["garment_type"] == "women_panty"
+
+
+def test_edit_model_image_rejects_bra(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product = _create_product(client)
+    _add_upload_image(product["id"], _png())
+    _add_model_image(product["id"])
+    response = client.post(
+        f"/api/v1/products/{product['id']}/model-image/edit", json={}
+    )
+    assert response.status_code == 400
+    assert "只支持裤装" in response.json()["detail"]

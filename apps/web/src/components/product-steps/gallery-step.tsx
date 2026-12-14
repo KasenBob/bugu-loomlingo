@@ -14,7 +14,7 @@
  * 另有独立的“AI 模特（3 张，辅图）”面板：文胸固定追加
  * 正面全躯干 / 侧身约 35° / 侧身约 65°，女裤追加正面腰胯 / 侧身约 35° / 侧身约 65°，
  * 不影响主按钮与已有套图。
- * 女裤面板还并列一个“商品保真合成（实验）”次级入口：把真实平铺图贴回
+ * 女裤面板还并列一个“AI 多图编辑（实验）”次级入口：把真实平铺图贴回
  * AI 正面底图，一次 1 张，角标“AI 合成·正面”；仅 women_panty 显示。
  * 阅读顺序：KIND_LABELS 与工具函数 → generationGate 门禁 → 状态 → 首次加载 → 各类操作 → 拖拽排序 → 渲染。
  *
@@ -35,7 +35,7 @@ import {
 import {
   API_BASE,
   ApiError,
-  compositeModelImage,
+  editModelImage,
   deleteProductImage,
   exportGeneration,
   generateImageSet,
@@ -420,7 +420,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   }
 
   /**
-   * “商品保真合成（实验）”入口：仅女裤显示，和“生成腰胯/腿部三角度”并列。
+   * “AI 多图编辑（实验）”入口：仅女裤显示，和“生成腰胯/腿部三角度”并列。
    *
    * 为什么单独成入口：它不调用图像大模型，而是把真实平铺图抠出来贴回 AI 正面底图，
    * 商品结构和纹理比生成式更保真；但 2D 贴图还原不了高腰/侧拼的立体包裹，
@@ -428,19 +428,19 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
    *
    * 前置：后端要求已有一张 kind=model/source=ai 且文件名含 front 的正面底图，
    * 以及一张 source=upload 的真实平铺图；否则返回 400，页面只展示错误、不写库。
-   * 一次固定 1 张，容量按“当前 + 1”预检；warning 永远非空，原样放 notice。
+   * 一次固定 1 张，容量按“当前 + 1”预检；没有底图时后端先现场生成正面底图再编辑；warning 原样放 notice。
    */
   async function generateComposite() {
     if (compositeBusy || modelBusy) return;
     if (product?.garment_type !== "women_panty") {
-      setError("商品保真合成目前只支持女裤");
+      setError("AI 多图编辑目前只支持女裤");
       return;
     }
     if (images.length + 1 > 20) {
       setError(
         images.length >= 20
-          ? "单款套图已满 20 张（单款上限），请先删除一些图片再合成"
-          : "剩余不足 1 张（单款上限 20 张），请先删除一些图片再合成",
+          ? "单款套图已满 20 张（单款上限），请先删除一些图片再编辑"
+          : "剩余不足 1 张（单款上限 20 张），请先删除一些图片再编辑",
       );
       return;
     }
@@ -448,7 +448,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
     setError("");
     setNotice("");
     try {
-      const result = await compositeModelImage(id);
+      const result = await editModelImage(id);
       // 只追加本次 1 张，不清空已有图；角标由 imageLabel 按 filename 识别。
       setImages((prev) => [...prev, result.image]);
       // warning 是后端给的完整复核提示（含“仅供示意/不能替代主图”），不要改写。
@@ -459,7 +459,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       }
       // t41 起高腰/侧拼等高风险版型返回 422：后端早退、不写库、不占容量，
       // 前端只展示 detail 里的中文原因，不追加图片、不显示成功角标/notice。
-      setError(err instanceof Error ? err.message : "商品保真合成失败");
+      setError(err instanceof Error ? err.message : "AI 多图编辑失败");
     } finally {
       setCompositeBusy(false);
     }
@@ -805,7 +805,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
                   onClick={generateComposite}
                   type="button"
                 >
-                  {compositeBusy ? "合成中…" : "商品保真合成（实验）"}
+                  {compositeBusy ? "编辑中…" : "AI 多图编辑（实验）"}
                 </button>
               ) : null}
             </div>

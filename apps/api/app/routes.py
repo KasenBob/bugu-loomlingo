@@ -150,6 +150,7 @@ from app.services.content import (
 )
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
+from app.services.model_edit import ModelEditError, edit_model_image
 from app.services.image_edit import (
     CompositeImageError,
     compose_model_image,
@@ -889,6 +890,117 @@ def composite_product_model_image(
         warning=warning,
         review_required=True,
         applicable=applicable,
+    )
+
+
+@router.post(
+    "/products/{product_id}/model-image/edit",
+    response_model=CompositeImageOut,
+    status_code=201,
+)
+def edit_product_model_image(
+    product_id: str,
+    payload: ModelImageRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_content_editor),
+) -> CompositeImageOut | JSONResponse:
+    """多图编辑：真实商品图 + AI 模特底图，生成一张实验辅图。
+
+    与 composite 的区别：不走 2D 贴图，而是把真实商品图和模特底图一起交给
+    wan2.7-image-pro 做多图编辑；高腰/侧拼也能出图，但仍可能简化侧片/花纹。
+    没有正面底图时现场生成一张正面底图，再编辑；只把最终编辑图写入 20 张容量。
+    """
+    product = db.get(Product, product_id)
+    _assert_product_access(product, user)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    if product.garment_type not in {"women_panty", "men_panty"}:
+        raise HTTPException(status_code=400, detail="AI 多图编辑目前只支持裤装")
+
+    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    count = (
+        db.query(func.count(ProductImage.id))
+        .filter(ProductImage.product_id == product_id)
+        .scalar()
+        or 0
+    )
+    if count + 1 > 20:
+        raise HTTPException(status_code=400, detail="套图最多 20 张，请先删除一些图片")
+
+    rows = (
+        db.query(ProductImage)
+        .filter(ProductImage.product_id == product_id)
+        .order_by(ProductImage.sort_order, ProductImage.created_at)
+        .all()
+    )
+    source_row = next((row for row in rows if row.source == "upload"), None)
+    relative = source_row.image_url.removeprefix("/media/") if source_row else None
+    if not relative and product.image_url:
+        relative = product.image_url.removeprefix("/media/")
+    if not relative:
+        raise HTTPException(status_code=400, detail="请先上传真实平铺商品图")
+    source_path = Path(settings.storage_dir) / relative
+    if not source_path.is_file():
+        raise HTTPException(status_code=404, detail="真实平铺商品图文件不存在")
+    source_bytes = source_path.read_bytes()
+
+    base_row = next(
+        (
+            row
+            for row in reversed(rows)
+            if row.kind == "model"
+            and row.source == "ai"
+            and "front" in (row.filename or "")
+        ),
+        None,
+    )
+    base_bytes: bytes | None = None
+    if base_row:
+        base_path = Path(settings.storage_dir) / base_row.image_url.removeprefix("/media/")
+        if base_path.is_file():
+            base_bytes = base_path.read_bytes()
+
+    if base_bytes is None:
+        # 现场生成一张正面底图，只用于本次编辑，不占容量；失败直接 502。
+        try:
+            generated = generate_model_images(
+                source_bytes, garment_type=product.garment_type, structure=True
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("多图编辑底图生成失败")
+            raise HTTPException(status_code=502, detail="生成模特底图失败，请稍后重试") from exc
+        front = next((item for item in generated if item.data), None)
+        if not front or front.data is None:
+            raise HTTPException(status_code=502, detail="生成模特底图失败，请稍后重试")
+        base_bytes = front.data
+
+    try:
+        data = edit_model_image(
+            source_bytes,
+            base_bytes,
+            product.garment_type,
+            payload.prompt if payload else None,
+        )
+    except ModelEditError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("多图编辑失败")
+        raise HTTPException(status_code=502, detail="AI 多图编辑失败，请稍后重试") from exc
+
+    try:
+        image = _persist_model_image(db, product_id, "edit", data)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("多图编辑图片保存失败")
+        raise HTTPException(status_code=502, detail="编辑图保存失败，请稍后重试") from exc
+
+    return CompositeImageOut(
+        image=ProductImageOut.model_validate(image),
+        warning=(
+            "实验多图编辑：商品结构/颜色/蕾丝细节仍需人工复核；"
+            "高腰/侧拼可能被简化，只能作为详情页/氛围图，不能替代真实主图。"
+        ),
+        review_required=True,
+        applicable=True,
     )
 
 

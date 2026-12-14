@@ -747,6 +747,13 @@ type CompositeModelImage = {
  * 失败：400 非女裤/容量不足/缺底图或平铺图，404 文件不存在，502 合成失败；
  * 均转成 ApiError 由页面展示，后端在写库前失败，不会留下半张记录。
  */
+export function editModelImage(productId: string, prompt?: string) {
+  return request<CompositeModelImage>(
+    `/api/v1/products/${productId}/model-image/edit`,
+    { method: "POST", body: JSON.stringify({ prompt: prompt ?? null }) },
+  );
+}
+
 export function compositeModelImage(productId: string) {
   return request<CompositeModelImage>(
     `/api/v1/products/${productId}/model-image/composite`,
