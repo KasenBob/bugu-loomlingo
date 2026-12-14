@@ -289,3 +289,12 @@ def test_men_panty_prompt_reserves_male_model_wording() -> None:
     prompt = image_edit.build_model_prompt(35, garment_type="men_panty")
     assert "男模" in prompt
     assert "腰胯" in prompt and "大腿中部" in prompt
+
+
+def test_men_panty_prompt_forbids_pockets_and_hands_in_pockets() -> None:
+    """男裤平角款两侧不能出现口袋/鼓包；手不能插兜撑起裤身。"""
+    prompt = image_edit.build_model_prompt(0, garment_type="men_panty")
+    assert "不要插兜" in prompt
+    assert "参考图没有口袋时绝对不要新增口袋" in prompt
+    assert "不得出现口袋鼓包" in prompt
+    assert "双手自然垂在身体两侧" in prompt
