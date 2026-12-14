@@ -19,6 +19,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from app.services.auto_evidence import AUTO_EVIDENCE_MIN_CONFIDENCE
+
 PLATFORM = "tiktok"
 
 # 与通用 8 条规则保持一致的 fallback 清单；非 TikTok 平台在响应里
@@ -133,6 +135,75 @@ def _attribute(product: Any, key: str) -> Any:
     return getattr(product, key, None)
 
 
+
+def _auto_analysis(product: Any) -> dict[str, Any] | None:
+    """返回 Product.visual_analysis 中由自动分析写出的对象（source=ai）。"""
+    analysis = getattr(product, "visual_analysis", None)
+    if isinstance(analysis, dict) and analysis.get("source") == "ai":
+        return analysis
+    return None
+
+
+def _auto_confidence(analysis: dict[str, Any]) -> float:
+    """读取自动证据置信度；脏数据/字符串按 0 处理，绝不默认成高置信。"""
+    value = analysis.get("confidence")
+    if isinstance(value, bool) or value is None:
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if number > 1:
+        number = number / 100 if number <= 100 else 1.0
+    return max(0.0, min(1.0, number))
+
+
+def _auto_usable(ctx: _Context) -> bool:
+    """自动证据只有 source=ai 且置信度达到阈值才参与规则判定。"""
+    analysis = _auto_analysis(ctx.product)
+    if analysis is None:
+        return False
+    return _auto_confidence(analysis) >= AUTO_EVIDENCE_MIN_CONFIDENCE
+
+
+def _auto_features(ctx: _Context) -> dict[str, Any] | None:
+    """返回可用的自动视觉 feature；低置信/手工 visual_analysis 一律返回 None。"""
+    if ctx.product is None or not _auto_usable(ctx):
+        return None
+    analysis = _auto_analysis(ctx.product)
+    return analysis if isinstance(analysis, dict) else None
+
+
+def _auto_ocr(ctx: _Context) -> str:
+    """自动 OCR 文本；只有可用自动证据才返回，否则空串交给手工/跳过。"""
+    if ctx.product is None or not _auto_usable(ctx):
+        return ""
+    analysis = _auto_analysis(ctx.product)
+    return _as_text(analysis.get("ocr_text")) if analysis else ""
+
+
+def _image_status(ctx: _Context, data_id: str) -> str:
+    """图片证据三态：低置信自动结果按 missing，手工输入保留 available 回退。"""
+    product = ctx.product
+    if product is None:
+        return "missing"
+    analysis = _auto_analysis(product)
+    if data_id == "image.visual_analysis":
+        if analysis is not None:
+            return "available" if _auto_usable(ctx) else "missing"
+        return _value_status(getattr(product, "visual_analysis", None))
+    current = getattr(product, "ocr_text", None)
+    current_text = _as_text(current)
+    if current_text:
+        if analysis is not None and current_text == _as_text(analysis.get("ocr_text")):
+            return "available" if _auto_usable(ctx) else "missing"
+        # 与自动 OCR 不同：视为用户手工修订，优先且不受低置信影响。
+        return "available"
+    if analysis is not None and _auto_usable(ctx) and _as_text(analysis.get("ocr_text")):
+        return "available"
+    return _value_status(current)
+
+
 class _Context:
     """一次判定所需的只读上下文；字段取值集中在这里，规则函数不碰 ORM。"""
 
@@ -201,14 +272,29 @@ class _Context:
         if field == "images":
             return self.images
         if field == "images.text":
-            # t76 过渡：OCR 文本先挂在 Product.ocr_text；没有就交人工，不用空文本误判 pass。
-            return getattr(self.product, "ocr_text", None) if self.product is not None else None
+            if self.product is None:
+                return None
+            current = getattr(self.product, "ocr_text", None)
+            analysis = _auto_analysis(self.product)
+            if analysis is not None:
+                auto_text = _as_text(analysis.get("ocr_text"))
+                if _as_text(current):
+                    # 用户手工改过 OCR（与自动文本不同）时优先手工，不被自动结果覆盖；
+                    # 若仍等于自动文本但置信度低，则视作不可用，交人工。
+                    if _as_text(current) != auto_text:
+                        return current
+                    return current if _auto_usable(self) else None
+                if _auto_usable(self) and auto_text:
+                    return auto_text
+                return None
+            return current
         if field == "images.visual_analysis":
-            return (
-                getattr(self.product, "visual_analysis", None)
-                if self.product is not None
-                else None
-            )
+            if self.product is None:
+                return None
+            analysis = _auto_analysis(self.product)
+            if analysis is not None:
+                return analysis if _auto_usable(self) else None
+            return getattr(self.product, "visual_analysis", None)
         if field == "skus.sizes":
             return self.content.get("skus") or getattr(self.product, "skus", None)
         if field.startswith("attributes."):
@@ -315,14 +401,8 @@ def _data_status(ctx: _Context, data_id: str) -> str:
         if all(value not in (None, 0) for value in values):
             return "available"
         return "missing"
-    if data_id in {"image.ocr_text"}:
-        return _value_status(
-            getattr(ctx.product, "ocr_text", None) if ctx.product is not None else None
-        )
-    if data_id in {"image.visual_analysis"}:
-        return _value_status(
-            getattr(ctx.product, "visual_analysis", None) if ctx.product is not None else None
-        )
+    if data_id in {"image.ocr_text", "image.visual_analysis"}:
+        return _image_status(ctx, data_id)
     if data_id.startswith("video."):
         items = _video_items(ctx)
         if items is None:
@@ -816,6 +896,19 @@ def _composition_layers(rule: dict[str, Any], ctx: _Context) -> tuple[str, str, 
     )
 
 
+_VISUAL_FEATURE_LABELS = {
+    "blur": "图片模糊",
+    "pixelation": "图片像素化",
+    "obstruction_by_sticker_or_watermark": "贴纸/水印遮挡商品",
+    "product_obscured": "商品被遮挡",
+    "accessories_not_included": "出现未随商品附赠的配件",
+    "items_not_delivered": "出现不随单交付的物品",
+    "misleading_before_after_comparison": "误导性前后对比",
+    "misleading_effect_exaggeration": "夸大效果图",
+    "untrue_omission": "遗漏重要信息",
+}
+
+
 def _evaluate_rule(rule: dict[str, Any], ctx: _Context) -> tuple[str, str, str] | None:
     """返回 (level, message, suggestion)；None 表示当前数据不足以判定，跳过。"""
     condition = rule.get("condition") or {}
@@ -835,6 +928,98 @@ def _evaluate_rule(rule: dict[str, Any], ctx: _Context) -> tuple[str, str, str] 
 
     if kind == "composition_layers":
         return _composition_layers(rule, ctx)
+
+    if kind == "image_visual_rules":
+        features = _auto_features(ctx)
+        if features is None:
+            return None
+        main_cfg = condition.get("main_image") or {}
+        gallery_cfg = condition.get("gallery") or {}
+        problems: list[str] = []
+        missing: list[str] = []
+
+        background = str(features.get("background") or "").lower()
+        if not background or background == "unknown":
+            missing.append("主图背景")
+        elif background not in {"white", "solid_white", "solid_color", "pure_color"}:
+            problems.append("主图背景不是纯色")
+
+        coverage = features.get("product_coverage_percent")
+        if isinstance(coverage, (int, float)) and not isinstance(coverage, bool):
+            min_coverage = int(
+                (main_cfg.get("product_coverage_min_percent") or {}).get("default", 60)
+            )
+            if coverage < min_coverage:
+                problems.append(f"商品占画面 {int(coverage)}%，不足 {min_coverage}%")
+        else:
+            missing.append("商品占画面比例")
+
+        flag_rules = [
+            ("front_view_in_entirety", "主图未完整展示正面", "主图正面完整性"),
+            ("not_cropped", "主图商品被裁切", "主图完整度"),
+            ("color_image", "图片不是彩色", "图片彩色度"),
+        ]
+        if main_cfg.get("must_show_front_view_in_entirety") is not None or gallery_cfg:
+            for feature, problem, label in flag_rules:
+                value = features.get(feature)
+                if value is True:
+                    continue
+                if value is False:
+                    problems.append(problem)
+                else:
+                    missing.append(label)
+
+        gallery_flags = [
+            ("must_be_high_quality", "high_quality", "图片清晰度不足"),
+            ("each_image_different_angle", "different_angles", "多张图未展示不同角度"),
+            ("no_duplicate_same_angle", "no_duplicate_same_angle", "多张图角度重复"),
+        ]
+        for config_key, feature, problem in gallery_flags:
+            if not gallery_cfg.get(config_key):
+                continue
+            value = features.get(feature)
+            if value is True:
+                continue
+            if value is False:
+                problems.append(problem)
+            else:
+                missing.append(problem)
+
+        if problems:
+            return hit("自动视觉识别：" + "；".join(problems))
+        if missing:
+            return None
+        return passed()
+
+    if kind == "image_content_rules":
+        features = _auto_features(ctx)
+        if features is None:
+            return None
+        forbid = [str(item) for item in condition.get("forbid") or []]
+        hits = [item for item in forbid if features.get(item) is True]
+        if hits:
+            labels = "、".join(_VISUAL_FEATURE_LABELS.get(item, item) for item in hits)
+            return hit(f"自动视觉识别命中：{labels}。")
+        if condition.get("require_authentic_product_reflection"):
+            authentic = features.get("authentic_product_reflection")
+            if authentic is False:
+                return hit("自动视觉识别：图片中的商品与文案/实际交付不一致或含误导性对比。")
+            if authentic is None:
+                return None
+        if any(features.get(item) is None for item in forbid):
+            return None
+        return passed()
+
+    if kind == "cross_field_consistency":
+        features = _auto_features(ctx)
+        if features is None:
+            return None
+        consistent = features.get("consistent_with_listing")
+        if consistent is True:
+            return passed()
+        if consistent is False:
+            return hit("自动视觉识别：图片与标题/描述/属性/规格存在不一致。")
+        return None
 
     if kind == "regex":
         text = ctx.text_of(str(condition.get("field") or ""))
@@ -1070,6 +1255,20 @@ def _evaluate_rule(rule: dict[str, Any], ctx: _Context) -> tuple[str, str, str] 
         return passed() if evidence.strip() else hit()
 
     if kind == "ip_infringement":
+        features = _auto_features(ctx)
+        if features is not None:
+            has_logo = features.get("logo") is True
+            logo_text = _as_text(features.get("brand_logo_text"))
+            if has_logo or logo_text:
+                product = ctx.product
+                authorized = bool(getattr(product, "brand_authorized", None)) and bool(
+                    getattr(product, "brand_authorization_document", None)
+                )
+                if not authorized:
+                    where = f"（{logo_text}）" if logo_text else ""
+                    return hit(
+                        f"自动视觉识别到品牌 logo/标识{where}；请提供品牌授权文件，或移除相关标识后重试。"
+                    )
         text = ctx.text_of("title,description,bullets")
         for term in condition.get("forbid_terms") or []:
             if str(term).lower() in text.lower():
@@ -1224,6 +1423,7 @@ def _manual_review_dicts(generation: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows:
         confirmed_at = getattr(row, "confirmed_at", None)
+        revoked_at = getattr(row, "revoked_at", None)
         out.append(
             {
                 "id": getattr(row, "id", None),
@@ -1233,8 +1433,16 @@ def _manual_review_dicts(generation: Any) -> list[dict[str, Any]]:
                 "note": getattr(row, "note", None),
                 "confirmed_by": getattr(row, "confirmed_by", None),
                 "confirmed_by_id": getattr(row, "confirmed_by_id", None),
-                "confirmed_at": confirmed_at.isoformat() if hasattr(confirmed_at, "isoformat") else confirmed_at,
+                "confirmed_at": (
+                    confirmed_at.isoformat() if hasattr(confirmed_at, "isoformat") else confirmed_at
+                ),
                 "status": getattr(row, "status", "confirmed"),
+                # t93 撤销/驳回审计：重新确认后仍保留最近一次撤销记录。
+                "revoked_by": getattr(row, "revoked_by", None),
+                "revoked_at": (
+                    revoked_at.isoformat() if hasattr(revoked_at, "isoformat") else revoked_at
+                ),
+                "review_note": getattr(row, "review_note", None),
             }
         )
     return out

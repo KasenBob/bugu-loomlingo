@@ -2763,3 +2763,138 @@ def test_tiktok_manual_review_roles_and_invalid_rule(client, auth, monkeypatch) 
     )
     assert bypass.status_code == 409, bypass.text
     assert "不是可人工确认" in bypass.json()["detail"]
+
+
+def test_tiktok_manual_review_revoke_reject_and_reconfirm(
+    client, auth, monkeypatch
+) -> None:
+    """t93：确认→撤销→409；重复撤销幂等；驳回→409；再确认→200。"""
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+    report = _platform_report(
+        platform_skipped=1,
+        manual_review_required=True,
+        manual_fields=["image.visual_analysis"],
+        manual_review_rule_ids=["TIKTOK-IMAGE-005"],
+        manual_review_warning="人工复核项未自动验证：image.visual_analysis。",
+        rules_skipped=["TIKTOK-IMAGE-005"],
+        rules_skipped_details=[
+            {
+                "rule_id": "TIKTOK-IMAGE-005",
+                "reason": "missing_data",
+                "missing_fields": ["image.visual_analysis"],
+                "manual_fields": ["image.visual_analysis"],
+                "detail": "人工未提供",
+            }
+        ],
+    )
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
+    base = f"/api/v1/generations/{generation_id}"
+
+    # 没有确认记录时不能凭空撤销/驳回。
+    missing = client.post(f"{base}/manual-reviews/TIKTOK-IMAGE-005/revoke")
+    assert missing.status_code == 404, missing.text
+
+    confirmed = client.post(
+        f"{base}/manual-reviews", json={"rule_id": "TIKTOK-IMAGE-005"}
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert client.post(f"{base}/export").status_code == 200
+
+    revoked = client.post(
+        f"{base}/manual-reviews/TIKTOK-IMAGE-005/revoke",
+        json={"review_note": "复核发现图片缺失"},
+        headers=auth["reviewer"],
+    )
+    assert revoked.status_code == 200, revoked.text
+    body = revoked.json()
+    assert body["status"] == "revoked"
+    assert body["revoked_by"] == "复核员"
+    assert body["revoked_at"]
+    assert body["review_note"] == "复核发现图片缺失"
+
+    blocked = client.post(f"{base}/export")
+    assert blocked.status_code == 409, blocked.text
+    assert "TIKTOK-IMAGE-005" in blocked.json()["detail"]
+    assert "image.visual_analysis" in blocked.json()["detail"]
+
+    # 重复撤销幂等：状态不变，不刷新审计时间/备注。
+    again = client.post(
+        f"{base}/manual-reviews/TIKTOK-IMAGE-005/revoke",
+        json={"review_note": "重复调用不应覆盖"},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "revoked"
+    assert again.json()["revoked_at"] == body["revoked_at"]
+    assert again.json()["review_note"] == "复核发现图片缺失"
+
+    reconfirmed = client.post(
+        f"{base}/manual-reviews",
+        json={"rule_id": "TIKTOK-IMAGE-005", "note": "已补充信息，再次确认"},
+    )
+    assert reconfirmed.status_code == 200, reconfirmed.text
+    assert reconfirmed.json()["status"] == "confirmed"
+    assert reconfirmed.json()["confirmed_by"] == "管理员"
+    assert reconfirmed.json()["revoked_by"] == "复核员"
+    exported = client.post(f"{base}/export")
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["X-Manual-Review-Confirmed"] == "true"
+    with zipfile.ZipFile(BytesIO(exported.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    compliance = manifest["compliance"]
+    assert compliance["manual_review_confirmed"] is True
+    assert compliance["manual_reviews"][0]["status"] == "confirmed"
+    assert compliance["manual_reviews"][0]["revoked_by"] == "复核员"
+
+    rejected = client.post(
+        f"{base}/manual-reviews/TIKTOK-IMAGE-005/reject",
+        json={"note": "驳回：图片仍不可见"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["revoked_by"] == "管理员"
+    assert rejected.json()["review_note"] == "驳回：图片仍不可见"
+    rejected_export = client.post(f"{base}/export")
+    assert rejected_export.status_code == 409, rejected_export.text
+    assert "TIKTOK-IMAGE-005" in rejected_export.json()["detail"]
+
+    # 重复驳回幂等，再次确认仍可覆盖 rejected。
+    rejected_again = client.post(
+        f"{base}/manual-reviews/TIKTOK-IMAGE-005/reject",
+        headers=auth["labeler"],
+    )
+    assert rejected_again.status_code == 200, rejected_again.text
+    assert rejected_again.json()["status"] == "rejected"
+    assert rejected_again.json()["revoked_by"] == "管理员"
+    final = client.post(
+        f"{base}/manual-reviews", json={"rule_id": "TIKTOK-IMAGE-005"}
+    )
+    assert final.status_code == 200, final.text
+    assert final.json()["status"] == "confirmed"
+    assert client.post(f"{base}/export").status_code == 200
+
+    listed = client.get(f"{base}/manual-reviews")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["status"] == "confirmed"
+
+
+def test_manual_review_revoke_reject_non_tiktok_unchanged(client, auth) -> None:
+    """非 TikTok：不要求人工确认，也不能通过对它调用撤销/驳回产生副作用。"""
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="shopee"
+    )
+    _set_compliant_content(generation_id)
+    assert client.get(f"/api/v1/generations/{generation_id}/manual-reviews").json() == []
+    revoked = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews/TIKTOK-IMAGE-005/revoke"
+    )
+    assert revoked.status_code == 409, revoked.text
+    rejected = client.post(
+        f"/api/v1/generations/{generation_id}/manual-reviews/TIKTOK-IMAGE-005/reject"
+    )
+    assert rejected.status_code == 409, rejected.text

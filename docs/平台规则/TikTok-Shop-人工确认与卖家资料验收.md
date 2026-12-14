@@ -167,3 +167,39 @@ product.attributes.style.evidence = "网眼面料与功能性结构"
 
 - 市场强制、卖家资料 8 字段读写与 listing、人工确认 409→200/blocking 409/manifest、回归与构建均通过。
 - COMPOSITION-003 对“多材质未分层”在真实 T78 属性上返回 `pass`（`platform_rules.py:768-777` 将 `style.evidence` 的“面料”当成层次关键词），验收项 4 未满足；需修复后复验。
+
+---
+
+## 7. t92 修复复验记录（2026-12-14）
+
+- 复验版本：提交 `06fed0d`（工作区干净，`git status` 无未提交业务改动）。
+- 修复内容：
+  - `apps/api/app/services/platform_rules.py:763-778` 新增 `_composition_attr_strings`，只读取 `fabric / material / composition / shell / lining / filling / padding / trim` 成分相关字段（递归 `items` / `attributes`），不再把 `style.evidence`、卖点、尺码等文本拼入成分判断。
+  - `platform_rules.py:780-793` 的 `_composition_layers` 改用该函数。
+  - 新增 `tests/test_platform_rules.py::test_composition_003_ignores_non_composition_evidence`：`style.evidence="网眼面料与功能性结构"` 时多材质仍应 warn。
+
+### 7.1 真实 T78 复现结果
+
+在 T78 真实 generation（`cd4f1d43-1419-4e3b-adc8-c136af8e7929`，`style.evidence="网眼面料与功能性结构"`）上临时将 `market_region=US`、`content.fabric="100% cotton with polyester trim"`，并调用合规检查：
+
+```text
+TIKTOK-COMPOSITION-003 = warn
+检测到多种材质（cotton、polyester）并列，但未按主/次成分或面料/里料/填充分层标注。
+建议：请按“面料/里料/填充”逐层标注，或至少写明主成分/次成分及占比，例如“面料：95% 棉、5% 氨纶；里料：100% 涤纶”。
+```
+
+- UI 第 4 步显示“多材质提示（TIKTOK-COMPOSITION-003 · 需修改）”、命中详情与可执行建议，平台导出 409：`docs/交付文档/screenshots/tiktok-data/t92-01-composition-warn.png`。
+- 该临时画面同时命中 `TIKTOK-ORIGIN-001`（T78 历史 `attributes.origin_country=Thailand` 与 `Product.origin_country=China` 冲突），属于原产物料冲突，不是本次 COMPOSITION-003 修复引入；不影响成分规则证据。
+- 复验后已恢复 T78：`market_region=TH`、generation snapshot 回退（原为 `None`）、`content.fabric="92% Polyester / 8% Spandex"`，重新 confirm + compliance → `score=100, platform_score=100, export_allowed=true`，人工确认 5 条仍在，export 200（`X-Compliance-Warning: manual-review-required`）：`docs/交付文档/screenshots/tiktok-data/t92-02-t78-restored.png`。
+
+### 7.2 单元/场景回归
+
+- 官方测试：`uv run pytest -q tests/test_platform_rules.py` → **29 passed**（含新增 evidence 回归用例）。
+- 合成场景：单材质（构造 attributes 与 fabric 一致）→ pass；分层 `Shell/Lining` → pass；主/次 `Primary/Secondary` → pass；比例 `95% cotton, 5% elastane` → pass；缺 fabric → `skipped`（非 pass）。
+- 说明：在 T78 上仅把 `content.fabric` 改成 `100% cotton` 而保留其历史 `attributes.material=Polyester` 时仍会 warn，这是成分数据本身冲突（cotton + polyester），不是单材质误报；干净单材质由官方单测覆盖。
+- 全量：`cd apps/api && uv run pytest -q` → **219 passed, 2 warnings in 34.62s**；`ruff` 0；`pnpm lint` 0；`tsc --noEmit` 0；`pnpm build` 0；`git diff --check` 0。
+- 其他回归抽查：P0 文胸 GLOBAL 导出仍 409（必须选择市场）；T78 TH 卖家邮箱 `seller@example.com` 仍在、人工确认 5 条仍在、导出 200；三品类/20 张上限/Shopee fallback 由 219 个测试覆盖。
+
+### 7.3 t92 结论
+
+**通过（P1 已关闭）**：COMPOSITION-003 在多材质未分层 + `style.evidence` 含“面料”的真实 T78 数据上正确返回 warn 并给可执行建议；单材质/分层/主次/缺 fabric 测试全部通过；市场、卖家资料、人工确认与回归均无退化。

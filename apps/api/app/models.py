@@ -199,6 +199,11 @@ class ComplianceManualReview(Base):
     )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="confirmed", server_default="confirmed")
+    # t93：撤销/驳回审计。status=revoked/rejected 时记录是谁、何时、为什么；
+    # 重新 confirm 只改 status 与 confirmed_*，不删除撤销/驳回痕迹，便于追溯。
+    revoked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

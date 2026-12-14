@@ -260,6 +260,9 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     manualRuleIds.includes(review.rule_id),
   );
   const manualPending = compliance?.manual_review_pending_rule_ids ?? [];
+  const confirmedReviewCount = manualReviews.filter(
+    (review) => review.status === "confirmed",
+  ).length;
   const sellerFields: { label: string; value: string }[] = [
     { label: "联系人", value: product.contact_name || "未提供" },
     { label: "电话", value: product.contact_phone || "未提供" },
@@ -431,7 +434,7 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
             {compliance?.manual_review_required ? (
               compliance.manual_review_confirmed ? (
                 <p className="mt-1 text-[#0f6b5c]">
-                  全部人工复核项已确认（{manualReviews.length} 条），可进入第 6 步导出；导出仍会附带人工复核 warning。
+                  全部人工复核项已确认（{confirmedReviewCount} 条），可进入第 6 步导出；导出仍会附带人工复核 warning。
                 </p>
               ) : (
                 <p className="mt-1 text-[#8a5a16]">
@@ -446,21 +449,51 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
             )}
             {manualReviews.length > 0 ? (
               <div className="mt-2 space-y-1">
-                {manualReviews.map((review) => (
-                  <div className="rounded border border-[#e1e9e6] bg-white px-2.5 py-2" key={review.id}>
-                    <span className="font-medium text-[#1f2a2a]">{review.rule_id}</span>
-                    <span className="ml-2 text-[#5b6b6b]">
-                      确认人：{review.confirmed_by || "—"} · 确认时间：{confirmedAt(review.confirmed_at)}
-                    </span>
-                    <div className="mt-1 text-[#5b6b6b]">
-                      确认字段：
-                      {review.fields.length > 0
-                        ? review.fields.map((field) => `${dataFieldLabel(field)}（${field}）`).join("、")
-                        : "—"}
-                      {review.note ? ` · 备注：${review.note}` : ""}
+                {manualReviews.map((review) => {
+                  // t93：撤销/驳回后记录仍在 manual_reviews 中（status 不再是 confirmed），
+                  // 文案确认页不能把历史上确认过、当前已撤销的记录说成“已确认”。
+                  const statusLabel =
+                    review.status === "revoked"
+                      ? "已撤销 · 待重新确认"
+                      : review.status === "rejected"
+                        ? "已驳回 · 待重新确认"
+                        : "已确认";
+                  return (
+                    <div className="rounded border border-[#e1e9e6] bg-white px-2.5 py-2" key={review.id}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-[#1f2a2a]">{review.rule_id}</span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                            review.status === "confirmed"
+                              ? "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
+                              : "border-[#efd3a3] bg-[#fdf1de] text-[#8a5a16]"
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                        <span className="text-[#5b6b6b]">
+                          确认人：{review.confirmed_by || "—"} · 确认时间：{confirmedAt(review.confirmed_at)}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[#5b6b6b]">
+                        确认字段：
+                        {review.fields.length > 0
+                          ? review.fields.map((field) => `${dataFieldLabel(field)}（${field}）`).join("、")
+                          : "—"}
+                      </div>
+                      {review.note ? (
+                        <div className="mt-1 text-[#5b6b6b]">确认备注：{review.note}</div>
+                      ) : null}
+                      {review.revoked_at || review.revoked_by || review.review_note ? (
+                        <div className="mt-1 text-[#8a5a16]">
+                          最近撤销/驳回记录：操作人 {review.revoked_by || "—"} · 时间{" "}
+                          {confirmedAt(review.revoked_at)}
+                          {review.review_note ? ` · 原因：${review.review_note}` : ""}
+                        </div>
+                      ) : null}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : null}
           </div>

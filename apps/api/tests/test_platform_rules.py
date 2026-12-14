@@ -5,6 +5,8 @@ fallback、单条重查能返回平台规则。通用 8 条规则仍单独断言
 改变原有评分/checks 形状。
 """
 
+from datetime import UTC, datetime
+
 from app.models import ComplianceManualReview, Generation, Product, ProductImage
 from app.services import compliance_llm
 from app.services.platform_rules import (
@@ -415,6 +417,19 @@ def test_platform_gate_manifest_requires_manual_confirmation(monkeypatch) -> Non
     assert confirmed_result["manual_review_confirmed"] is True
     assert confirmed_result["manual_review_pending_rule_ids"] == []
     assert confirmed_result["manual_reviews"][0]["rule_id"] == "TIKTOK-IMAGE-005"
+
+    # t93：撤销/驳回后只认 confirmed，导出立即回到禁止；审计字段同步进报告。
+    generation.manual_reviews[0].status = "revoked"
+    generation.manual_reviews[0].revoked_by = "复核员"
+    generation.manual_reviews[0].revoked_at = datetime.now(UTC)
+    generation.manual_reviews[0].review_note = "复核有误"
+    revoked_result = attach_platform_fields(generation, dict(generic))
+    assert revoked_result["export_allowed"] is False
+    assert revoked_result["manual_review_confirmed"] is False
+    assert revoked_result["manual_review_pending_rule_ids"] == ["TIKTOK-IMAGE-005"]
+    assert revoked_result["manual_reviews"][0]["status"] == "revoked"
+    assert revoked_result["manual_reviews"][0]["revoked_by"] == "复核员"
+    assert revoked_result["manual_reviews"][0]["review_note"] == "复核有误"
 
 
 def test_origin_columns_drive_origin_rules_and_skip_reason_is_supplementable() -> None:

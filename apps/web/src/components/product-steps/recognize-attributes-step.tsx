@@ -20,6 +20,7 @@ import { useParams } from "next/navigation";
 import { Suspense, forwardRef, useEffect, useImperativeHandle, useState } from "react";
 
 import { ProductNav } from "@/components/product-nav";
+import { AutoEvidenceCard } from "@/components/product-steps/auto-evidence-card";
 import { SellerProfileCard } from "@/components/product-steps/seller-profile-card";
 import {
   API_BASE,
@@ -552,6 +553,9 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
   const [sizeChartError, setSizeChartError] = useState<string | null>(null);
   const [fields, setFields] = useState<AnnotationField[]>([]);
   const [confirming, setConfirming] = useState(false);
+  // t95：重新识别后旧 visual_analysis 可能还在本地 product 中（后端只排队后台重算），
+  // 用独立标记让自动证据卡先隐藏旧结果，等用户/后台重跑成功后再恢复显示。
+  const [evidenceInvalidated, setEvidenceInvalidated] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -678,6 +682,7 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
       setError(null);
       const updated = await recognizeProduct(product.id);
       setProduct(updated);
+      setEvidenceInvalidated(true);
       onRefresh?.();
       setRecognizeProgress(100);
       await new Promise((resolve) => window.setTimeout(resolve, 320));
@@ -945,7 +950,18 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
             {/* t90：把 t88 新增的卖家联系/原产地/价格活动字段放到第 2 步可编辑；
                 key=product.id 保证切换商品时重新初始化草稿，不在 effect 里 setState。 */}
             {phase === 2 ? (
-              <SellerProfileCard key={product.id} product={product} onSaved={setProduct} />
+              <>
+                <SellerProfileCard key={product.id} product={product} onSaved={setProduct} />
+                {/* t95：自动 OCR/视觉证据放在卖家资料卡之后；重新识别时 invalidated=true，
+                    卡片会隐藏过期结果并提示“重新 AI 提取”。 */}
+                <AutoEvidenceCard
+                  key={`auto-evidence-${product.id}`}
+                  invalidated={evidenceInvalidated}
+                  onInvalidatedChange={setEvidenceInvalidated}
+                  onUpdated={setProduct}
+                  product={product}
+                />
+              </>
             ) : null}
 
             {recognition && ordered.length > 0 ? (

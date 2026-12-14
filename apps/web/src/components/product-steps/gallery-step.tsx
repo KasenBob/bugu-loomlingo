@@ -739,6 +739,13 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   const platformPendingRuleIds = platformResult?.manual_review_pending_rule_ids ?? [];
   const platformManualConfirmed = platformResult?.manual_review_confirmed === true;
   const platformManualReviews = platformResult?.manual_reviews ?? [];
+  // t93：manual_reviews 同时包含已撤销/驳回历史记录，只有 status=confirmed 才算当前已确认。
+  const platformConfirmedReviews = platformManualReviews.filter(
+    (review) => review.status === "confirmed",
+  );
+  const platformAuditReviews = platformManualReviews.filter(
+    (review) => review.status !== "confirmed" || review.revoked_at,
+  );
   // t89：manual-only skipped 不再算“平台未通过”。纯人工复核 pending 时
   // platform_export_allowed 仍为 true，但 export_allowed=false、导出会 409；
   // 前端要把“平台自动规则通过”与“人工确认未完成”分开提示，按钮文案也要不同。
@@ -931,6 +938,26 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
             <div className="mt-1 text-xs leading-5">
               请回到第 4 步“人工复核确认”逐条勾选并保存；确认后按钮会变为可导出，导出仍会附带人工复核 warning。
             </div>
+            {platformAuditReviews.length > 0 ? (
+              <div className="mt-2 rounded border border-[#efd3a3] bg-white/60 px-2.5 py-2 text-xs leading-5">
+                <div className="font-medium text-[#8a5a0a]">撤销 / 驳回记录（不计为已确认）</div>
+                {platformAuditReviews.map((review) => (
+                  <div className="mt-1 text-[#5b6b6b]" key={review.id}>
+                    {review.rule_id}：
+                    {review.status === "revoked"
+                      ? "已撤销 · 待重新确认"
+                      : review.status === "rejected"
+                        ? "已驳回 · 待重新确认"
+                        : "已重新确认"}
+                    {" · "}最近撤销/驳回：操作人 {review.revoked_by || "—"} · 时间{" "}
+                    {review.revoked_at
+                      ? new Date(review.revoked_at).toLocaleString("zh-CN")
+                      : "—"}
+                    {review.review_note ? ` · 原因：${review.review_note}` : ""}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
         {isTikTok && !platformBlocked && platformManualRequired && platformResult ? (
@@ -965,14 +992,19 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
             <div className="mt-2 text-xs">
               {platformManualConfirmed ? (
                 <span className="text-[#0f6b5c]">
-                  人工复核已确认（{platformManualReviews.length} 条），可导出。
-                  {platformManualReviews.map((review) => (
+                  人工复核已确认（{platformConfirmedReviews.length} 条），可导出。
+                  {platformConfirmedReviews.map((review) => (
                     <span className="mt-1 block text-[#5b6b6b]" key={review.id}>
                       {review.rule_id}：确认人 {review.confirmed_by || "—"} · 确认时间{" "}
                       {review.confirmed_at
                         ? new Date(review.confirmed_at).toLocaleString("zh-CN")
                         : "—"}
-                      {review.note ? ` · 备注：${review.note}` : ""}
+                      {review.note ? ` · 确认备注：${review.note}` : ""}
+                      {review.revoked_at
+                        ? ` · 最近撤销/驳回：操作人 ${review.revoked_by || "—"} · 时间 ${new Date(review.revoked_at).toLocaleString("zh-CN")}${
+                            review.review_note ? ` · 原因：${review.review_note}` : ""
+                          }`
+                        : ""}
                     </span>
                   ))}
                 </span>

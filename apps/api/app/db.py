@@ -143,6 +143,27 @@ def init_db() -> None:
                 "add column if not exists compliance_checks jsonb"
             )
         )
+        # t93：人工复核撤销/驳回审计列。新表由 create_all 直接建全；
+        # 旧表在这里补列，status 在 004 已存在但用 if not exists 保持幂等。
+        for statement in (
+            (
+                "alter table if exists compliance_manual_reviews "
+                "add column if not exists status varchar(20) not null default 'confirmed'"
+            ),
+            (
+                "alter table if exists compliance_manual_reviews "
+                "add column if not exists revoked_by varchar(64)"
+            ),
+            (
+                "alter table if exists compliance_manual_reviews "
+                "add column if not exists revoked_at timestamptz"
+            ),
+            (
+                "alter table if exists compliance_manual_reviews "
+                "add column if not exists review_note varchar(1000)"
+            ),
+        ):
+            conn.execute(text(statement))
 # 补完列之后才 create_all：新库会一次建全表，旧库只补缺失的表。
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:

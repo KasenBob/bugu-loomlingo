@@ -163,6 +163,32 @@ class ProductOut(BaseModel):
     created_at: datetime
 
 
+class AutoEvidenceRequest(BaseModel):
+    """自动 OCR/视觉分析请求；不传细节图时由后端取手工上传图，最多 4 张。"""
+    image_urls: list[str] = Field(default_factory=list, max_length=4)
+
+
+class AutoEvidenceOut(BaseModel):
+    """自动证据响应；visual_analysis 是“扁平 feature + 审计元数据”的存储形状。
+
+    source=ai、confidence 低于 0.65 时 usable=false，平台规则会把该证据当成
+    missing/skipped，不会把自动结果当作官方通过。cache_key/mtime 用于避免同一张图
+    重复扣费；ocr_text 若用户手工改过则返回手工值并置 manual_overridden=true。
+    """
+    product_id: str
+    ocr_text: str = ""
+    auto_ocr_text: str = ""
+    visual_analysis: dict[str, Any] = Field(default_factory=dict)
+    confidence: float = 0.0
+    source: str = "ai"
+    model: str = ""
+    analyzed_at: str | None = None
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    cached: bool = False
+    usable: bool = False
+    manual_overridden: bool = False
+
+
 class ActiveGenerationUpdate(BaseModel):
     """切换当前文案版本；generation_id 传 null 表示取消显式选择，回退到最新一版。"""
     generation_id: str | None = None
@@ -460,8 +486,19 @@ class ManualReviewCreate(BaseModel):
     status: Literal["confirmed"] = "confirmed"
 
 
+class ManualReviewAction(BaseModel):
+    """撤销/驳回人工复核的请求体；review_note 记录原因，note 为兼容别名。"""
+
+    review_note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=1000)
+
+
 class ManualReviewOut(BaseModel):
-    """人工复核记录响应；confirmed_by 是当时显示名快照，id 是账号主键。"""
+    """人工复核记录响应；confirmed_by 是当时显示名快照，id 是账号主键。
+
+    status 取值 confirmed/revoked/rejected；revoked_by/revoked_at/review_note
+    是最近一次撤销或驳回的审计字段，重新确认后仍保留历史，便于追溯。
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -474,6 +511,9 @@ class ManualReviewOut(BaseModel):
     confirmed_by_id: str | None = None
     confirmed_at: datetime | None = None
     status: str
+    revoked_by: str | None = None
+    revoked_at: datetime | None = None
+    review_note: str | None = None
     created_at: datetime
     updated_at: datetime
 

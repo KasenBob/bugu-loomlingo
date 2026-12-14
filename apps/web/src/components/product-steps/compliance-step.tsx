@@ -71,6 +71,118 @@ const LEVEL_STYLE: Record<
   },
 };
 
+// ---- t95：OCR / 视觉证据来源 -------------------------------------------------
+// 平台规则结果里没有逐条 evidence_source 字段，前端只能根据第 2 步写入的
+// product.ocr_text / product.visual_analysis 推导“AI / 人工 / 缺失”。
+// 这里的集合必须与后端 tiktok.rules.json 的 requires_data 对齐：
+//   - image.visual_analysis → IMAGE-005/006/007/008、IP-001
+//   - image.ocr_text        → CLAIM-EFFICACY-001/003、ABSOLUTE-001/002、IP-001、IP-003
+// 新增依赖这两个 data_id 的规则时，要同步补到对应集合，否则页面会少显示来源徽章。
+const VISUAL_EVIDENCE_RULES = new Set([
+  "TIKTOK-IMAGE-005",
+  "TIKTOK-IMAGE-006",
+  "TIKTOK-IMAGE-007",
+  "TIKTOK-IMAGE-008",
+  "TIKTOK-IP-001",
+]);
+const OCR_EVIDENCE_RULES = new Set([
+  "TIKTOK-CLAIM-EFFICACY-001",
+  "TIKTOK-CLAIM-EFFICACY-003",
+  "TIKTOK-ABSOLUTE-001",
+  "TIKTOK-ABSOLUTE-002",
+  "TIKTOK-IP-001",
+  "TIKTOK-IP-003",
+]);
+
+type EvidenceBadge = {
+  label: string;
+  tone: "ai" | "manual" | "missing" | "low";
+  hint: string;
+};
+
+const EVIDENCE_BADGE_CLASS: Record<EvidenceBadge["tone"], string> = {
+  ai: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]",
+  manual: "border-[#c9d7e8] bg-[#eef4fb] text-[#2f5d8a]",
+  missing: "border-[#ecc5bd] bg-[#fbeae6] text-[#9a2f1f]",
+  low: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]",
+};
+
+// 自动证据是否“可用”的阈值 0.65 必须与后端 auto_evidence.AUTO_EVIDENCE_MIN_CONFIDENCE 一致。
+function visualEvidenceState(visual: Record<string, unknown> | null): {
+  hasAi: boolean;
+  confidence: number;
+  usable: boolean;
+  autoOcr: string;
+} {
+  const hasAi = visual?.source === "ai";
+  const confidence =
+    typeof visual?.confidence === "number" ? visual.confidence : 0;
+  const usable = hasAi && visual?.usable !== false && confidence >= 0.65;
+  const autoOcr =
+    typeof visual?.ocr_text === "string" ? visual.ocr_text.trim() : "";
+  return { hasAi, confidence, usable, autoOcr };
+}
+
+function visualEvidenceBadge(
+  state: ReturnType<typeof visualEvidenceState>,
+): EvidenceBadge {
+  if (!state.hasAi) {
+    return {
+      label: "缺失",
+      tone: "missing",
+      hint: "尚未进行 AI 视觉分析；该规则按未判定/人工复核处理，不视为通过。",
+    };
+  }
+  const pct = Math.round(state.confidence * 100);
+  if (!state.usable) {
+    return {
+      label: `AI 低置信 ${pct}% · 需人工复核`,
+      tone: "low",
+      hint: "置信度低于 65% 或结果不可用，平台规则不会将其当作自动通过。",
+    };
+  }
+  return {
+    label: `AI 提取 ${pct}%`,
+    tone: "ai",
+    hint: "来自第 2 步自动视觉分析，置信度已达到阈值。",
+  };
+}
+
+function ocrEvidenceBadge(
+  effectiveOcr: string,
+  state: ReturnType<typeof visualEvidenceState>,
+): EvidenceBadge {
+  if (!effectiveOcr) {
+    return {
+      label: "缺失",
+      tone: "missing",
+      hint: "未提供 OCR 文字；依赖 OCR 的规则会按未判定/人工复核处理，不视为通过。",
+    };
+  }
+  const isAuto = Boolean(state.autoOcr) && effectiveOcr === state.autoOcr;
+  if (isAuto && state.usable) {
+    const pct = Math.round(state.confidence * 100);
+    return {
+      label: `AI 提取 ${pct}%`,
+      tone: "ai",
+      hint: "来自第 2 步自动 OCR 结果，且置信度已达到阈值。",
+    };
+  }
+  if (isAuto) {
+    const pct = Math.round(state.confidence * 100);
+    return {
+      label: `AI 低置信 ${pct}% · 需人工复核`,
+      tone: "low",
+      hint: "OCR 来自低置信/不可用的 AI 结果，平台规则不会当作自动通过。",
+    };
+  }
+  return {
+    label: "人工填写",
+    tone: "manual",
+    hint: "来自商品资料中的人工 OCR 文本（手工值优先于 AI 自动结果）。",
+  };
+}
+
 // ---- t82：平台 skipped 三分类 -------------------------------------------
 // t81 后端给 rules_skipped_details 增加了 manual_fields / field_reasons /
 // missing_field_labels。页面据此把“未判定”拆成三类（都不是通过）：
@@ -480,6 +592,14 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
   // generation 带市场快照：老样衣的目标市场改过之后，旧版本仍按旧市场检查，
   // 这里明确提示不一致，并引导重新生成文案（新快照）而不是误以为重新检查即可。
   const regionMismatch = Boolean(compliance && checkedRegion !== productRegion);
+  // t95：OCR/视觉规则的证据来源派生值。缺失或低置信只展示“未判定/需人工复核”，
+  // 不改变后端 level，也不影响通用 8 条导出闸门。
+  const evidenceVisual =
+    product?.visual_analysis && typeof product.visual_analysis === "object"
+      ? product.visual_analysis
+      : null;
+  const visualEvidence = visualEvidenceState(evidenceVisual);
+  const effectiveOcrText = (product?.ocr_text ?? "").trim();
 
   // 自动保存修正后的文案：
   // - 仅在通用 8 条全过（genericPassed）时写 sessionStorage 与服务端，避免保存半成品；
@@ -1439,6 +1559,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                     <h2 className="text-sm font-semibold">TikTok 平台规则明细（参与导出闸门）</h2>
                     <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
                       已判 {platformApplied} 项 · 未判定 {platformSkipped} 项；未判定不是通过：人工复核需确认，缺数据/未实现会阻断导出（409）。
+                      OCR / IMAGE / IP 规则还会标出证据来源：AI 提取（含置信度）、人工填写或缺失；低置信/缺失不会计为通过。
                     </p>
                   </div>
                   <span
@@ -1506,6 +1627,35 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                             )}
                             {check.effective_date ? (
                               <span className="text-[9px] text-[#9aa8a5]">生效 {check.effective_date}</span>
+                            ) : null}
+                            {VISUAL_EVIDENCE_RULES.has(check.rule_id) ? (
+                              (() => {
+                                const badge = visualEvidenceBadge(visualEvidence);
+                                return (
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[9px] ${EVIDENCE_BADGE_CLASS[badge.tone]}`}
+                                    title={badge.hint}
+                                  >
+                                    视觉证据：{badge.label}
+                                  </span>
+                                );
+                              })()
+                            ) : null}
+                            {OCR_EVIDENCE_RULES.has(check.rule_id) ? (
+                              (() => {
+                                const badge = ocrEvidenceBadge(
+                                  effectiveOcrText,
+                                  visualEvidence,
+                                );
+                                return (
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[9px] ${EVIDENCE_BADGE_CLASS[badge.tone]}`}
+                                    title={badge.hint}
+                                  >
+                                    OCR 证据：{badge.label}
+                                  </span>
+                                );
+                              })()
                             ) : null}
                           </div>
                           <p className="mt-1 text-xs leading-5 text-[#1f2a2a]">{check.message}</p>
@@ -1643,12 +1793,14 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                       <span className="font-medium text-[#1f2a2a]">自动读取：</span>
                       图片宽高（上传/生成图片时由服务端写入）；商品品类与属性（第 2 步识别或人工确认后写入）；
                       新建样衣或第 2 步填写的价格、币种、品牌授权、认证、OCR 文字、卖家联系信息、原产地/进口商品、
-                      价格历史、市场参考价与活动记录（t88 起落入商品资料）。
+                      价格历史、市场参考价与活动记录（t88 起落入商品资料）；
+                      图片 OCR / 视觉特征（t94 起由 Qwen 在第 2 步自动提取，置信度 ≥65% 且可用时作为 AI 证据）。
                     </li>
                     <li>
                       <span className="font-medium text-[#1f2a2a]">人工复核：</span>
-                      图片/视频视觉分析、自动 OCR、店铺名称/联系方式等仍无法自动获取；未提供时归入“人工复核”或“缺数据”，
-                      不计为通过。人工复核类需在第 4 步逐条勾选确认后才能导出（缺数据/未实现仍会 409 阻断）。
+                      图片视觉分析未提取、置信度低于 65%、自动 OCR 失败或不可用时，相关字段按“缺失/人工复核”处理，
+                      不计为通过；此时可在第 2 步手工填写 OCR 或重跑 AI 提取，也可在第 4 步逐条勾选人工确认
+                      （缺数据/未实现仍会 409 阻断）。店铺名称/联系方式、历史价/市场参考价/活动记录等仍按人工字段处理；视频视觉分析当前未自动提取。
                     </li>
                   </ul>
                 </div>

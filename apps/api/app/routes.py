@@ -78,7 +78,15 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse
 from PIL import Image
 from sqlalchemy import delete, func, or_, select
@@ -106,6 +114,8 @@ from app.schemas import (
     AnnotationStats,
     AnnotationSubmit,
     AttributeUpdate,
+    AutoEvidenceOut,
+    AutoEvidenceRequest,
     BatchGenerateRequest,
     BatchGenerationError,
     BatchGenerationOut,
@@ -120,6 +130,7 @@ from app.schemas import (
     GenerationOut,
     ImageOrderUpdate,
     ImageSetRequest,
+    ManualReviewAction,
     ManualReviewCreate,
     ManualReviewOut,
     ModelDetailPolicy,
@@ -148,6 +159,11 @@ from app.services.annotation import (
     submitted_jsonl,
     upsert_annotation,
     validate_for_submit,
+)
+from app.services.auto_evidence import (
+    AutoEvidenceError,
+    auto_analyze_product,
+    run_auto_evidence_for_product,
 )
 from app.services.compliance import check_listing
 from app.services.compliance_llm import (
@@ -1541,6 +1557,7 @@ def delete_product(
 @router.post("/products/{product_id}/recognize", response_model=ProductOut)
 def recognize_product(
     product_id: str,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(require_uploader),
 ) -> Product:
@@ -1548,6 +1565,8 @@ def recognize_product(
 
     识别结果包含每个字段的 value/confidence/evidence；识别失败异常直接上抛，
     由全局 500 处理——此时不应把旧属性清空，所以赋值发生在服务返回之后。
+    识别成功后在后台 best-effort 跑自动 OCR/视觉分析（t94）：不进请求等待链路，
+    没 Key/超时/失败只记日志，不阻塞第 1 步，也不覆盖手工填写。
     """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
@@ -1558,7 +1577,37 @@ def recognize_product(
     product.status = "recognized"
     db.commit()
     db.refresh(product)
+    background_tasks.add_task(run_auto_evidence_for_product, product.id)
     return product
+
+
+@router.post("/products/{product_id}/auto-evidence", response_model=AutoEvidenceOut)
+def auto_evidence(
+    product_id: str,
+    payload: AutoEvidenceRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_uploader),
+) -> dict[str, Any]:
+    """对主图（及可选细节图）跑 Qwen 自动 OCR/视觉分析，写回 Product。
+
+    权限是 admin/labeler 或样衣 owner；普通卖家访问他人样衣返回 403（这里不复用
+    列表接口的 404 语义，因为这是显式“分析他人样衣”的越权请求）。同一 image_url
+    + mtime + 模型/prompt 版本命中缓存时不重复调用、不重复扣费；无 Key/模型失败
+    返回 502，且不写库、不清空已有手工 ocr_text/visual_analysis。
+    """
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    if user.role == "user" and product.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="无权分析他人的样衣")
+    try:
+        return auto_analyze_product(
+            db,
+            product,
+            detail_image_urls=payload.image_urls if payload else None,
+        )
+    except AutoEvidenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 
@@ -2081,6 +2130,94 @@ def confirm_manual_review(
     return review
 
 
+def _change_manual_review_status(
+    generation_id: str,
+    rule_id: str,
+    status: str,
+    payload: ManualReviewAction | None,
+    db: Session,
+    user: User,
+) -> ComplianceManualReview:
+    """把人工复核记录切到 revoked/rejected；重复调用幂等返回当前记录。
+
+    撤销/驳回不会删除记录；审计字段记录最近一次动作。再次 confirm 时只把
+    status 改回 confirmed（confirmed_* 更新，撤销痕迹保留），所以历史可追溯。
+    没有确认记录时返回 404，避免对从未确认的规则创建“空撤销”。
+    """
+    generation = db.get(Generation, generation_id)
+    if not generation:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
+    if generation.platform != "tiktok":
+        raise HTTPException(status_code=409, detail="只有 TikTok 生成记录需要人工复核")
+    review = (
+        db.query(ComplianceManualReview)
+        .filter(
+            ComplianceManualReview.generation_id == generation_id,
+            ComplianceManualReview.rule_id == rule_id,
+        )
+        .one_or_none()
+    )
+    if review is None:
+        action = "撤销" if status == "revoked" else "驳回"
+        raise HTTPException(status_code=404, detail=f"该规则尚无人工复核记录，无法{action}")
+    if review.status == status:
+        # 幂等：重复调用不改 revoked_by/at/review_note，直接返回当前状态。
+        return review
+    review.status = status
+    review.revoked_by = user.display_name
+    review.revoked_at = datetime.now(UTC)
+    review.review_note = (
+        (payload.review_note if payload.review_note is not None else payload.note)
+        if payload is not None
+        else None
+    )
+    db.commit()
+    db.refresh(review)
+    return review
+
+
+@router.post(
+    "/generations/{generation_id}/manual-reviews/{rule_id}/revoke",
+    response_model=ManualReviewOut,
+)
+def revoke_manual_review(
+    generation_id: str,
+    rule_id: str,
+    payload: ManualReviewAction | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_manual_reviewer),
+) -> ComplianceManualReview:
+    """撤销人工确认（status=revoked）；重复撤销幂等返回当前记录。
+
+    撤销后规则立即回到未确认，导出会重新 409 并列该 rule_id/字段；
+    审计信息写入 revoked_by/revoked_at/review_note。
+    """
+    return _change_manual_review_status(
+        generation_id, rule_id, "revoked", payload, db, user
+    )
+
+
+@router.post(
+    "/generations/{generation_id}/manual-reviews/{rule_id}/reject",
+    response_model=ManualReviewOut,
+)
+def reject_manual_review(
+    generation_id: str,
+    rule_id: str,
+    payload: ManualReviewAction | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_manual_reviewer),
+) -> ComplianceManualReview:
+    """驳回人工确认（status=rejected）；重复驳回幂等返回当前记录。
+
+    驳回同样使导出回到 409；再次 confirm 可覆盖为 confirmed。
+    """
+    return _change_manual_review_status(
+        generation_id, rule_id, "rejected", payload, db, user
+    )
+
+
 @router.post(
     "/generations/{generation_id}/compliance/{rule_id}",
     response_model=PlatformComplianceCheck | ComplianceCheck,
@@ -2255,6 +2392,11 @@ def export_generation(
                     review.confirmed_at.isoformat() if review.confirmed_at else None
                 ),
                 "status": review.status,
+                "revoked_by": review.revoked_by,
+                "revoked_at": (
+                    review.revoked_at.isoformat() if review.revoked_at else None
+                ),
+                "review_note": review.review_note,
             }
             for review in (snapshot.manual_reviews or [])
             if review.status == "confirmed"

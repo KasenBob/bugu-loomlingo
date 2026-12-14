@@ -931,7 +931,15 @@ export type ManualReview = {
   confirmed_by: string;
   confirmed_by_id?: string | null;
   confirmed_at?: string | null;
+  /**
+   * t93：确认状态。confirmed 才被导出闸门认可；revoked/rejected 都会回到“待确认”，
+   * 重复确认会覆盖为 confirmed，同时保留最近一次撤销/驳回审计字段。
+   */
   status: string;
+  /** t93：最近一次撤销/驳回操作人、时间与原因（再次确认后仍保留作为审计）。 */
+  revoked_by?: string | null;
+  revoked_at?: string | null;
+  review_note?: string | null;
   created_at?: string;
   updated_at?: string;
 };
@@ -957,6 +965,85 @@ export function createManualReview(
     {
       method: "POST",
       body: JSON.stringify(input),
+    },
+  );
+}
+
+/**
+ * t93：撤销一条已确认的人工复核；撤销后该规则立即回到待确认，导出闸门会被 409 拦截。
+ * 可选 review_note 写入审计原因；仅 admin/labeler/reviewer 可调用。
+ */
+export function revokeManualReview(
+  generationId: string,
+  ruleId: string,
+  reviewNote?: string,
+) {
+  return request<ManualReview>(
+    `/api/v1/generations/${generationId}/manual-reviews/${encodeURIComponent(ruleId)}/revoke`,
+    {
+      method: "POST",
+      body: JSON.stringify({ review_note: reviewNote?.trim() || undefined }),
+    },
+  );
+}
+
+/**
+ * t93：驳回一条人工复核（与撤销一样立刻失效，但审计状态标为 rejected）。
+ */
+export function rejectManualReview(
+  generationId: string,
+  ruleId: string,
+  reviewNote?: string,
+) {
+  return request<ManualReview>(
+    `/api/v1/generations/${generationId}/manual-reviews/${encodeURIComponent(ruleId)}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify({ review_note: reviewNote?.trim() || undefined }),
+    },
+  );
+}
+
+/**
+ * t94：自动 OCR / 视觉分析证据（`visual_analysis` 为后端扁平特征 + 元数据）。
+ * 低置信或不可用时不会写回可自动判定的证据，因此页面必须区分“已提取”和“需人工复核”。
+ */
+export type AutoEvidenceImage = {
+  image_url: string;
+  role: string;
+  mtime_ns?: number | null;
+  mtime?: number | null;
+  size_bytes?: number | null;
+  source?: string;
+};
+
+export type AutoEvidenceResult = {
+  product_id: string;
+  ocr_text: string;
+  auto_ocr_text: string;
+  visual_analysis: Record<string, unknown>;
+  confidence: number;
+  source: string;
+  model: string;
+  analyzed_at: string | null;
+  evidence: AutoEvidenceImage[];
+  cached: boolean;
+  usable: boolean;
+  manual_overridden: boolean;
+};
+
+/**
+ * t94：调用 Qwen 自动提取 OCR / 视觉证据。
+ * 不传 imageUrls 时后端默认取主图 + 前 2 张上传图；失败返回 502 且不写库。
+ * 手工 ocr_text 优先于自动结果，不会被覆盖。
+ */
+export function runAutoEvidence(productId: string, imageUrls?: string[]) {
+  const body = imageUrls?.length ? { image_urls: imageUrls } : {};
+  return request<AutoEvidenceResult>(
+    `/api/v1/products/${productId}/auto-evidence`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
     },
   );
 }
