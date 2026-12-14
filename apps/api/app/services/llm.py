@@ -161,14 +161,19 @@ def _prompt(
     """
     facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
     is_women = getattr(product, "garment_type", "bra") == "women_panty"
+    is_men = getattr(product, "garment_type", "bra") == "men_panty"
     role = (
         "你是普宁女裤产业带的出海文案编辑"
         if is_women
+        else "你是普宁男裤产业带的出海文案编辑"
+        if is_men
         else "你是普宁内衣产业带的出海文案编辑"
     )
     extra_rule = (
         "\n7. 这是女裤：不得出现文胸术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、bra、cup、underwire）。"
         if is_women
+        else "\n7. 这是男裤：不得出现文胸/女裤术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、panty、women、女裤），版型只用平角裤/三角裤/运动/宽松。"
+        if is_men
         else ""
     )
     source_lines = (
@@ -576,7 +581,12 @@ def suggest_compliance_fix(
         "IMAGE": "只写图片合规说明；禁止提原产地、成分、尺码或其他规则。",
         "IP": "只写知识产权合规说明；禁止提原产地、成分、尺码或其他规则。",
     }.get(rule_id, "只修改当前规则对应的内容，禁止提及其他规则。")
-    prompt = f"""你是普宁内衣出海平台的合规文案助手。只输出 JSON，不要解释、不要分析、不要列清单。
+    persona = (
+        "普宁男裤出海平台的合规文案助手"
+        if getattr(product, "garment_type", "bra") == "men_panty"
+        else "普宁内衣出海平台的合规文案助手"
+    )
+    prompt = f"""你是{persona}。只输出 JSON，不要解释、不要分析、不要列清单。
 
 【商品已知信息】
 {json.dumps(facts, ensure_ascii=False)}

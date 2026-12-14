@@ -39,7 +39,7 @@ const PHASES: { key: Exclude<Phase, "idle" | "error">; label: string }[] = [
   { key: "recognizing", label: "识别属性" },
 ];
 
-// 拍照要求按品类切换：女裤看腰头/裆部/裤长，文胸看杯型/肩带。
+// 拍照要求按品类切换：文胸看杯型/肩带，女裤看腰头/裤型/裆部，男裤看腰头/囊袋/裤长。
 // 文案只影响上传引导，不参与识别逻辑，因此放在组件内联即可。
 const SHOOTING_TIPS: Record<GarmentType, string[]> = {
   bra: [
@@ -52,6 +52,11 @@ const SHOOTING_TIPS: Record<GarmentType, string[]> = {
     "浅色背景，避免褶皱堆叠遮住版型。",
     "第一张作主图用于识别；腰头、裆部、面料细节可一起上传，最多 5 张。",
   ],
+  men_panty: [
+    "平铺正面，腰头、囊袋/前裆和裤腿完整入镜。",
+    "浅色背景，避免褶皱堆叠遮住版型；平角/三角请正面平铺。",
+    "第一张作主图用于识别；腰头、囊袋、面料细节可一起上传，最多 5 张。",
+  ],
 };
 
 // onDone 的第二个参数很关键：
@@ -59,6 +64,8 @@ const SHOOTING_TIPS: Record<GarmentType, string[]> = {
 // - 1 = 产品已创建但识别失败，进入第 1 步让用户重试识别，避免重复创建。
 type Props = {
   onDone: (productId: string, nextStep: 1 | 2) => void;
+  /** 品类变化时通知父页面，让上传页顶部的步骤条也同步显示“男裤/女裤”。 */
+  onGarmentChange?: (garmentType: GarmentType) => void;
 };
 
 /**
@@ -67,7 +74,7 @@ type Props = {
  * - 上传串行执行，进度按已完成张数推进；
  * - onDone(productId, nextStep)：全部上传并创建成功后交给父页面跳转。
  */
-export function NewProductUpload({ onDone }: Props) {
+export function NewProductUpload({ onDone, onGarmentChange }: Props) {
   // images 是渲染用的 state；imagesRef 是“最新值镜像”，
   // 供卸载清理时读取——effect 清理函数若直接读 images 会拿到首次渲染的闭包旧值。
   const [images, setImages] = useState<PickedImage[]>([]);
@@ -250,7 +257,10 @@ export function NewProductUpload({ onDone }: Props) {
                       : "text-[#5b6b6b] hover:bg-[#f4f7f6]"
                   }`}
                   key={option.value}
-                  onClick={() => setGarmentType(option.value)}
+                  onClick={() => {
+                    setGarmentType(option.value);
+                    onGarmentChange?.(option.value);
+                  }}
                   type="button"
                 >
                   {option.label}

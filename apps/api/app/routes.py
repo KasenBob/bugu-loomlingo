@@ -144,6 +144,7 @@ from app.services.compliance_llm import (
     score_checks,
 )
 from app.services.content import (
+    DEFAULT_MEN_SIZE_CHART,
     DEFAULT_SIZE_CHART,
     DEFAULT_WOMEN_SIZE_CHART,
     build_listing,
@@ -171,8 +172,12 @@ logger = logging.getLogger(__name__)
 
 
 def _size_chart_columns(garment_type: str) -> tuple[str, str]:
-    """返回该品类尺码表需要的两个量体列：女裤腰围/臀围，其余文胸。"""
-    return ("waist", "hip") if garment_type == "women_panty" else ("underbust", "bust")
+    """返回该品类尺码表需要的两个量体列：裤装腰围/臀围，文胸下胸围/胸围。"""
+    return (
+        ("waist", "hip")
+        if garment_type in {"women_panty", "men_panty"}
+        else ("underbust", "bust")
+    )
 
 
 def _has_complete_size_chart(product: Product) -> bool:
@@ -203,7 +208,13 @@ def _ensure_size_chart(product: Product) -> bool:
     if _has_complete_size_chart(product):
         return False
     garment_type = getattr(product, "garment_type", "bra")
-    default = DEFAULT_WOMEN_SIZE_CHART if garment_type == "women_panty" else DEFAULT_SIZE_CHART
+    default = (
+        DEFAULT_MEN_SIZE_CHART
+        if garment_type == "men_panty"
+        else DEFAULT_WOMEN_SIZE_CHART
+        if garment_type == "women_panty"
+        else DEFAULT_SIZE_CHART
+    )
     attrs = dict(product.attributes or {})
     attrs["size_chart"] = [dict(row) for row in default]
     product.attributes = attrs
@@ -1319,7 +1330,7 @@ def update_size_chart(
     # 只存当前品类真正需要的两列，避免文胸商品里混入 waist/hip 或反之。
     # 客户端把四种列都传上来时，明确报 422 而不是静默丢弃，
     # 否则前端会以为“传了但没生效”。
-    if product.garment_type == "women_panty":
+    if product.garment_type in {"women_panty", "men_panty"}:
         needed = ("waist", "hip")
         extra = ("underbust", "bust")
     else:

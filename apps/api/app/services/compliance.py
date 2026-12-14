@@ -110,9 +110,9 @@ def _has_efficacy_claim(text: str, garment_type: str = "bra") -> bool:
           避免 "lift your mood" 被误杀。
     流程：第4步 合规检查（CLAIM_EFFICACY 规则）。
     """
-    if garment_type == "women_panty":
-        # 女裤只保留医疗/抗菌类硬违规；聚拢/丰胸/push-up 是文胸专属话术，
-        # 女裤文案里即使出现也不该按“功效宣称”扣分（内容层另有禁词拦截）。
+    if garment_type in {"women_panty", "men_panty"}:
+        # 裤装只保留医疗/抗菌类硬违规；聚拢/丰胸/push-up 是文胸专属话术，
+        # 裤装文案里即使出现也不该按“功效宣称”扣分（内容层另有禁词拦截）。
         if re.search(r"抗菌|antibacterial|治疗|减肥|矫正", text, re.IGNORECASE):
             return True
     elif re.search(
@@ -199,7 +199,7 @@ def check_listing(generation: Generation) -> dict[str, Any]:
                 "有尺码表，但未说明测量方式/亚洲→东南亚换算。",
                 (
                     "补一句：Measure your waist and hip; Asian sizing."
-                    if garment_type == "women_panty"
+                    if garment_type in {"women_panty", "men_panty"}
                     else "补一句：Measure your underbust and bust; Asian sizing."
                 ),
                 "size_chart",
@@ -251,12 +251,12 @@ def check_listing(generation: Generation) -> dict[str, Any]:
                 "warn",
                 (
                     "含医疗/抗菌等功效表述，印尼站建议弱化。"
-                    if garment_type == "women_panty"
+                    if garment_type in {"women_panty", "men_panty"}
                     else "含功效暗示（push-up / lift / 聚拢），印尼站建议弱化。"
                 ),
                 (
                     "删除医疗/抗菌承诺，改为舒适、透气等穿着体验。"
-                    if garment_type == "women_panty"
+                    if garment_type in {"women_panty", "men_panty"}
                     else "改为 supportive fit / comfort fit，避免医疗或身材承诺。"
                 ),
                 "title/keywords",

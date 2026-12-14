@@ -26,9 +26,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# 品类枚举：文胸是历史默认值，女裤是新增分支。写成 Literal 让 FastAPI
+# 品类枚举：文胸是历史默认值，女裤/男裤是新增分支。写成 Literal 让 FastAPI
 # 在进入业务前就把非法值变成 422，也作为前后端契约。
-GarmentType = Literal["bra", "women_panty"]
+GarmentType = Literal["bra", "women_panty", "men_panty"]
 
 
 class HealthResponse(BaseModel):

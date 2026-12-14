@@ -16,12 +16,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { NewProductUpload } from "@/components/new-product-upload";
 import { ProductStepBar } from "@/components/product-step-bar";
 import { SiteHeader } from "@/components/site-header";
-import type { WorkflowStep } from "@/lib/api";
+import type { GarmentType, WorkflowStep } from "@/lib/api";
 
 // 静态步骤条：上传页还没有 productId，拿不到服务端 workflow，
 // 因此先展示“第 1 步进行中、其余锁定”的固定快照。
@@ -87,6 +88,8 @@ const START_STEPS: WorkflowStep[] = [
  * 识别失败时带 productId 进入第 1 步重试，避免重复创建产品。
  */
 export default function StartPage() {
+  // 上传前还没有 Product，步骤条先用本地选择的品类；创建成功后详情页会用服务端 garment_type 覆盖。
+  const [garmentType, setGarmentType] = useState<GarmentType>("bra");
   // 三种状态必须分开处理：loading（还在查会话）不能当成未登录，
   // 否则刷新 /start 会闪一下登录页；只有 loading=false 且 user=null 才引导登录。
   const { user, loading } = useAuth();
@@ -129,6 +132,7 @@ export default function StartPage() {
       <section className="mx-auto max-w-6xl px-6 py-8">
         <ProductStepBar
           activeStep={1}
+          garmentType={garmentType}
           maxStep={1}
           onSelect={() => undefined}
           steps={START_STEPS}
@@ -158,6 +162,7 @@ export default function StartPage() {
             onDone={(productId, nextStep) => {
               router.replace(`/products/${productId}?step=${nextStep}`);
             }}
+            onGarmentChange={setGarmentType}
           />
         </div>
 

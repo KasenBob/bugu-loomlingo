@@ -1,9 +1,9 @@
 /**
- * 尺码表渲染工具（文胸 / 女裤共用）。
+ * 尺码表渲染工具（文胸 / 女裤 / 男裤共用）。
  *
  * 后端的 size_chart 行结构随 garment_type 变化：
  * - 文胸：{ size, underbust, bust }
- * - 女裤：{ size, waist, hip }
+ * - 女裤 / 男裤：{ size, waist, hip }
  * 前端如果写死 Underbust/Bust，女裤就会显示 “S undefined / undefined”。
  * 这里按行里实际存在的字段决定列名，缺值统一显示 “—”，避免把 undefined 直接渲染给用户。
  */

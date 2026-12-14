@@ -69,7 +69,7 @@ const FIELD_LABELS: Record<FieldKey, string> = {
 
 // 把后端的结构化 content 归一化成展示文本：
 // - bullets/keywords 是数组，需 join 成可读字符串；
-// - size_chart 是对象数组，文胸/女裤字段不同，交给 sizeChartText 统一拼行。
+// - size_chart 是对象数组，文胸/女裤/男裤字段不同，交给 sizeChartText 统一拼行。
 // 这里不做任何业务判断，只负责“缺字段给空值”，避免渲染时 undefined。
 function textOf(content: GenerationContent) {
   return {

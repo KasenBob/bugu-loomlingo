@@ -60,6 +60,18 @@ MOCK_ITEMS_WOMEN = {
     "selling_points": {"value": ["不勒", "透气", "垂感", "舒适"], "confidence": 0.88, "evidence": "结构化卖点"},
 }
 
+# 男裤演示结果：8 项与 MEN_PANTY_FIELDS 对齐，不含 cup/strap/lace/女裤词。
+MOCK_ITEMS_MEN = {
+    "category": {"value": "男裤", "confidence": 0.98, "evidence": "男裤版型"},
+    "waist_type": {"value": "中腰", "confidence": 0.91, "evidence": "腰头位置"},
+    "fit": {"value": "平角裤", "confidence": 0.92, "evidence": "裤腿长度"},
+    "fabric": {"value": "棉/氨纶", "confidence": 0.86, "evidence": "面料纹理"},
+    "craft": {"value": "U凸立体", "confidence": 0.84, "evidence": "前裆结构"},
+    "style": {"value": "休闲", "confidence": 0.88, "evidence": "整体版型"},
+    "gusset": {"value": "U凸", "confidence": 0.82, "evidence": "囊袋结构"},
+    "selling_points": {"value": ["透气", "不勒", "支撑", "舒适"], "confidence": 0.88, "evidence": "结构化卖点"},
+}
+
 # 识别提示词、人工确认下拉框、标注服务共用同一套选项（来自 annotation.py），
 # 避免三处枚举漂移导致"识别出标注页选不中的值"。
 FIELD_OPTIONS: dict[str, list[str]] = {
@@ -69,6 +81,9 @@ FIELD_OPTIONS_BY_GARMENT: dict[str, dict[str, list[str]]] = {
     "bra": FIELD_OPTIONS,
     "women_panty": {
         field["key"]: list(field["options"]) for field in fields_for("women_panty")
+    },
+    "men_panty": {
+        field["key"]: list(field["options"]) for field in fields_for("men_panty")
     },
 }
 
@@ -108,6 +123,38 @@ def _build_prompt(garment_type: str = "bra") -> str:
         f'- "{field["key"]}": 可选值 {"/".join(field["options"])}'
         for field in fields
     )
+    if garment_type == "men_panty":
+        return f"""请从这张男裤平铺图/商品图中抽取 8 个属性，输出 JSON。
+
+字段与可选值：
+{field_lines}
+
+输出格式（每个字段都必须有 value / confidence / evidence）：
+{{
+  "category": {{"value": "男裤", "confidence": 0.95, "evidence": "男裤版型"}},
+  "waist_type": {{"value": "中腰", "confidence": 0.9, "evidence": "腰头位置"}},
+  "fit": {{"value": "平角裤", "confidence": 0.85, "evidence": "裤腿长度"}},
+  "fabric": {{"value": "棉/氨纶", "confidence": 0.8, "evidence": "洗标/纹理"}},
+  "craft": {{"value": "U凸立体", "confidence": 0.8, "evidence": "前裆结构"}},
+  "style": {{"value": "休闲", "confidence": 0.8, "evidence": "整体版型"}},
+  "gusset": {{"value": "U凸", "confidence": 0.8, "evidence": "囊袋结构"}},
+  "selling_points": {{"value": ["透气", "不勒", "支撑"], "confidence": 0.8, "evidence": "结构化卖点"}}
+}}
+
+参考样例（只学判定方式，不要照抄值）：
+- 深灰平角裤、腰头在肚脐下、裤腿到大腿中部：waist_type=中腰，fit=平角裤，fabric=棉/氨纶，craft=包边，gusset=U凸，style=休闲，selling_points=[透气,舒适]。
+- 黑色三角裤、前裆有立体囊袋：waist_type=低腰，fit=三角裤，fabric=莫代尔，craft=U凸立体，gusset=囊袋，style=运动，selling_points=[支撑,不勒]。
+
+规则：
+1. value 必须从对应字段的可选值里选；先按裤型/腰头/囊袋特征匹配最接近的值，确实没有对应项才选“其他”，不要猜。
+2. confidence 是 0–1 的小数；看不清就给 0.5–0.6。
+3. evidence 用 6–12 个字说明图中依据，必须来自图片本身。
+4. selling_points.value 是数组，选 1–4 个，每个都要有可见结构支撑。
+5. 这是男裤，不是女裤/文胸：禁止出现杯型、罩杯、肩带、聚拢、钢圈、下胸围、上胸围、高腰女裤等词。
+6. fit 只从平角裤/三角裤/运动/宽松里选；不要写成外裤的直筒/阔腿/锥形。
+7. gusset 描述前裆结构：囊袋/U凸/纯棉裆；不要写医疗或抗菌功效。
+8. 面料只根据洗标或明确可见的成分文字；看不出纤维名称/比例时填“其他”。
+9. 只输出 JSON。"""
     if garment_type == "women_panty":
         return f"""请从这张女裤平铺图/商品图中抽取 8 个属性，输出 JSON。
 
@@ -388,7 +435,13 @@ def _mock_result(image_url: str | None, garment_type: str = "bra") -> dict[str, 
     回退：纯常量，不访问网络；用于未配 Key 或识别失败时兜底。
     流程：第1步 上传并识别。
     """
-    items = MOCK_ITEMS_WOMEN if garment_type == "women_panty" else MOCK_ITEMS
+    items = (
+        MOCK_ITEMS_MEN
+        if garment_type == "men_panty"
+        else MOCK_ITEMS_WOMEN
+        if garment_type == "women_panty"
+        else MOCK_ITEMS
+    )
     return _result(
         image_url=image_url,
         items=copy.deepcopy(items),

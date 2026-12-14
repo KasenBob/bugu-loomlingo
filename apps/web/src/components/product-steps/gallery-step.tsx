@@ -12,10 +12,11 @@
  *
  * 第 6 步只有一个“生成 5 张标准套图”按钮，调普通 image-set/generate（不带场景）；
  * 另有独立的“AI 模特（3 张，辅图）”面板：文胸固定追加
- * 正面全躯干 / 侧身约 35° / 侧身约 65°，女裤追加正面腰胯 / 侧身约 35° / 侧身约 65°，
+ * 正面全躯干 / 侧身约 35° / 侧身约 65°，女裤/男裤追加正面腰胯 / 侧身约 35° / 侧身约 65°，
  * 不影响主按钮与已有套图。
- * 女裤面板还并列一个“AI 多图编辑（实验）”次级入口：把真实平铺图贴回
- * AI 正面底图，一次 1 张，角标“AI 合成·正面”；仅 women_panty 显示。
+ * 裤装面板还并列一个“AI 多图编辑（实验）”次级入口：真实平铺图 + AI 正面底图
+ * 交给多图编辑模型，一次 1 张，角标“AI 编辑·正面”；仅女裤/男裤显示。
+ * 本步不再提供 2D 保真合成入口。
  * 阅读顺序：KIND_LABELS 与工具函数 → generationGate 门禁 → 状态 → 首次加载 → 各类操作 → 拖拽排序 → 渲染。
  *
  * 关键设计：
@@ -71,7 +72,7 @@ const KIND_LABELS: Record<string, string> = {
 
 // 三张模特图靠 filename 区分角度（后端固定 ai-model-{front|angle35|angle65}.png）。
 // 不能用数组下标：部分失败时少一张，下标会错位，把 35° 标成 65°。
-// 文胸是“正面/侧身”，女裤是“正面腰胯/侧身”——同一张图在不同品类下的叫法不同，
+// 文胸是“正面/侧身”，女裤/男裤是“正面腰胯/侧身”——同一张图在不同品类下的叫法不同，
 // 所以要按取景形态分表，而不是只维护一套文案。
 const MODEL_SHOT_LABELS: Record<ModelPresentation, Record<string, string>> = {
   upper_body: {
@@ -92,8 +93,8 @@ const MODEL_SHOT_LABELS: Record<ModelPresentation, Record<string, string>> = {
 };
 
 /**
- * AI 模特面板文案：文胸讲“全躯干/肩带/领口”，女裤只讲“腰胯/腿部”。
- * 男裤（men_underwear）先预留同一套结构，后续接品类型即可复用；
+ * AI 模特面板文案：文胸讲“全躯干/肩带/领口”，女裤/男裤只讲“腰胯/腿部”。
+ * 男裤单独一套，标题/按钮换成“男模”，但生成流程与女裤完全一致；
  * 文案集中在这里，避免标题、进度、失败提示各写一份后互相不一致。
  */
 type ModelCopy = {
@@ -133,16 +134,16 @@ const MODEL_COPY: Record<ModelPresentation, ModelCopy> = {
     failure: "生成下半身模特图失败",
   },
   lower_body_men: {
-    title: "AI 男模下半身（3 张，辅图）",
+    title: "AI 男模腰胯/腿部（3 张辅图）",
     description:
-      "以真实上传主图为参考，一次生成正面腰胯 + 侧身约 35° + 侧身约 65° 共 3 张，画面只覆盖腰胯与腿部。角度为近似值，需人工挑选；背面需补背面参考图。只追加到列表，不影响上面的套图生成。",
+      "以真实上传主图为参考，一次生成正面腰胯 + 侧身约 35° + 侧身约 65° 共 3 张男模图，画面只覆盖腰胯与腿部。角度为近似值，需人工挑选；背面需补背面参考图。只追加到列表，不影响上面的套图生成。",
     caution:
-      "AI 辅图，仅供详情页/氛围图参考，不替代真实主图：腰头、裆部、裤长与版型需人工比对；不替换 5 张标准套图。",
-    button: "生成男模腰胯/腿部三角度",
+      "AI 辅图，仅供详情页/氛围图参考，不替代真实主图：腰头、囊袋/裆部、裤长与版型需人工比对；不替换 5 张标准套图。",
+    button: "生成腰胯/腿部三角度",
     progress: ["生成正面腰胯", "生成侧身约 35°", "生成侧身约 65°"],
     merging: "合并结果",
-    success: "已生成 3 张男模下半身图；角度为近似值，请人工挑选并复核。",
-    failure: "生成男模下半身图失败",
+    success: "已生成 3 张男模腰胯/腿部图；角度为近似值，请人工挑选并复核。",
+    failure: "生成男模腰胯/腿部图失败",
   },
 };
 
@@ -369,7 +370,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   }
 
   // “AI 模特”实验入口：不并入 5 张标准套图主流程，也不替换主“生成套图”按钮。
-  // 文胸生成上半身，女裤生成下半身腰胯/腿部，具体文案由 modelCopy 决定。
+  // 文胸生成上半身，女裤/男裤生成下半身腰胯/腿部，具体文案由 modelCopy 决定。
   // - 后端以真实上传主图为参考，顺序生成 正面全躯干 → 侧身约 35° → 侧身约 65°，
   //   固定裁掉脸/下巴（正面 y0≈150、侧身 y0≈170）成 3:4，保留双肩/肩带/领口/下摆；
   // - 一次请求返回 images 数组，成功几张贴几张（可能 1~3 张），已有套图与排序不动；
@@ -420,10 +421,10 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   }
 
   /**
-   * “AI 多图编辑（实验）”入口：仅女裤显示，和“生成腰胯/腿部三角度”并列。
+   * “AI 多图编辑（实验）”入口：仅裤装（女裤/男裤）显示，和“生成腰胯/腿部三角度”并列。
    *
-   * 为什么单独成入口：它不调用图像大模型，而是把真实平铺图抠出来贴回 AI 正面底图，
-   * 商品结构和纹理比生成式更保真；但 2D 贴图还原不了高腰/侧拼的立体包裹，
+   * 为什么单独成入口：它把真实平铺图和 AI 正面底图一起交给多图编辑模型，
+   * 比纯生成更贴商品结构；但仍可能简化高腰/侧拼/花纹，
    * 所以只作为“简单平铺正面款”的实验示意，不能替代真实主图。
    *
    * 前置：后端要求已有一张 kind=model/source=ai 且文件名含 front 的正面底图，
@@ -432,8 +433,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
    */
   async function generateModelEdit() {
     if (editBusy || modelBusy) return;
-    if (product?.garment_type !== "women_panty") {
-      setError("AI 多图编辑目前只支持女裤");
+    if (
+      product?.garment_type !== "women_panty" &&
+      product?.garment_type !== "men_panty"
+    ) {
+      setError("AI 多图编辑目前只支持裤装");
       return;
     }
     if (images.length + 1 > 20) {
@@ -635,13 +639,12 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   }
   if (!product) return null;
 
-  // 模特面板对所有品类开放：文胸取上半身，女裤取下半身腰胯/腿部。
-  // 男裤（men_underwear）的映射已在 api.modelPresentationFor 预留，
-  // 后续接品类型时这里不需要再改分支。
+  // 模特面板对所有品类开放：文胸取上半身，女裤/男裤取下半身腰胯/腿部。
   const presentation = modelPresentationFor(product.garment_type);
   const modelCopy = MODEL_COPY[presentation];
-  // AI 多图编辑只对女裤开放；文胸面板不渲染这个次级入口。
-  const isWomenPanty = product.garment_type === "women_panty";
+  // AI 多图编辑只对裤装开放；文胸面板不渲染这个次级入口。
+  const isPants =
+    product.garment_type === "women_panty" || product.garment_type === "men_panty";
   const total = images.length + (product.image_url ? 1 : 0);
   const activeGeneration = generation;
   const activeGate = generationGate(activeGeneration);
@@ -783,7 +786,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               <p className="mt-1 max-w-xl text-xs leading-5 text-[#8a5a16]">
                 {modelCopy.caution}
               </p>
-              {isWomenPanty ? (
+              {isPants ? (
                 <p className="mt-1 max-w-xl text-xs leading-5 text-[#b42318]">
                   实验功能：只适合简单平铺正面款；高腰/侧拼/复杂结构可能失真，不能替代真实主图。
                 </p>
@@ -798,7 +801,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               >
                 {modelBusy ? "正在生成…" : modelCopy.button}
               </button>
-              {isWomenPanty ? (
+              {isPants ? (
                 <button
                   className="rounded-lg border border-[#cfe0da] bg-[#eaf4f0] px-4 py-2 text-xs font-medium text-[#0f6b5c] hover:bg-[#dceee7] disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={editBusy || modelBusy || images.length + 1 > 20}
@@ -838,9 +841,9 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               删除一些图片后才能继续生成模特图。
             </p>
           ) : null}
-          {isWomenPanty && images.length >= 20 ? (
+          {isPants && images.length >= 20 ? (
             <p className="mt-2 text-[11px] text-[#b42318]">
-              当前 {images.length} 张，已满 20 张（单款上限），删除一些图片后才能合成。
+              当前 {images.length} 张，已满 20 张（单款上限），删除一些图片后才能多图编辑。
             </p>
           ) : null}
         </div>

@@ -113,7 +113,7 @@ def _listing_markdown(product: Product, generation: Generation, report: dict[str
                     if isinstance(row, dict)
                 ],
             ]
-            if garment_type == "women_panty"
+            if garment_type in {"women_panty", "men_panty"}
             else [
                 "| Size | Underbust | Bust |",
                 "| --- | --- | --- |",
@@ -183,7 +183,7 @@ def _listing_text(product: Product, generation: Generation) -> str:
                 for row in size_chart
                 if isinstance(row, dict)
             ]
-            if garment_type == "women_panty"
+            if garment_type in {"women_panty", "men_panty"}
             else [
                 f"{_text(row.get('size'))}: underbust {_text(row.get('underbust'))}, bust {_text(row.get('bust'))}"
                 for row in size_chart
@@ -215,13 +215,13 @@ def _size_chart_csv(
     """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    if garment_type == "women_panty":
+    if garment_type in {"women_panty", "men_panty"}:
         writer.writerow(["size", "waist_cm", "hip_cm"])
     else:
         writer.writerow(["size", "underbust_cm", "bust_cm"])
     for row in content.get("size_chart") or []:
         if isinstance(row, dict):
-            if garment_type == "women_panty":
+            if garment_type in {"women_panty", "men_panty"}:
                 writer.writerow(
                     [row.get("size", ""), row.get("waist", ""), row.get("hip", "")]
                 )
@@ -327,19 +327,23 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
     platform = generation.platform
     language = generation.language
     is_women = getattr(product, "garment_type", "bra") == "women_panty"
+    is_men = getattr(product, "garment_type", "bra") == "men_panty"
+    is_pants = is_women or is_men
     size_line = (
         "按 `S/M/L/XL` 逐行填腰围、臀围（cm）。"
-        if is_women
+        if is_pants
         else "按 `S/M/L/XL` 逐行填下胸围、上胸围（cm）。"
     )
     attr_line = (
-        "品类、腰型、版型、面料、工艺、风格、内裆、卖点。"
+        "品类、腰型、版型、面料、工艺、风格、囊袋/内裆、卖点。"
+        if is_men
+        else "品类、腰型、版型、面料、工艺、风格、内裆、卖点。"
         if is_women
         else "品类、杯型、肩带、花边、面料、工艺、风格、卖点。"
     )
     title_tip = (
         "品类 + 腰型/版型 + 核心卖点 + 适用场景"
-        if is_women
+        if is_pants
         else "品类 + 杯型 + 核心卖点 + 适用场景"
     )
     platform_label = {

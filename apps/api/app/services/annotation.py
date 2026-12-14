@@ -52,10 +52,24 @@ WOMEN_PANTY_FIELDS: list[dict[str, Any]] = [
     {"key": "selling_points", "label": "卖点", "options": ["不勒", "透气", "无痕", "垂感", "舒适", "百搭"]},
 ]
 
+# 男裤字段：与女裤共用 size/waist/hip 尺码，但部位换成腰型/版型/囊袋。
+# 平角/三角/运动/宽松是首版支持的四个版型；不引入 cup/strap/lace。
+MEN_PANTY_FIELDS: list[dict[str, Any]] = [
+    {"key": "category", "label": "品类", "options": ["男裤", "其他"]},
+    {"key": "waist_type", "label": "腰型", "options": ["中腰", "低腰", "高腰", "其他"]},
+    {"key": "fit", "label": "版型", "options": ["平角裤", "三角裤", "运动", "宽松", "其他"]},
+    {"key": "fabric", "label": "面料", "options": ["棉/氨纶", "锦纶/氨纶", "莫代尔", "冰丝", "其他"]},
+    {"key": "craft", "label": "工艺", "options": ["无痕裁剪", "包边", "压线", "U凸立体", "其他"]},
+    {"key": "style", "label": "风格", "options": ["通勤", "休闲", "运动", "居家", "其他"]},
+    {"key": "gusset", "label": "囊袋/内裆", "options": ["囊袋", "U凸", "纯棉裆", "其他"]},
+    {"key": "selling_points", "label": "卖点", "options": ["透气", "不勒", "无痕", "支撑", "舒适", "百搭"]},
+]
+
 # 品类 → 字段集。未知/空值一律按文胸处理，兼容未迁移的老数据。
 FIELDS_BY_GARMENT: dict[str, list[dict[str, Any]]] = {
     "bra": ANNOTATION_FIELDS,
     "women_panty": WOMEN_PANTY_FIELDS,
+    "men_panty": MEN_PANTY_FIELDS,
 }
 
 

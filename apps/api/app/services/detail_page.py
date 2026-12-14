@@ -72,6 +72,16 @@ ATTR_I18N: dict[str, dict[str, str]] = {
     "休闲": {"en": "Casual", "id": "Kasual", "th": "ลำลอง"},
     "运动": {"en": "Sporty", "id": "Sporty", "th": "กีฬา"},
     "度假": {"en": "Resort", "id": "Liburan", "th": "รีสอร์ต"},
+    # 男裤属性：版型/前裆/居家场景。
+    "平角裤": {"en": "Boxer briefs", "id": "Boxer brief", "th": "บ็อกเซอร์"},
+    "三角裤": {"en": "Briefs", "id": "Celana dalam", "th": "กางเกงใน"},
+    "宽松": {"en": "Loose fit", "id": "Longgar", "th": "ทรงหลวม"},
+    "囊袋": {"en": "Contour pouch", "id": "Kantong kontur", "th": "กระเป๋าทรง"},
+    "U凸": {"en": "U-convex pouch", "id": "Kantong U-convex", "th": "กระเป๋าทรง U"},
+    "U凸立体": {"en": "3D contour pouch", "id": "Kantong kontur 3D", "th": "กระเป๋าทรง 3D"},
+    "冰丝": {"en": "Ice-silk", "id": "Ice-silk", "th": "ไอซ์ซิลค์"},
+    "莫代尔": {"en": "Modal", "id": "Modal", "th": "โมดัล"},
+    "居家": {"en": "Loungewear", "id": "Santai di rumah", "th": "ใส่ในบ้าน"},
 }
 
 # 尺码表列名（尺码/下胸围/上胸围/建议体重）的四语版本。
@@ -91,7 +101,11 @@ WOMEN_SIZE_HEADERS: dict[str, list[str]] = {
 
 def size_headers_for(language: str, garment_type: str = "bra") -> list[str]:
     """按品类返回尺码表列名；未知语言/品类安全回退。"""
-    table = WOMEN_SIZE_HEADERS if garment_type == "women_panty" else SIZE_HEADERS
+    table = (
+        WOMEN_SIZE_HEADERS
+        if garment_type in {"women_panty", "men_panty"}
+        else SIZE_HEADERS
+    )
     return table.get(language, table["en"])
 
 # 各版块标题与提示的多语字典：文案缺失时也靠它保证页面不出现空洞。
@@ -322,14 +336,22 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
     language = generation.language if generation.language in LABELS else "en"
     garment_type = getattr(product, "garment_type", "bra") or "bra"
     labels = dict(LABELS[language])
-    if garment_type == "women_panty":
-        # 女裤的第三行事实是内裆，不是花边；尺码提示也换成腰围/臀围。
-        labels["lace_label"] = {
-            "zh": "内裆",
-            "en": "Gusset",
-            "id": "Gusset",
-            "th": "เป้า",
-        }[language]
+    if garment_type in {"women_panty", "men_panty"}:
+        # 裤装第三行事实是内裆/前裆，不是花边；尺码提示换成腰围/臀围。
+        if garment_type == "men_panty":
+            labels["lace_label"] = {
+                "zh": "囊袋/内裆",
+                "en": "Pouch",
+                "id": "Kantong",
+                "th": "กระเป๋า",
+            }[language]
+        else:
+            labels["lace_label"] = {
+                "zh": "内裆",
+                "en": "Gusset",
+                "id": "Gusset",
+                "th": "เป้า",
+            }[language]
         labels["size_note"] = {
             "zh": "腰围 / 臀围（cm）",
             "en": "Waist / Hip (cm)",
@@ -406,7 +428,12 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
         (
             labels["lace_label"],
             _localized(
-                _attr(product, "gusset" if garment_type == "women_panty" else "lace"),
+                _attr(
+                    product,
+                    "gusset"
+                    if garment_type in {"women_panty", "men_panty"}
+                    else "lace",
+                ),
                 language,
             ),
         ),
@@ -442,7 +469,7 @@ def build_detail_page(generation: Generation, product: Product) -> bytes:
             draw.rectangle((PAD, row_y, W - PAD, row_y + row_h), fill=SOFT)
         columns = (
             ("size", "waist", "hip")
-            if garment_type == "women_panty"
+            if garment_type in {"women_panty", "men_panty"}
             else ("size", "underbust", "bust")
         )
         for value, x in zip([row.get(key, "") for key in columns], col_x):

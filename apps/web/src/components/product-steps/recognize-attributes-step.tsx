@@ -39,7 +39,7 @@ import {
   type SizeChartRow,
 } from "@/lib/api";
 
-// 注意：这里不再写死 8 个字段。文胸和女裤的字段集合不同，
+// 注意：这里不再写死 8 个字段。文胸、女裤、男裤的字段集合不同，
 // 字段列表统一从 resolveAttributeFields(product.garment_type, 后端字段) 派生。
 
 // 类型守卫：Product.attributes 既可能是 Recognition（含 items），也可能是旧格式。
@@ -52,7 +52,7 @@ function isRecognition(
 
 // 尺码表兜底值：识别不会猜尺码，后端没填时页面给一份可编辑的常见区间，
 // 同时明确提示“请按工厂实际数据填写”，避免默认值被误当成真实商品事实。
-// 两套默认值对应两种品类的量体部位，不能混用。
+// 默认值按品类分开：文胸量下/上胸围，女裤/男裤量腰围/臀围，不能混用。
 const DEFAULT_SIZE_CHARTS: Record<GarmentType, SizeChartRow[]> = {
   bra: [
     { size: "S", underbust: "68–72", bust: "78–82" },
@@ -65,6 +65,12 @@ const DEFAULT_SIZE_CHARTS: Record<GarmentType, SizeChartRow[]> = {
     { size: "M", waist: "67–71", hip: "91–95" },
     { size: "L", waist: "72–77", hip: "96–101" },
     { size: "XL", waist: "78–84", hip: "102–108" },
+  ],
+  men_panty: [
+    { size: "S", waist: "70–74", hip: "88–92" },
+    { size: "M", waist: "75–79", hip: "93–97" },
+    { size: "L", waist: "80–86", hip: "98–104" },
+    { size: "XL", waist: "87–94", hip: "105–112" },
   ],
 };
 
@@ -81,11 +87,15 @@ const SIZE_COLUMNS: Record<
     { key: "waist", label: "腰围（cm）", placeholder: "62–66" },
     { key: "hip", label: "臀围（cm）", placeholder: "86–90" },
   ],
+  men_panty: [
+    { key: "waist", label: "腰围（cm）", placeholder: "70–74" },
+    { key: "hip", label: "臀围（cm）", placeholder: "88–92" },
+  ],
 };
 
 // 容错解析：后端 size_chart 可能是任意 JSON。
 // 按品类逐行校验“尺码 + 该品类两列”都存在才保留，否则整表回退到该品类的默认值。
-// 注意：老文胸数据里没有 waist/hip，女裤数据里没有 underbust/bust，
+// 注意：老文胸数据里没有 waist/hip，女裤/男裤数据里没有 underbust/bust，
 // 所以不能对四个列做统一校验，否则会把正常数据整表丢掉。
 function readSizeChart(product: Product): SizeChartRow[] {
   const garmentType: GarmentType = product.garment_type ?? "bra";
@@ -304,7 +314,7 @@ function AttributeCard({
 
 // 尺码表编辑器：1–12 行，保存前要求每行“尺码 + 该品类两列”都非空。
 // 尺码是商品事实，AI 不参与；这里只做人工录入与校验。
-// 文胸列：下胸围/上胸围；女裤列：腰围/臀围——由 columns 决定，组件本身不判断品类。
+// 文胸列：下胸围/上胸围；女裤/男裤列：腰围/臀围——由 columns 决定，组件本身不判断品类。
 function SizeChartCard({
   rows,
   columns,
@@ -327,7 +337,7 @@ function SizeChartCard({
 
   function addRow() {
     if (draft.length >= 12) return;
-    // 新行只带品类对应的列，避免把另一品类的字段（如 bust）写进女裤表。
+    // 新行只带品类对应的列，避免把另一品类的字段（如 bust）写进裤装表。
     setDraft((current) => [
       ...current,
       {

@@ -68,6 +68,7 @@ CATEGORY = {
     "文胸": {"en": "Seamless Support Bra", "id": "Bra Seamless Support", "th": "บราไร้โครง"},
     "内裤": {"en": "Seamless Brief", "id": "Celana Seamless", "th": "กางเกงในไร้ตะเข็บ"},
     "女裤": {"en": "Women's Brief", "id": "Celana Dalam Wanita", "th": "กางเกงในสตรี"},
+    "男裤": {"en": "Men's Underwear", "id": "Celana Dalam Pria", "th": "กางเกงในบุรุษ"},
 }
 
 # 女裤专用词典。所有词都围绕腰型/版型/面料/工艺/内裆，
@@ -126,6 +127,51 @@ SELLING_W = {
     "舒适": {"en": "all-day comfort", "id": "nyaman sepanjang hari", "th": "สบายทั้งวัน"},
     "百搭": {"en": "versatile", "id": "mudah dipadukan", "th": "ใส่ได้ทุกโอกาส"},
 }
+# 男裤专用词典：版型只到平角/三角/运动/宽松，前裆结构用囊袋/U凸/纯棉裆。
+MEN_FIT = {
+    "平角裤": {"en": "boxer briefs", "id": "boxer brief", "th": "บ็อกเซอร์"},
+    "三角裤": {"en": "briefs", "id": "celana dalam", "th": "กางเกงใน"},
+    "运动": {"en": "sport briefs", "id": "sport brief", "th": "กางเกงกีฬา"},
+    "宽松": {"en": "loose boxer shorts", "id": "boxer longgar", "th": "บ็อกเซอร์หลวม"},
+}
+MEN_CRAFT = {
+    "无痕裁剪": {"en": "seamless-cut edges", "id": "potongan seamless", "th": "ตัดไร้ตะเข็บ"},
+    "包边": {"en": "bound edges", "id": "tepi dibalut", "th": "ขอบเย็บ"},
+    "压线": {"en": "topstitching", "id": "jahitan hias", "th": "เดินเส้น"},
+    "U凸立体": {"en": "3D contour pouch", "id": "kantong kontur 3D", "th": "กระเป๋าทรง 3D"},
+    "其他": {
+        "en": "finish as per care label",
+        "id": "finish sesuai label perawatan",
+        "th": "งานตัดเย็บตามป้ายดูแล",
+        "zh": "其他工艺，以洗标为准",
+    },
+}
+MEN_STYLE = {
+    "通勤": {"en": "office-ready", "id": "siap kantor", "th": "ใส่ออฟฟิศ"},
+    "休闲": {"en": "everyday casual", "id": "kasual", "th": "ลำลอง"},
+    "运动": {"en": "sporty", "id": "sporty", "th": "กีฬา"},
+    "居家": {"en": "loungewear", "id": "santai di rumah", "th": "ใส่ในบ้าน"},
+}
+MEN_GUSSET = {
+    "囊袋": {"en": "contour pouch", "id": "kantong kontur", "th": "กระเป๋าทรง"},
+    "U凸": {"en": "U-convex pouch", "id": "kantong U-convex", "th": "กระเป๋าทรง U"},
+    "纯棉裆": {"en": "cotton gusset", "id": "gusset katun", "th": "เป้าฝ้าย"},
+    "其他": {
+        "en": "pouch as per care label",
+        "id": "kantong sesuai label perawatan",
+        "th": "กระเป๋าตามป้ายดูแล",
+        "zh": "其他前裆，以洗标为准",
+    },
+}
+MEN_SELLING = {
+    "透气": {"en": "breathable", "id": "bernapas", "th": "ระบายอากาศ"},
+    "不勒": {"en": "no digging", "id": "tidak menekan", "th": "ไม่รัด"},
+    "无痕": {"en": "invisible under clothes", "id": "tidak terlihat", "th": "เนียนไร้รอย"},
+    "支撑": {"en": "supportive hold", "id": "dukungan nyaman", "th": "พยุงกระชับ"},
+    "舒适": {"en": "all-day comfort", "id": "nyaman sepanjang hari", "th": "สบายทั้งวัน"},
+    "百搭": {"en": "versatile", "id": "mudah dipadukan", "th": "ใส่ได้ทุกโอกาส"},
+}
+
 CUP = {"3/4 杯": {"en": "3/4 cup", "id": "cup 3/4", "th": "คัพ 3/4"}}
 STRAP = {
     "可拆卸": {"en": "removable straps", "id": "tali yang bisa dilepas", "th": "สายถอดได้"},
@@ -213,6 +259,30 @@ SOURCES_WOMEN = [
 ]
 
 
+SOURCES_MEN = [
+    {
+        "code": "KN-CRAFT-031",
+        "title": "工艺库 · 男士 U 凸囊袋",
+        "note": "立体囊袋减少压迫，前裆走线按人体结构分片。",
+    },
+    {
+        "code": "KN-FAB-021",
+        "title": "面料库 · 男士棉氨面料",
+        "note": "棉/氨纶混纺兼顾吸湿与回弹，日常穿着不闷。",
+    },
+    {
+        "code": "KN-CRAFT-008",
+        "title": "工艺库 · 无感标签",
+        "note": "标签转印，避免腰后刺痒。",
+    },
+    {
+        "code": "KN-SIZE-021",
+        "title": "尺码库 · 男裤腰围/臀围换算",
+        "note": "按腰围、臀围厘米数选码，并注明测量方式。",
+    },
+]
+
+
 # 统一读取 attributes.items[key].value：列表用 " / " 连接，
 # 让"卖点"这类多值字段也能直接进标题和描述。
 def _value(product: Product, key: str, default: str = "") -> str:
@@ -238,6 +308,20 @@ def _value(product: Product, key: str, default: str = "") -> str:
 def _is_women(product: Product) -> bool:
     """女裤走独立模板；未知品类按文胸处理，兼容老数据。"""
     return getattr(product, "garment_type", "bra") == "women_panty"
+
+
+def _is_men(product: Product) -> bool:
+    """男裤走独立模板；未知品类回退文胸。"""
+    return getattr(product, "garment_type", "bra") == "men_panty"
+
+
+def _contains_women_terms(text: str) -> bool:
+    """男裤文案禁用女裤/女性词，避免平台把男裤归到女裤类目。"""
+    lowered = text.lower()
+    return any(
+        term in lowered
+        for term in ("女裤", "女士", "女款", "women", "woman", "ladies", "panty")
+    )
 
 
 def _contains_pants_terms(text: str) -> bool:
@@ -269,7 +353,10 @@ def _selling_points(product: Product, language: str) -> list[str]:
     回退：未知卖点保留原文；属性为空时用默认卖点。
     流程：第3步 生成内容（模板与提示词共用）。
     """
-    if _is_women(product):
+    if _is_men(product):
+        raw = _value(product, "selling_points", "透气 / 不勒 / 支撑 / 舒适")
+        table = MEN_SELLING
+    elif _is_women(product):
         raw = _value(product, "selling_points", "不勒 / 透气 / 垂感 / 舒适")
         table = SELLING_W
     else:
@@ -296,6 +383,10 @@ def _titles(
     回退：不抛异常，未知语言回落英文。
     流程：第3步 生成内容（模板标题来源）。
     """
+    if garment_type == "men_panty":
+        if product is None:
+            raise ValueError("men_panty titles require product")
+        return _men_titles(language, platform, product)
     if garment_type == "women_panty":
         if product is None:
             raise ValueError("women_panty titles require product")
@@ -348,6 +439,8 @@ def _bullets(language: str, variant: str, product: Product) -> list[str]:
     回退：事实缺失时用通用文案，不抛异常。
     流程：第3步 生成内容。
     """
+    if _is_men(product):
+        return _men_bullets(language, variant, product)
     if _is_women(product):
         return _women_bullets(language, variant, product)
     strap = _value(product, "strap", "可拆卸")
@@ -483,6 +576,8 @@ def _description(language: str, variant: str, product: Product) -> str:
     回退：缺属性时省略对应句子，不抛异常。
     流程：第3步 生成内容。
     """
+    if _is_men(product):
+        return _men_description(language, variant, product)
     if _is_women(product):
         return _women_description(language, variant, product)
     category = CATEGORY.get(_value(product, "category", "文胸"), {}).get(language, "bra")
@@ -559,6 +654,8 @@ def _keywords(language: str, garment_type: str = "bra") -> list[str]:
     回退：未知语言回落英文；不抛异常。
     流程：第3步 生成内容。
     """
+    if garment_type == "men_panty":
+        return _men_keywords(language)
     if garment_type == "women_panty":
         return _women_keywords(language)
     if language == "zh":
@@ -616,6 +713,15 @@ DEFAULT_WOMEN_SIZE_CHART = [
 ]
 
 
+# 男裤默认尺码（腰围/臀围 cm），比女裤整体大一号；只在用户没填时兜底。
+DEFAULT_MEN_SIZE_CHART = [
+    {"size": "S", "waist": "70–74", "hip": "88–92"},
+    {"size": "M", "waist": "75–79", "hip": "93–97"},
+    {"size": "L", "waist": "80–86", "hip": "98–104"},
+    {"size": "XL", "waist": "87–94", "hip": "105–112"},
+]
+
+
 # 优先用属性里的尺码表，但要求三项字段齐全，否则回落默认表：
 # 半张表（只有 S/M 没胸围）上传平台会被判"信息不完整"，
 # 不如给一张完整但标注为参考的默认表。
@@ -628,8 +734,15 @@ def _size_chart(product: Product | None = None) -> list[dict[str, str]]:
     回退：行数据不合法时过滤；整体为空时返回 DEFAULT_SIZE_CHART，保证详情图有表可画。
     流程：第3步 生成内容 → 第6步 详情长图/导出 CSV。
     """
-    women = _is_women(product) if product is not None else False
-    needed = ("size", "waist", "hip") if women else ("size", "underbust", "bust")
+    pants = bool(product is not None and (_is_women(product) or _is_men(product)))
+    wanted = (
+        DEFAULT_MEN_SIZE_CHART
+        if product is not None and _is_men(product)
+        else DEFAULT_WOMEN_SIZE_CHART
+        if pants
+        else DEFAULT_SIZE_CHART
+    )
+    needed = ("size", "waist", "hip") if pants else ("size", "underbust", "bust")
     if product is not None and isinstance(product.attributes, dict):
         rows = product.attributes.get("size_chart")
         if isinstance(rows, list):
@@ -642,7 +755,7 @@ def _size_chart(product: Product | None = None) -> list[dict[str, str]]:
                     clean.append(values)
             if clean:
                 return clean
-    return DEFAULT_WOMEN_SIZE_CHART if women else DEFAULT_SIZE_CHART
+    return wanted
 
 
 # 模板版 listing：非法语言/平台/版本一律回落到 en/tiktok/stable，
@@ -703,7 +816,14 @@ def _template_listing(
         }[language],
         "scores": scores,
         "variant_previews": previews,
-        "sources": sources or (SOURCES_WOMEN if garment_type == "women_panty" else SOURCES),
+        "sources": sources
+        or (
+            SOURCES_WOMEN
+            if garment_type == "women_panty"
+            else SOURCES_MEN
+            if garment_type == "men_panty"
+            else SOURCES
+        ),
         "rag": rag or {"query": "", "retrieved": 0, "fallback": True},
         "model": "template-v0",
         "mock": True,
@@ -755,16 +875,19 @@ def build_listing(
             variant,
             sources=base.get("sources") or [],
         )
-        if _is_women(product):
+        if _is_women(product) or _is_men(product):
             joined = " ".join(
                 [generated["title"], generated["description"], *generated["bullets"]]
             )
-            if (
+            bad = (
                 contains_bra_terms(joined)
                 or _contains_pants_terms(joined)
                 or _contains_other_placeholder(joined)
-            ):
-                raise ValueError("模型输出含文胸/外裤/Other 占位词，已回落女裤模板")
+            )
+            if _is_men(product):
+                bad = bad or _contains_women_terms(joined)
+            if bad:
+                raise ValueError("模型输出含其他品类/外裤/Other 占位词，已回落裤装模板")
         base["variant_previews"] = [
             {
                 **preview,
@@ -1003,4 +1126,229 @@ def _women_keywords(language: str) -> list[str]:
         "breathable panty",
         "comfortable brief",
         "everyday panty",
+    ]
+
+
+# ==================== 男裤模板（与文胸/女裤完全分开） ====================
+# 男裤首版覆盖平角裤/三角裤/运动/宽松四种版型。所有词典都围绕
+# 腰型/版型/面料/工艺/前裆/场景，不引用 cup/strap/lace/bust，
+# 也不复用女裤词（panty/women），避免平台把男裤判成女裤。
+
+def _men_noun(language: str, fit: str) -> str:
+    """把版型翻成“男裤”名词；未知版型回退 Men's Underwear。"""
+    if language == "zh":
+        return (
+            "平角内裤" if "平角" in fit
+            else "三角内裤" if "三角" in fit
+            else "运动内裤" if "运动" in fit
+            else "宽松内裤" if "宽松" in fit
+            else "男士内裤"
+        )
+    if language == "id":
+        return "Celana Dalam Pria"
+    if language == "th":
+        return "กางเกงในบุรุษ"
+    noun = MEN_FIT.get(fit, {}).get("en", "men's underwear")
+    return f"Men's {noun.title()}" if "men's" not in noun.lower() else noun.title()
+
+
+def _men_titles(language: str, platform: str, product: Product) -> dict[str, str]:
+    """男裤三版标题：按平角/三角/运动/宽松选名词，英文不出现 pants。"""
+    fit = _value(product, "fit", "平角裤")
+    noun = _men_noun(language, fit)
+    if language == "zh":
+        titles = {
+            "stable": f"{noun} — 透气不勒、U凸囊袋、日常通勤",
+            "social": f"这条{noun}坐下不勒 — 立体囊袋，运动通勤都稳",
+            "promo": f"最后一批：{noun} — 限时优惠，S–XL 少量库存",
+        }
+    elif language == "id":
+        titles = {
+            "stable": f"{noun} — Bernapas, Tidak Menekan, Kantong U-Convex",
+            "social": f"{noun} yang Nyaman Saat Duduk — Kantong 3D, Nyaman Seharian",
+            "promo": f"Promo Terakhir: {noun} — Stok S–XL Terbatas",
+        }
+    elif language == "th":
+        titles = {
+            "stable": f"{noun} — ระบายอากาศ ไม่รัด กระเป๋าทรง U",
+            "social": f"{noun}ที่ใส่แล้วไม่รัดเวลานั่ง — กระเป๋า 3D ใส่สบายทั้งวัน",
+            "promo": f"โอกาสสุดท้าย: {noun} — ลดพิเศษ จำนวนจำกัด",
+        }
+    else:
+        titles = {
+            "stable": f"{noun} — Breathable, No Digging, U-Convex Pouch",
+            "social": f"{noun} That Stay Comfortable When You Sit — 3D Pouch, All-Day Support",
+            "promo": f"Last Chance: {noun} — Limited S–XL Stock",
+        }
+    if platform in {"shopee", "lazada"}:
+        suffix = {
+            "en": " | Breathable Cotton, Supportive Pouch, Everyday",
+            "id": " | Katun Bernapas, Kantong Nyaman, Setiap Hari",
+            "th": " | ผ้าฝ้ายระบายอากาศ กระเป๋าพยุง ใส่ได้ทุกวัน",
+            "zh": "｜透气面料、囊袋支撑、日常百搭",
+        }[language]
+        return {key: value + suffix for key, value in titles.items()}
+    return titles
+
+
+def _men_bullets(language: str, variant: str, product: Product) -> list[str]:
+    """男裤卖点：腰型/版型/面料/工艺/前裆/场景，五项事实各一条。"""
+    waist = _value(product, "waist_type", "中腰")
+    fit = _value(product, "fit", "平角裤")
+    raw_fabric = _value(product, "fabric", "棉/氨纶")
+    fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    raw_craft = _value(product, "craft", "包边")
+    raw_gusset = _value(product, "gusset", "U凸")
+    raw_craft = "其他" if raw_craft in {"Other", "other", "OTHER"} else raw_craft
+    raw_gusset = "其他" if raw_gusset in {"Other", "other", "OTHER"} else raw_gusset
+    craft = MEN_CRAFT.get(raw_craft, {}).get(language, raw_craft)
+    gusset = MEN_GUSSET.get(raw_gusset, {}).get(language, raw_gusset)
+    style = MEN_STYLE.get(_value(product, "style", "休闲"), {}).get(language, "休闲")
+    waist_t = WAIST_TYPE.get(waist, {}).get(language, waist)
+
+    if language == "zh":
+        base = [
+            f"{waist_t}{_men_noun('zh', fit)}，腰头不卷边、坐下不勒。",
+            f"{fabric}面料，吸湿透气，久坐也不闷。",
+            f"{craft} + {gusset}前裆，立体分片，活动不压迫。",
+            f"{style}场景，通勤、健身、居家都能穿。",
+        ]
+        if variant == "social":
+            base[0] = "终于找到一条坐下不勒的男士内裤，立体囊袋真的稳。"
+            base[1] = f"{fabric}透气不闷，通勤健身都能穿。"
+        elif variant == "promo":
+            base[0] = "本周限时优惠，S–XL 少量库存，先看尺码表再下单。"
+        return base
+    if language == "id":
+        base = [
+            f"{waist_t.capitalize()} {MEN_FIT.get(fit, {}).get('id', fit)} — pinggang tidak melipat dan tidak menekan saat duduk.",
+            f"Bahan {fabric} menyerap keringat dan tetap bernapas seharian.",
+            f"{craft} dengan {gusset}, potongan 3D yang nyaman untuk aktivitas.",
+            f"Cocok untuk gaya {style}; mudah dipadukan dengan celana kerja, jeans, atau celana sport.",
+        ]
+        if variant == "social":
+            base[0] = "Akhirnya celana dalam pria yang tidak menekan saat duduk — kantong 3D benar-benar nyaman."
+            base[1] = f"Bahan {fabric} bernapas, cocok untuk kerja maupun gym."
+        elif variant == "promo":
+            base[0] = "Promo minggu ini, stok S–XL terbatas. Cek size chart sebelum checkout."
+        return base
+    if language == "th":
+        base = [
+            f"ทรง{waist_t} {_men_noun('th', fit)} เอวไม่พับ ไม่รัดเวลานั่ง",
+            f"ผ้า{fabric} ระบายอากาศ ใส่ทั้งวันก็ไม่อับ",
+            f"งาน{craft} พร้อม{gusset} ทรง 3D เคลื่อนไหวได้อิสระ",
+            f"ใส่ได้ทั้ง{style} จับคู่กางเกงทำงาน ยีนส์ หรือกางเกงกีฬา",
+        ]
+        if variant == "social":
+            base[0] = "ในที่สุดก็เจอกางเกงในบุรุษที่ไม่รัดเวลานั่ง — กระเป๋า 3D ใส่สบายจริง"
+            base[1] = f"ผ้า{fabric}ระบายอากาศ ใส่ทำงานหรือเข้ายิมก็ได้"
+        elif variant == "promo":
+            base[0] = "โปรสัปดาห์นี้ จำนวนจำกัด S–XL เช็กตารางไซซ์ก่อนสั่ง"
+        return base
+    base = [
+        f"{waist_t.capitalize()} {MEN_FIT.get(fit, {}).get('en', fit)} — the waistband will not roll or dig in when you sit.",
+        f"{fabric.capitalize()} moves moisture away and stays breathable through a long day.",
+        f"{craft[:1].upper() + craft[1:]} with a {gusset} for a supportive, non-binding fit.",
+        f"Easy to style for {style}: pair with a tee, polo, or gym shorts.",
+    ]
+    if variant == "social":
+        base[0] = "Finally, men's underwear that does not dig in when you sit — the 3D pouch actually stays comfortable."
+        base[1] = f"The {fabric} is breathable enough for work and the gym."
+    elif variant == "promo":
+        base[0] = "Limited promo this week — S–XL stock is going fast. Check the size chart before checkout."
+    return base
+
+
+def _men_description(language: str, variant: str, product: Product) -> str:
+    """男裤描述：腰型/版型/面料/工艺/前裆/场景/卖点/SKU。"""
+    waist = WAIST_TYPE.get(_value(product, "waist_type", "中腰"), {}).get(language, "中腰")
+    fit_raw = _value(product, "fit", "平角裤")
+    fit = MEN_FIT.get(fit_raw, {}).get(language, fit_raw)
+    raw_fabric = _value(product, "fabric", "棉/氨纶")
+    fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
+    raw_craft = _value(product, "craft", "包边")
+    raw_gusset = _value(product, "gusset", "U凸")
+    raw_craft = "其他" if raw_craft in {"Other", "other", "OTHER"} else raw_craft
+    raw_gusset = "其他" if raw_gusset in {"Other", "other", "OTHER"} else raw_gusset
+    craft = MEN_CRAFT.get(raw_craft, {}).get(language, raw_craft)
+    gusset = MEN_GUSSET.get(raw_gusset, {}).get(language, raw_gusset)
+    points = ("、" if language == "zh" else ", ").join(
+        _selling_points(product, language)
+    )
+    sku = product.sku
+    noun = _men_noun(language, fit_raw)
+    if language == "zh":
+        body = (
+            f"{noun}，{waist}腰，{fit}版型，{fabric}面料，{craft}，{gusset}前裆。"
+            f"为久坐、通勤和运动设计：腰头不卷边、不勒腹，立体囊袋减少压迫；{points}。SKU {sku}。"
+            "请测量腰围和臀围；中国广东普宁制造。"
+        )
+        if variant == "social":
+            return "我一直在找一条坐下不用偷偷调整的男士内裤。" + body
+        if variant == "promo":
+            return body + " 本周限时优惠，下单前先看尺码表。"
+        return body
+    if language == "id":
+        body = (
+            f"{noun} {waist} {fit}, bahan {fabric}, {craft}, dengan {gusset}. "
+            f"Dibuat untuk duduk lama, kerja, dan olahraga: pinggang tidak melipat, tidak menekan perut, dan kantong 3D mengurangi tekanan; {points}. SKU {sku}."
+            " Ukur pinggang dan pinggul; buatan Tiongkok."
+        )
+        if variant == "social":
+            return "Aku selalu mencari celana dalam pria yang tidak perlu dirapikan diam-diam saat duduk. " + body
+        if variant == "promo":
+            return body + " Stok promo terbatas; cek size chart sebelum checkout."
+        return body
+    if language == "th":
+        body = (
+            f"{noun} เอว{waist} ทรง{fit} ผ้า{fabric} งาน{craft} พร้อม{gusset} "
+            f"ออกแบบสำหรับนั่งนาน ทำงาน และออกกำลังกาย: เอวไม่พับ ไม่รัดพุง กระเป๋า 3D ลดการกดทับ; {points} SKU {sku}."
+            " วัดรอบเอวและสะโพก; ผลิตในจีน"
+        )
+        if variant == "social":
+            return "ฉันตามหากางเกงในบุรุษที่ไม่ต้องแอบปรับเวลานั่งอยู่เสมอ " + body
+        if variant == "promo":
+            return body + " โปรจำนวนจำกัด เช็กตารางไซซ์ก่อนสั่งซื้อ"
+        return body
+    body = (
+        f"{noun} in a {waist} cut, made from {fabric}, finished with {craft} and a {gusset}. "
+        f"Built for long sitting days, work, and training: the waistband will not roll or dig in, and the 3D pouch reduces pressure; {points}. SKU {sku}."
+        " Measure your waist and hip; Asian sizing; made in China."
+    )
+    if variant == "social":
+        return "I kept looking for men's underwear I would not secretly adjust when I sit down. " + body
+    if variant == "promo":
+        return body + " Limited promo stock this week — check the size chart before checkout."
+    return body
+
+
+def _men_keywords(language: str) -> list[str]:
+    """男裤关键词：男士/平角/三角/透气/囊袋，不出现 bra/panty/women。"""
+    if language == "zh":
+        return ["男士内裤", "平角内裤", "三角内裤", "透气内裤", "囊袋内裤", "舒适内裤"]
+    if language == "id":
+        return [
+            "celana dalam pria",
+            "boxer brief pria",
+            "celana dalam breathable",
+            "celana dalam kantong",
+            "celana dalam nyaman",
+            "celana dalam sehari-hari",
+        ]
+    if language == "th":
+        return [
+            "กางเกงในบุรุษ",
+            "บ็อกเซอร์บุรุษ",
+            "กางเกงในระบายอากาศ",
+            "กางเกงในมีกระเป๋า",
+            "กางเกงในใส่สบาย",
+            "กางเกงในใส่ทุกวัน",
+        ]
+    return [
+        "men's underwear",
+        "boxer briefs",
+        "breathable mens underwear",
+        "pouch underwear",
+        "comfortable mens briefs",
+        "everyday mens underwear",
     ]

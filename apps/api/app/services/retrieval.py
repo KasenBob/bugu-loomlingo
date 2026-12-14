@@ -69,7 +69,7 @@ def _product_query(product: Product) -> str:
     items = attributes.get("items", {}) if isinstance(attributes, dict) else {}
     fields = (
         WOMEN_FIELDS
-        if getattr(product, "garment_type", "bra") == "women_panty"
+        if getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}
         else FIELDS
     )
     for key in fields:
@@ -145,9 +145,10 @@ def retrieve_for_product(
     """
     query = _product_query(product)
     started = time.perf_counter()
-    is_women = getattr(product, "garment_type", "bra") == "women_panty"
-    results = search_knowledge(query, limit=limit + 2 if is_women else limit, db=db)
-    if is_women:
+    is_pants = getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}
+    results = search_knowledge(query, limit=limit + 2 if is_pants else limit, db=db)
+    if is_pants:
+        # 裤装不引用文胸尺码块（KN-SIZE-003/007 讲的是下胸围/罩杯）。
         results = [item for item in results if item["code"] not in BRA_ONLY_SIZE_CODES][:limit]
     latency_ms = int((time.perf_counter() - started) * 1000)
     return results, {

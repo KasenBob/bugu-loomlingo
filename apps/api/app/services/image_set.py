@@ -19,7 +19,6 @@ import io
 from PIL import Image, ImageDraw, ImageOps
 
 from app.models import Generation, Product
-from app.services.media import resolve_media_path as _media_path
 from app.services.detail_page import (
     BG,
     CARD,
@@ -41,6 +40,7 @@ from app.services.detail_page import (
     _wrap,
     size_headers_for,
 )
+from app.services.media import resolve_media_path as _media_path
 
 # 五类图的标题四语字典：既画在图上，也用于导出说明与前端缩略图标签。
 KIND_LABELS: dict[str, dict[str, str]] = {
@@ -267,6 +267,8 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
     page = dict(LABELS[language])
     if garment_type == "women_panty":
         page["lace_label"] = {"zh": "内裆", "en": "Gusset", "id": "Gusset", "th": "เป้า"}[language]
+    elif garment_type == "men_panty":
+        page["lace_label"] = {"zh": "囊袋/内裆", "en": "Pouch", "id": "Kantong", "th": "กระเป๋า"}[language]
     canvas, draw = _frame(language)
     h1 = _font(36, language, bold=True)
     body = _font(24, language)
@@ -295,6 +297,29 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
                 "ผ้าโครงสวยทิ้งตัว ไม่ยับง่ายแม้ใส่ทั้งวัน",
                 "เอวไม่พับ ไม่รัดท้องเวลานั่ง",
                 "เป้าใส่สบาย ระบายอากาศ ใส่ได้ทั้งวัน",
+            ],
+        }[language]
+    elif garment_type == "men_panty":
+        notes = {
+            "zh": [
+                "棉氨面料吸湿透气，久坐和运动都不闷。",
+                "腰头不卷边、不勒腹，坐一天也稳。",
+                "立体囊袋/U凸前裆，活动时不压迫。",
+            ],
+            "en": [
+                "Cotton-rich stretch fabric wicks moisture and stays breathable.",
+                "Waistband will not roll or dig in, even after a long day.",
+                "3D contour pouch reduces pressure during movement.",
+            ],
+            "id": [
+                "Bahan katun stretch menyerap keringat dan tetap bernapas.",
+                "Pinggang tidak melipat dan tidak menekan seharian.",
+                "Kantong kontur 3D mengurangi tekanan saat bergerak.",
+            ],
+            "th": [
+                "ผ้าคอตตอนผสมยืดหยุ่น ระบายอากาศ ไม่อับตลอดวัน",
+                "เอวไม่พับ ไม่รัดท้อง แม้ใส่นาน",
+                "กระเป๋าทรง 3D ลดการกดทับขณะเคลื่อนไหว",
             ],
         }[language]
     else:
@@ -326,7 +351,10 @@ def build_material_card(generation: Generation, product: Product) -> bytes:
         (
             page["lace_label"],
             _localized(
-                _attr(product, "gusset" if garment_type == "women_panty" else "lace"),
+                _attr(
+                    product,
+                    "gusset" if garment_type in {"women_panty", "men_panty"} else "lace",
+                ),
                 language,
             ),
         ),
@@ -365,6 +393,13 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
             "id": "Pinggang / Pinggul (cm)",
             "th": "รอบเอว / สะโพก (ซม.)",
         }[language]
+    elif garment_type == "men_panty":
+        page["size_note"] = {
+            "zh": "腰围 / 臀围（cm）",
+            "en": "Waist / Hip (cm)",
+            "id": "Pinggang / Pinggul (cm)",
+            "th": "รอบเอว / สะโพก (ซม.)",
+        }[language]
     canvas, draw = _frame(language)
     h1 = _font(36, language, bold=True)
     small = _font(19, language)
@@ -387,12 +422,12 @@ def build_size_card(generation: Generation, product: Product) -> bytes:
             draw.rectangle((PAD, y, W - PAD, y + row_h), fill=SOFT)
         columns = (
             ("size", "waist", "hip")
-            if garment_type == "women_panty"
+            if garment_type in {"women_panty", "men_panty"}
             else ("size", "underbust", "bust")
         )
         for value, x in zip([row.get(key, "") for key in columns], col_x):
             draw.text((x, y + 26), _text(value), font=body, fill=INK)
-    if garment_type == "women_panty":
+    if garment_type in {"women_panty", "men_panty"}:
         note = {
             "zh": "请按实际腰围与臀围选择；亚洲尺码与欧美尺码不同。",
             "en": "Measure your waist and hip; Asian sizing differs from EU/US sizing.",
@@ -450,6 +485,13 @@ def build_scene_card(generation: Generation, product: Product) -> bytes:
             "id": "PINGGANG TINGGI · JATUH INDAH · HARIAN",
             "th": "เอวสูง · ทรงทิ้งตัว · ใส่ทุกวัน",
         }.get(language, "HIGH WAIST · CLEAN DRAPE · EVERYDAY")
+    elif getattr(product, "garment_type", "bra") == "men_panty":
+        tagline = {
+            "zh": "透气 · 囊袋 · 日常通勤",
+            "en": "BREATHABLE · CONTOUR POUCH · EVERYDAY",
+            "id": "BERNAPAS · KANTONG KONTUR · HARIAN",
+            "th": "ระบายอากาศ · กระเป๋าทรง · ใส่ทุกวัน",
+        }.get(language, "BREATHABLE · CONTOUR POUCH · EVERYDAY")
     else:
         tagline = {"zh": "无钢圈 · 透气 · 日常通勤", "en": "WIRELESS · BREATHABLE · EVERYDAY", "id": "TANPA KAWAT · BERNAPAS · HARIAN", "th": "WIRELESS · BREATHABLE · EVERYDAY"}.get(language, "WIRELESS · BREATHABLE · EVERYDAY")
     draw.text((PAD, band_top + 300), tagline, font=_font(24, language), fill=(207, 224, 218))

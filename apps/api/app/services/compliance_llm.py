@@ -114,12 +114,16 @@ def _prompt(generation: Generation) -> str:
     )
     product = getattr(generation, "product", None)
     garment_type = getattr(product, "garment_type", "bra") or "bra"
-    measure = "腰围/臀围" if garment_type == "women_panty" else "下胸围/上胸围"
+    measure = (
+        "腰围/臀围"
+        if garment_type in {"women_panty", "men_panty"}
+        else "下胸围/上胸围"
+    )
     return f"""你是普宁内衣产业带的跨境商品合规审核员。请审核下面这套商品文案。
 
 【文案语言】{generation.language}
 【平台】{generation.platform}
-【品类】{"女裤" if garment_type == "women_panty" else "文胸"}（尺码建议只能使用 {measure}，不要出现另一品类的量体词）
+【品类】{"男裤" if garment_type == "men_panty" else "女裤" if garment_type == "women_panty" else "文胸"}（尺码建议只能使用 {measure}，不要出现另一品类的量体词）
 【版本】{generation.variant}（stable=稳健版，social=种草版，promo=促销版）
 【文案 JSON】
 {content}
