@@ -240,11 +240,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
 
 ## 知识库 RAG
 
-- 建表/写入种子：`cd apps/api && PYTHONPATH=. uv run python scripts/seed_knowledge.py`
+- 建表/写入种子：`cd apps/api && uv run python -m scripts.seed_knowledge`
 - 检索接口：`GET /api/v1/knowledge/search?q=果冻条&limit=4`
 - 生成时会先检索 4 条知识块，写入 `content.sources`（含 `score`）与 `content.rag`。
 - 当前向量是本地哈希 1536 维（无外部 API），可替换为 bge-m3/Qwen-Embedding，表结构不变。
-- 真实检索评测：`PYTHONPATH=. uv run python scripts/eval_rag.py`，输出 `apps/api/app/eval/rag_results.json`。
+- 真实检索评测：`uv run python -m scripts.eval_rag`，输出 `apps/api/app/eval/rag_results.json`。
 
 
 ## 内嵌标注系统
