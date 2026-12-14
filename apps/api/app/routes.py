@@ -19,7 +19,7 @@ main.py `app.include_router(router)`，统一前缀 /api/v1；
 产品与图片：GET/POST /products/{id}/images、
 POST /products/{id}/image-set/generate、
 POST /products/{id}/model-image/generate（实验：全躯干正面/35°/65°）、
-POST /products/{id}/model-image/composite（实验：女裤真实平铺+AI 底图保真合成）、
+POST /products/{id}/model-image/edit（实验：真实商品图+AI 底图多图编辑）、
 PATCH /products/{id}/images/order、
 GET /products/{id}/long-image.png、GET /products/{id}/images/export
 样衣：POST/GET /products、GET/DELETE /products/{id}、GET /products/{id}/workflow、
@@ -59,7 +59,7 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
   并删除本次新文件（套图还会保留旧套图，不会出现“新记录没了、旧图也没了”）。
 - model-image/generate：先锁样衣行并按 +3 预检 20 张，再顺序生成/裁切 3 张；
   单张失败只写 warning，成功几张落盘几张；三张全失败才 502，已有套图不动。
-- model-image/composite：先锁样衣行按 +1 预检 20 张，纯 Pillow 合成成功后才
+- model-image/edit：先锁样衣行按 +1 预检 20 张，多图编辑成功后才
   落盘 + commit；合成失败 502 不写库，已有套图/长图链路都不受影响。
 - 删除类先 commit 再删文件（数据库为准）；批量生成用独立 Session，主请求只汇总结果。
 
@@ -107,7 +107,7 @@ from app.schemas import (
     ComplianceFixSuggestion,
     ComplianceFixSuggestionRequest,
     ComplianceOut,
-    CompositeImageOut,
+    ModelEditOut,
     ContentUpdate,
     ExportRequest,
     GenerateRequest,
@@ -152,8 +152,6 @@ from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
 from app.services.model_edit import ModelEditError, edit_model_image
 from app.services.image_edit import (
-    CompositeImageError,
-    compose_model_image,
     generate_model_images,
     model_shots_for,
 )
@@ -561,7 +559,7 @@ def _detail_warning(analysis: dict[str, Any]) -> str:
     return ""
 
 
-def _composite_warning(product: Product) -> tuple[str, bool]:
+def _structure_warning(product: Product) -> tuple[str, bool]:
     """判断女裤是否属于“高腰/侧拼”等 2D 合成高风险版型。
 
     参数：product —— 已确认归属的样衣。
@@ -697,10 +695,10 @@ def generate_product_model_image(
             "fallback": True,
             "fallback_reason": str(exc)[:200],
         }
-    # 高腰/侧拼款复用 composite 的风险判定（同一套关键词，避免两处口径漂移）：
+    # 高腰/侧拼款复用同一套结构风险判定（避免两处口径漂移）：
     # applicable=False 表示 2D 合成会破形，AI 三图同样只能把结构“拉回一部分”，
     # 因此这里给 prompt 追加腰头/侧拼/裆布条款，并在 warning 里降级成“氛围图”。
-    _, composite_applicable = _composite_warning(product)
+    _, composite_applicable = _structure_warning(product)
     structure = product.garment_type == "women_panty" and not composite_applicable
     results = generate_model_images(
         path.read_bytes(),
@@ -751,151 +749,8 @@ def generate_product_model_image(
 
 
 @router.post(
-    "/products/{product_id}/model-image/composite",
-    response_model=CompositeImageOut,
-    status_code=201,
-)
-def composite_product_model_image(
-    product_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_content_editor),
-) -> CompositeImageOut | JSONResponse:
-    """把真实平铺商品合成到 AI 正面模特底图上（实验性，仅女裤）。
-
-    与 model-image/generate 的区别：
-        不走图像大模型重新画商品，而是把用户上传的真实平铺图抠出来，
-        按 AI 底图的穿着区域做圆柱投影后贴回去；商品纹理/颜色/结构更保真，
-        但 2D 贴图无法还原高腰/侧拼的立体包裹，只能当实验示意。
-
-    参数:
-        product_id: 样衣 id；请求体为空，不需要 prompt/generation_id。
-
-    底图/商品源:
-        底图必须已有一张 kind=model、source=ai、文件名含 front 的正面图；
-        商品源优先 source=upload 的真实平铺图，没有时回退 product.image_url。
-        两者都只读文件，不会拿 AI 套图当商品源。
-
-    事务与容量:
-        先锁样衣行，按“现有图 + 1”预检 20 张；合成成功后才落盘并 commit。
-        合成失败/文件缺失在写库前返回，不会留下半张记录或孤儿文件。
-
-    返回:
-        CompositeImageOut：image 为 kind=model/source=ai 的新行；
-        warning 永远非空；applicable=False 表示高腰/侧拼等高风险版型。
-
-    异常:
-        400 非女裤、容量不足、没有真实平铺图/正面底图；
-        404 样衣或底图文件不存在；502 抠图/定位/变换失败（中文原因）。
-    """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    if product.garment_type != "women_panty":
-        raise HTTPException(
-            status_code=400,
-            detail="商品保真合成目前只支持女裤（women_panty）",
-        )
-
-    # 高腰/侧拼等复杂版型不做“失败图落库”：2D 贴图无法还原立体包裹，
-    # 生成出来只会是一块腰腹/大腿贴片。这里在锁行、容量、读文件、合成之前
-    # 直接 422 早退，保证不写 ProductImage、不占 20 张容量、不产生孤儿文件。
-    warning, applicable = _composite_warning(product)
-    if not applicable:
-        return JSONResponse(
-            status_code=422,
-            content={
-                "detail": (
-                    "该款为高腰/侧拼等复杂版型，暂不支持保真合成；"
-                    "请使用 AI 下半身模特或真实模特图。"
-                ),
-                "applicable": False,
-                "code": "composite_unsupported",
-            },
-        )
-
-    # 锁样衣行：容量判断和最终插入必须串行，否则并发请求会一起越过 20 张。
-    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
-    count = (
-        db.query(func.count(ProductImage.id))
-        .filter(ProductImage.product_id == product_id)
-        .scalar()
-        or 0
-    )
-    if count + 1 > 20:
-        raise HTTPException(
-            status_code=400,
-            detail="套图最多 20 张（含 1 张合成图），请先删除一些图片",
-        )
-
-    rows = (
-        db.query(ProductImage)
-        .filter(ProductImage.product_id == product_id)
-        .order_by(ProductImage.sort_order, ProductImage.created_at)
-        .all()
-    )
-    # 取最新一张正面 AI 底图；侧身图不能当合成底图，否则贴图区域会错位。
-    base_row = next(
-        (
-            row
-            for row in reversed(rows)
-            if row.kind == "model"
-            and row.source == "ai"
-            and "front" in (row.filename or "")
-        ),
-        None,
-    )
-    if not base_row:
-        raise HTTPException(
-            status_code=400,
-            detail="请先生成一张正面 AI 模特图，再使用商品保真合成",
-        )
-    base_path = Path(settings.storage_dir) / base_row.image_url.removeprefix("/media/")
-    if not base_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="AI 正面底图文件不存在，请重新生成模特图",
-        )
-
-    source_row = next((row for row in rows if row.source == "upload"), None)
-    relative = source_row.image_url.removeprefix("/media/") if source_row else None
-    if not relative and product.image_url:
-        relative = product.image_url.removeprefix("/media/")
-    if not relative:
-        raise HTTPException(status_code=400, detail="请先上传真实平铺商品图")
-    source_path = Path(settings.storage_dir) / relative
-    if not source_path.is_file():
-        raise HTTPException(status_code=404, detail="真实平铺商品图文件不存在")
-
-    try:
-        data = compose_model_image(source_path.read_bytes(), base_path.read_bytes())
-    except CompositeImageError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except Exception as exc:  # 合成失败统一给可读 502，不泄堆栈
-        logger.exception("商品保真合成失败")
-        raise HTTPException(
-            status_code=502,
-            detail="商品保真合成失败，请换一张纯色底正面平铺图或重新生成底图",
-        ) from exc
-
-    try:
-        image = _persist_model_image(db, product_id, "composite", data)
-    except Exception as exc:  # 落盘/commit 失败对前端仍是可读 502
-        logger.exception("商品保真合成图保存失败")
-        raise HTTPException(
-            status_code=502, detail="合成图保存失败，请稍后重试"
-        ) from exc
-    return CompositeImageOut(
-        image=ProductImageOut.model_validate(image),
-        warning=warning,
-        review_required=True,
-        applicable=applicable,
-    )
-
-
-@router.post(
     "/products/{product_id}/model-image/edit",
-    response_model=CompositeImageOut,
+    response_model=ModelEditOut,
     status_code=201,
 )
 def edit_product_model_image(
@@ -903,10 +758,10 @@ def edit_product_model_image(
     payload: ModelImageRequest | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
-) -> CompositeImageOut | JSONResponse:
+) -> ModelEditOut | JSONResponse:
     """多图编辑：真实商品图 + AI 模特底图，生成一张实验辅图。
 
-    与 composite 的区别：不走 2D 贴图，而是把真实商品图和模特底图一起交给
+    把真实商品图和模特底图一起交给
     wan2.7-image-pro 做多图编辑；高腰/侧拼也能出图，但仍可能简化侧片/花纹。
     没有正面底图时现场生成一张正面底图，再编辑；只把最终编辑图写入 20 张容量。
     """
@@ -993,7 +848,7 @@ def edit_product_model_image(
         logger.exception("多图编辑图片保存失败")
         raise HTTPException(status_code=502, detail="编辑图保存失败，请稍后重试") from exc
 
-    return CompositeImageOut(
+    return ModelEditOut(
         image=ProductImageOut.model_validate(image),
         warning=(
             "实验多图编辑：商品结构/颜色/蕾丝细节仍需人工复核；"

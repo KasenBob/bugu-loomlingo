@@ -301,8 +301,8 @@ class ModelImageOut(BaseModel):
     detail_policy: ModelDetailPolicy = Field(default_factory=ModelDetailPolicy)
 
 
-class CompositeImageOut(BaseModel):
-    """商品保真合成图的响应。
+class ModelEditOut(BaseModel):
+    """AI 多图编辑图的响应。
 
     image 是本次新落盘的 model/source=ai 行；warning 永远非空：
     基础提示“实验合成，商品结构需人工复核；高腰/侧拼款可能失真”；

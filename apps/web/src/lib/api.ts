@@ -722,13 +722,13 @@ export function generateModelImage(
 }
 
 /**
- * 商品保真合成响应（实验，仅女裤）：
+ * AI 多图编辑响应（实验，仅裤装）：
  * - image 是本次新落盘的一张 kind=model/source=ai；
  * - warning 永远非空（含“不能替代真实主图”的复核提示）；
  * - applicable=false 表示后端判定为高腰/侧拼等 2D 合成高风险版型，
  *   仍会返回一张示意结果，但页面必须按“仅供示意”展示。
  */
-type CompositeModelImage = {
+type ModelEditImage = {
   image: ProductImage;
   warning: string;
   review_required: boolean;
@@ -736,7 +736,7 @@ type CompositeModelImage = {
 };
 
 /**
- * 女裤“商品保真合成”（实验入口，和“生成 3 张全躯干模特图”并列的第二入口）。
+ * 裤装“AI 多图编辑”（实验入口，和“生成 3 张全躯干模特图”并列的第二入口）。
  *
  * 与 model-image/generate 的区别：不走图像大模型重画商品，而是把真实平铺图
  * 抠出来后按 AI 正面底图的穿着区域做圆柱投影贴回，商品纹理/结构更保真；
@@ -748,16 +748,9 @@ type CompositeModelImage = {
  * 均转成 ApiError 由页面展示，后端在写库前失败，不会留下半张记录。
  */
 export function editModelImage(productId: string, prompt?: string) {
-  return request<CompositeModelImage>(
+  return request<ModelEditImage>(
     `/api/v1/products/${productId}/model-image/edit`,
     { method: "POST", body: JSON.stringify({ prompt: prompt ?? null }) },
-  );
-}
-
-export function compositeModelImage(productId: string) {
-  return request<CompositeModelImage>(
-    `/api/v1/products/${productId}/model-image/composite`,
-    { method: "POST" },
   );
 }
 

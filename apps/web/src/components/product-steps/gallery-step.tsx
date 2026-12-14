@@ -149,9 +149,9 @@ const MODEL_COPY: Record<ModelPresentation, ModelCopy> = {
 /** 图片角标文案：普通图按 kind，模特图按 filename + 当前取景形态细分。 */
 function imageLabel(image: ProductImage, presentation: ModelPresentation) {
   const labels = MODEL_SHOT_LABELS[presentation];
-  // 商品保真合成图单独一个角标，避免和“正面”AI 模特图混淆。
-  if (image.kind === "model" && image.filename === "ai-model-composite.png") {
-    return "AI 合成·正面";
+  // 多图编辑图单独一个角标，避免和“正面”AI 模特图混淆。
+  if (image.kind === "model" && image.filename === "ai-model-edit.png") {
+    return "AI 编辑·正面";
   }
   if (image.kind === "model" && labels[image.filename]) {
     return labels[image.filename];
@@ -260,8 +260,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   // 实验面板独立状态：和主生成互不阻塞，一个在跑另一个仍可操作。
   const [modelBusy, setModelBusy] = useState(false);
   const [modelProgress, setModelProgress] = useState(0);
-  // 商品保真合成是同步的 Pillow 接口，耗时短，不需要假进度条，只用 busy 防重入。
-  const [compositeBusy, setCompositeBusy] = useState(false);
+  // AI 多图编辑是同步的 Pillow 接口，耗时短，不需要假进度条，只用 busy 防重入。
+  const [editBusy, setCompositeBusy] = useState(false);
   const [longPreview, setLongPreview] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -430,8 +430,8 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
    * 以及一张 source=upload 的真实平铺图；否则返回 400，页面只展示错误、不写库。
    * 一次固定 1 张，容量按“当前 + 1”预检；没有底图时后端先现场生成正面底图再编辑；warning 原样放 notice。
    */
-  async function generateComposite() {
-    if (compositeBusy || modelBusy) return;
+  async function generateModelEdit() {
+    if (editBusy || modelBusy) return;
     if (product?.garment_type !== "women_panty") {
       setError("AI 多图编辑目前只支持女裤");
       return;
@@ -640,7 +640,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   // 后续接品类型时这里不需要再改分支。
   const presentation = modelPresentationFor(product.garment_type);
   const modelCopy = MODEL_COPY[presentation];
-  // 商品保真合成只对女裤开放；文胸面板不渲染这个次级入口。
+  // AI 多图编辑只对女裤开放；文胸面板不渲染这个次级入口。
   const isWomenPanty = product.garment_type === "women_panty";
   const total = images.length + (product.image_url ? 1 : 0);
   const activeGeneration = generation;
@@ -801,11 +801,11 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
               {isWomenPanty ? (
                 <button
                   className="rounded-lg border border-[#cfe0da] bg-[#eaf4f0] px-4 py-2 text-xs font-medium text-[#0f6b5c] hover:bg-[#dceee7] disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={compositeBusy || modelBusy || images.length + 1 > 20}
-                  onClick={generateComposite}
+                  disabled={editBusy || modelBusy || images.length + 1 > 20}
+                  onClick={generateModelEdit}
                   type="button"
                 >
-                  {compositeBusy ? "编辑中…" : "AI 多图编辑（实验）"}
+                  {editBusy ? "编辑中…" : "AI 多图编辑（实验）"}
                 </button>
               ) : null}
             </div>
