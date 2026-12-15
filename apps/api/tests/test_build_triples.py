@@ -487,3 +487,18 @@ def test_conflicting_labels_rejected(tmp_path: Path) -> None:
     assert stats["rows_accepted"] == 1
     assert stats["rejected_reasons"] == {"CONFLICTING_LABELS": 1}
     assert not any(node["id"] == "annotation:ac2" for node in nodes)
+
+
+def test_optional_annotation_fields_are_ignored_without_unknown_warning(tmp_path: Path) -> None:
+    """标注导出的材质/洗护/尺码是选填扩展，不应让 KG 构建报 unknown_fields。"""
+    labels = _record()["labels"] | {
+        "material_composition": "锦纶82%/氨纶18%",
+        "care_instructions": "手洗、不可漂白、阴凉处晾干",
+        "size_range": "S-XL",
+    }
+    stats, nodes, _, _ = _run(
+        tmp_path, [_record(labels=labels, annotation_id="aopt")], image_ids=[""]
+    )
+    assert stats["rows_accepted"] == 1
+    assert stats["unknown_fields"] == []
+    assert any(node["id"] == "annotation:aopt" for node in nodes)

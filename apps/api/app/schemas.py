@@ -600,7 +600,12 @@ class AnnotationReview(BaseModel):
 
 
 class AnnotationOut(BaseModel):
-    """标注详情；labeler/reviewer 是显示名快照，labeler_id/reviewer_id 是账号外键。"""
+    """标注详情；labeler/reviewer 是显示名快照，labeler_id/reviewer_id 是账号外键。
+
+    labels 中除 8 个识别属性外，还可能带 material_composition /
+    care_instructions / size_range 三个选填字段。labeler_username 与
+    labeler_display_name 由路由查 User 补齐，供复核页显示“原标注员”。
+    """
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -609,6 +614,8 @@ class AnnotationOut(BaseModel):
     status: str
     labeler: str
     labeler_id: str | None = None
+    labeler_username: str | None = None
+    labeler_display_name: str | None = None
     reviewer: str | None
     reviewer_id: str | None = None
     notes: str | None
@@ -634,6 +641,7 @@ class AnnotationStats(BaseModel):
     total: int
     pending: int
     draft: int
+    rejected: int = 0
     submitted: int
     reviewed: int
 

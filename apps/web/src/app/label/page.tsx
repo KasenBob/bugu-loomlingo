@@ -4,14 +4,18 @@
  * 标注队列（/label，第 2 步）
  *
  * 位置：标注员/复核员/管理员的主工作台；普通用户会被送回 /my。
- * 输入：筛选状态 filter（pending/submitted/reviewed/all）。
- * 输出：任务卡片（进度 n/8）、统计数字、导出 JSONL、管理员删除入口。
+ * 输入：筛选状态 filter（pending/rejected/submitted/reviewed/all）。
+ * 输出：任务卡片（8 项属性进度 n/8 + 选填结构化字段）、按角色口径的统计数字、
+ *       导出 JSONL、管理员删除入口。
  * 依赖：getAnnotationQueue/getAnnotationStats/exportAnnotations/deleteProduct、useAuth。
  * 阅读顺序：先看两个 effect 的分工（角色重定向 vs 队列加载），
  *           再看 statusOf 的状态映射，最后看导出与删除的副作用处理。
  *
- * 坑：复核员看到的 "pending" 实际含义是“待复核”，筛选文案与后端 status 不是一一对应，
- *     改文案时别顺手改 key。
+ * 坑 1：复核员看到的 "pending" 实际含义是“待复核”（后端把提交映射成 submitted），
+ *       筛选文案与后端 status 不是一一对应，改文案时别顺手改 key。
+ * 坑 2：统计与队列由后端按角色范围计算（t103）：labeler 的 pending 含“已驳回”，
+ *       reviewer 的 pending 只等于 submitted。前端不要再用 total - submitted - reviewed
+ *       自行推算，否则又会和队列数字对不上。
  */
 
 import Link from "next/link";
@@ -33,24 +37,45 @@ import {
 
 const FILTERS = [
   { key: "pending", label: "待标注" },
+  { key: "rejected", label: "待修改" },
   { key: "submitted", label: "已提交" },
   { key: "reviewed", label: "已复核" },
   { key: "all", label: "全部" },
 ];
 
+// 复核员只处理已提交待复核与已复核任务：草稿/驳回不属于复核范围，
+// 所以不要展示“待标注/待修改”筛选项。
+const REVIEWER_FILTERS = [
+  { key: "pending", label: "待复核" },
+  { key: "reviewed", label: "已复核" },
+  { key: "all", label: "全部" },
+];
+
 // 队列项可能还没有 annotation 记录（null），也可能只是草稿；
-// 这两种都算“待标注”。rejected 单独显示，提醒标注员需要返工。
-function statusOf(item: AnnotationQueueItem) {
+// 这两种都算“待标注”。rejected 在待标注里也会出现，但卡片要明确标成
+// “已驳回 · 待修改”，避免标注员漏掉被退回的任务。
+function statusOf(item: AnnotationQueueItem, isReviewer: boolean) {
   if (!item.annotation || item.annotation.status === "draft") {
     return { label: "待标注", className: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]" };
   }
   if (item.annotation.status === "submitted") {
-    return { label: "已提交", className: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]" };
+    return {
+      label: isReviewer ? "待复核" : "已提交",
+      className: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]",
+    };
   }
   if (item.annotation.status === "rejected") {
-    return { label: "已驳回", className: "border-[#f0c9c0] bg-[#fdf0ed] text-[#a4452e]" };
+    return { label: "已驳回 · 待修改", className: "border-[#f0c9c0] bg-[#fdf0ed] text-[#a4452e]" };
   }
   return { label: "已复核", className: "border-[#cfe0da] bg-[#e8f1ee] text-[#0f6b5c]" };
+}
+
+// t103 后端在详情/队列里补了原标注员的 username 与当前显示名；
+// 老数据可能只有 labeler 显示名快照，按优先级兜底。
+function labelerOf(item: AnnotationQueueItem) {
+  const record = item.annotation;
+  if (!record) return null;
+  return record.labeler_display_name || record.labeler || record.labeler_username || "—";
 }
 
 function imageSrc(url: string | null) {
@@ -64,6 +89,7 @@ function imageSrc(url: string | null) {
  */
 export default function LabelPage() {
   const { user, loading, canReview, isAdmin } = useAuth();
+  const isReviewer = user?.role === "reviewer";
   const router = useRouter();
   const [items, setItems] = useState<AnnotationQueueItem[]>([]);
   const [stats, setStats] = useState<AnnotationStats | null>(null);
@@ -193,6 +219,32 @@ export default function LabelPage() {
     );
   }
 
+  // 统计卡片严格使用后端 stats（与队列同一角色范围），文案随角色切换：
+  // - labeler：我的任务（未标注 + 自己标注）；pending 含草稿与驳回，rejected 单独展示待修改；
+  // - reviewer：我的复核队列（pending 仅等于 submitted），不出现“待标注”；
+  // - admin：全部任务。
+  const scopeTitle = isReviewer ? "我的复核队列" : isAdmin ? "全部任务" : "我的任务";
+  const scopeHint = isReviewer
+    ? "仅统计你可见的已提交/已复核任务；数字与下方队列同一口径。"
+    : isAdmin
+      ? "统计全部标注任务；待标注含未标注、草稿与已驳回。"
+      : "仅统计未标注任务与你本人标注的任务；数字与下方队列同一口径。";
+  const statCards = isReviewer
+    ? [
+        ["总计", stats?.total ?? 0, "件样衣"],
+        ["待复核", stats?.submitted ?? 0, "已提交、等待你复核"],
+        ["已复核", stats?.reviewed ?? 0, "可用于评测"],
+      ]
+    : [
+        ["总计", stats?.total ?? 0, "件样衣"],
+        ["待标注", stats?.pending ?? 0, "含草稿与已驳回"],
+        ["待修改", stats?.rejected ?? 0, "已驳回，需返工重提"],
+        ["已提交", stats?.submitted ?? 0, "等待复核"],
+        ["已复核", stats?.reviewed ?? 0, "可用于评测"],
+      ];
+  const visibleFilters = isReviewer ? REVIEWER_FILTERS : FILTERS;
+  const pendingEmpty = filter === "pending" && !isReviewer;
+
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
@@ -202,9 +254,13 @@ export default function LabelPage() {
             <div className="text-[11px] font-semibold tracking-[0.16em] text-[#c8912f]">
               STEP 02 · 标注队列
             </div>
-            <h1 className="mt-1 text-xl font-semibold tracking-tight">标注队列</h1>
+            <h1 className="mt-1 text-xl font-semibold tracking-tight">
+              {isReviewer ? "我的复核队列" : isAdmin ? "全部标注队列" : "我的标注队列"}
+            </h1>
             <p className="mt-1 text-xs text-[#8a9a9a]">
-              从队列选择任务，完成 8 属性标注、提交与复核。
+              {isReviewer
+                ? "从队列选择已提交任务进行复核；待复核按 submitted、已复核按 reviewed 统计。"
+                : "从队列选择任务，完成 8 属性标注、提交与复核。"}
             </p>
           </div>
           {canReview ? (
@@ -223,13 +279,17 @@ export default function LabelPage() {
           <LabelStepBar activeStep={2} canUpload={user.role !== "reviewer"} />
         </div>
 
-        <section className="mt-6 grid gap-3 sm:grid-cols-4">
-          {[
-            ["总计", stats?.total ?? 0, "件样衣"],
-            ["待标注", stats?.pending ?? 0, "含草稿"],
-            ["已提交", stats?.submitted ?? 0, "待复核"],
-            ["已复核", stats?.reviewed ?? 0, "可用于评测"],
-          ].map(([label, value, note]) => (
+        <div className="mt-6 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">{scopeTitle}</h2>
+            <p className="mt-0.5 text-[11px] text-[#8a9a9a]">{scopeHint}</p>
+          </div>
+          <span className="text-[11px] text-[#8a9a9a]">统计与队列同一数据范围</span>
+        </div>
+        <section
+          className={`mt-3 grid gap-3 ${isReviewer ? "sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-5"}`}
+        >
+          {statCards.map(([label, value, note]) => (
             <div className="rounded-xl border border-[#e1e9e6] bg-white p-4" key={String(label)}>
               <div className="text-[10px] tracking-wide text-[#5b6b6b]">{label}</div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-[#0f6b5c]">{value}</div>
@@ -248,16 +308,7 @@ export default function LabelPage() {
           {/* 筛选口径按角色区分：
                       管理员/标注员看“待标注/已提交/已复核/全部”；
                       复核员只看“待复核/已复核/全部”，避免把草稿当成待复核。 */}
-          {(isAdmin
-            ? FILTERS
-            : canReview
-              ? [
-                  { key: "pending", label: "待复核" },
-                  { key: "reviewed", label: "已复核" },
-                  { key: "all", label: "全部" },
-                ]
-              : FILTERS
-          ).map((item) => (
+          {visibleFilters.map((item) => (
             <button
               className={`rounded-full border px-4 py-1.5 text-xs font-medium ${
                 filter === item.key
@@ -276,6 +327,15 @@ export default function LabelPage() {
             </button>
           ))}
         </div>
+        {!itemsLoading && !error ? (
+          <p className="mt-2 text-[11px] text-[#8a9a9a]">
+            当前筛选「{visibleFilters.find((item) => item.key === filter)?.label ?? filter}」共{" "}
+            {items.length} 项
+            {!isReviewer && filter === "pending"
+              ? `（与统计“待标注”${stats?.pending ?? 0} 一致）`
+              : ""}
+          </p>
+        ) : null}
 
         {itemsLoading ? (
           <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
@@ -284,14 +344,26 @@ export default function LabelPage() {
           </div>
         ) : error && items.length === 0 ? null : items.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
-            <div className="text-sm font-medium">当前没有任务</div>
+            <div className="text-sm font-medium">
+              {isReviewer
+                ? filter === "pending"
+                  ? "当前没有待复核任务"
+                  : "当前筛选下没有任务"
+                : pendingEmpty
+                  ? "还没有待标注任务"
+                  : filter === "rejected"
+                    ? "当前没有待修改的驳回任务"
+                    : "当前筛选下没有任务"}
+            </div>
             <p className="mt-2 text-xs text-[#9aa8a5]">
               {/* 复核员没有上传权限，不能引导到 /label/upload（进去只有只读提示）。 */}
               {user.role === "reviewer"
                 ? "当前筛选下没有待复核任务，可以切换到其他筛选。"
-                : "先到第 1 步上传样衣图，或切换到其他筛选。"}
+                : pendingEmpty
+                  ? "请先到第 1 步上传样衣；上传成功后会自动进入这里，或切换到其他筛选查看已提交/已复核任务。"
+                  : "可以切换到其他筛选，或到第 1 步上传新的样衣。"}
             </p>
-            {user.role !== "reviewer" ? (
+            {user.role !== "reviewer" && (filter === "pending" || filter === "all") ? (
               <Link
                 className="mt-4 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
                 href="/label/upload"
@@ -303,8 +375,10 @@ export default function LabelPage() {
         ) : (
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item) => {
-              const status = statusOf(item);
+              const status = statusOf(item, Boolean(isReviewer));
               const src = imageSrc(item.product.image_url);
+              const labeler = labelerOf(item);
+              const rejected = item.annotation?.status === "rejected";
               return (
                 <div
                   className="group relative overflow-hidden rounded-2xl border border-[#e1e9e6] bg-white transition hover:-translate-y-0.5 hover:border-[#bcd4cc]"
@@ -340,6 +414,24 @@ export default function LabelPage() {
                           style={{ width: `${(item.progress / 8) * 100}%` }}
                         />
                       </div>
+                      {rejected ? (
+                        <div className="mt-3 rounded-lg border border-[#f0c9c0] bg-[#fdf0ed] px-2.5 py-2 text-[11px] leading-5 text-[#a4452e]">
+                          <div className="font-medium">
+                            已驳回 · 待修改
+                            {item.annotation?.review_note
+                              ? `：${item.annotation.review_note}`
+                              : "（复核未填写原因，请打开任务查看并修改）"}
+                          </div>
+                          {Boolean(item.annotation?.reviewed_at) ? (
+                            <div className="mt-0.5 text-[10px] opacity-80">
+                              驳回时间：{item.annotation?.reviewed_at?.slice(0, 16).replace("T", " ")}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {labeler && (isReviewer || isAdmin) ? (
+                        <div className="mt-2 text-[10px] text-[#8a9a9a]">标注员：{labeler}</div>
+                      ) : null}
                     </div>
                   </Link>
                   {/* 删除是管理员专属的高危操作：会连带删除图片、标注与生成记录。

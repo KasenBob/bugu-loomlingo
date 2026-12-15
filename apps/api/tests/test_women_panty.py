@@ -21,6 +21,7 @@ from PIL import Image
 from app.models import Generation, Product
 from app.services.annotation import (
     ANNOTATION_FIELDS,
+    OPTIONAL_ANNOTATION_FIELDS,
     WOMEN_PANTY_FIELDS,
     contains_bra_terms,
 )
@@ -389,11 +390,13 @@ def test_api_annotation_fields_switches_by_garment_type(client, auth) -> None:
     women = client.get("/api/v1/annotations/fields?garment_type=women_panty")
     assert women.status_code == 200
     keys = [field["key"] for field in women.json()["fields"]]
-    assert keys == [field["key"] for field in WOMEN_PANTY_FIELDS]
+    assert keys == [
+        field["key"] for field in [*WOMEN_PANTY_FIELDS, *OPTIONAL_ANNOTATION_FIELDS]
+    ]
 
     bra = client.get("/api/v1/annotations/fields")
     assert [field["key"] for field in bra.json()["fields"]] == [
-        field["key"] for field in ANNOTATION_FIELDS
+        field["key"] for field in [*ANNOTATION_FIELDS, *OPTIONAL_ANNOTATION_FIELDS]
     ]
 
 

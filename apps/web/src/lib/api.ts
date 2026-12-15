@@ -1411,6 +1411,13 @@ export type AnnotationField = {
   key: string;
   label: string;
   options: string[];
+  /** 选填结构化字段（材质/洗护/尺码）：不进 8 项进度与提交完整性校验。 */
+  optional?: boolean;
+  /** 后端下发的长度上限，前端校验后再由后端 422 兜底。 */
+  max_length?: number;
+  placeholder?: string;
+  /** 材质成分要求包含数字百分比；其他字段无此约束。 */
+  pattern?: string;
 };
 
 /**
@@ -1424,6 +1431,9 @@ export type AnnotationRecord = {
   status: "draft" | "submitted" | "reviewed" | "rejected" | string;
   labeler: string;
   labeler_id?: string | null;
+  /** t103：原标注员的登录名与当前显示名，复核页优先展示这两个字段。 */
+  labeler_username?: string | null;
+  labeler_display_name?: string | null;
   reviewer: string | null;
   reviewer_id?: string | null;
   notes: string | null;
@@ -1448,8 +1458,11 @@ export type AnnotationQueueItem = {
  */
 export type AnnotationStats = {
   total: number;
+  /** 待处理（按角色口径）：labeler/admin 含未标注+草稿+驳回；reviewer 等于 submitted。 */
   pending: number;
   draft: number;
+  /** 已驳回、等待标注员修改后重提的数量（reviewer 恒为 0）。 */
+  rejected: number;
   submitted: number;
   reviewed: number;
 };

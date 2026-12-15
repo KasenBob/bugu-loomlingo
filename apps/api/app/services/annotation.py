@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC
 from typing import Any
 
@@ -74,6 +75,38 @@ FIELDS_BY_GARMENT: dict[str, list[dict[str, Any]]] = {
     "men_panty": MEN_PANTY_FIELDS,
 }
 
+# 三个跨品类结构化字段：不属于 8 个识别属性，不出现在识别/确认/文案链路，
+# 但标注员需要能单独填写，并随 reviewed 数据集一起导出。
+# required=False 表示可以不填；一旦传了 key，就必须通过长度/格式校验。
+OPTIONAL_ANNOTATION_FIELDS: list[dict[str, Any]] = [
+    {
+        "key": "material_composition",
+        "label": "材质成分",
+        "options": [],
+        "optional": True,
+        "max_length": 200,
+        "placeholder": "如：锦纶82%/氨纶18%",
+        "pattern": r"\d+\s*%",
+    },
+    {
+        "key": "care_instructions",
+        "label": "洗护说明",
+        "options": [],
+        "optional": True,
+        "max_length": 500,
+        "placeholder": "如：手洗、不可漂白、阴凉处晾干",
+    },
+    {
+        "key": "size_range",
+        "label": "尺码范围",
+        "options": [],
+        "optional": True,
+        "max_length": 64,
+        "placeholder": "如：S-XL",
+    },
+]
+OPTIONAL_FIELD_KEYS = [field["key"] for field in OPTIONAL_ANNOTATION_FIELDS]
+
 
 def fields_for(garment_type: str | None) -> list[dict[str, Any]]:
     """按品类返回字段定义；未知品类回退文胸。
@@ -84,6 +117,15 @@ def fields_for(garment_type: str | None) -> list[dict[str, Any]]:
         list[dict]：含 key/label/options 的字段定义。
     """
     return FIELDS_BY_GARMENT.get(garment_type or "bra", ANNOTATION_FIELDS)
+
+
+def annotation_fields_for(garment_type: str | None) -> list[dict[str, Any]]:
+    """标注页字段 = 该品类 8 个识别属性 + 3 个跨品类结构化字段。
+
+    识别/确认继续用 fields_for（严格的 8 项），只有标注页/标注导出
+    需要额外的材质、洗护、尺码范围。
+    """
+    return fields_for(garment_type) + OPTIONAL_ANNOTATION_FIELDS
 
 
 # 女裤文案禁用词：识别/人工误填的文胸词一旦进入 title/bullets 就会
@@ -106,23 +148,23 @@ def contains_bra_terms(text: str) -> bool:
     return any(term.lower() in lowered for term in BRA_TERMS)
 
 
-# 只保留 8 个已知字段、去掉首尾空白、丢弃空值：
+# 只保留 8 个已知属性 + 3 个选填结构化字段、去掉首尾空白、丢弃空值：
 # 存库前先干净，进度计算和"是否可提交"才可信。
 def normalize_labels(
     labels: dict[str, str] | None, garment_type: str = "bra"
 ) -> dict[str, str]:
     """
-    把用户提交的标注清洗成对应品类的 8 个已知字段。
+    把用户提交的标注清洗成对应品类的 8 个属性 + 3 个选填结构化字段。
 
     参数：labels —— {key: value} 原始输入，可为 None；
           garment_type —— bra/women_panty，决定保留哪些 key。
-    返回：dict，仅保留该品类字段，值去首尾空白，空值丢弃。
+    返回：dict，仅保留该品类字段；值去首尾空白，空值丢弃。
     回退：不抛异常，未知键直接忽略（防止旧前端多传字段）。
     流程：第2步 属性确认（存库前统一清洗）。
     """
     source = labels or {}
     result: dict[str, str] = {}
-    keys = [field["key"] for field in fields_for(garment_type)]
+    keys = [field["key"] for field in annotation_fields_for(garment_type)]
     for key in keys:
         value = source.get(key)
         if isinstance(value, str):
@@ -130,6 +172,33 @@ def normalize_labels(
         if value:
             result[key] = value
     return result
+
+
+def validate_structured_fields(labels: dict[str, str] | None) -> list[str]:
+    """校验三个选填结构化字段；返回中文错误列表，[] 表示通过。
+
+    规则：key 可以不出现；出现时必须是字符串、去空白后非空、长度不超限；
+    material_composition 还必须含 ``\\d+\\s*%``（如“锦纶82%”）。
+    路由层在保存/提交写库前调用，失败转 422，避免无效值落库。
+    """
+    source = labels or {}
+    errors: list[str] = []
+    for field in OPTIONAL_ANNOTATION_FIELDS:
+        key = field["key"]
+        if key not in source:
+            continue
+        value = source.get(key)
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{field['label']}不能为空")
+            continue
+        text = value.strip()
+        if len(text) > field["max_length"]:
+            errors.append(f"{field['label']}不能超过 {field['max_length']} 字")
+            continue
+        pattern = field.get("pattern")
+        if pattern and not re.search(pattern, text):
+            errors.append(f"{field['label']}需包含数字和百分比（如 锦纶82%）")
+    return errors
 
 
 # 已填字段数（0~8），前端进度条直接用；

@@ -3,15 +3,19 @@
 /**
  * 单件样衣标注页（/label/[id]）
  *
- * 位置：标注队列点进来的核心工作页；左侧图片/规范，右侧 8 属性标注与复核。
+ * 位置：标注队列点进来的核心工作页；左侧图片/规范，右侧 8 属性标注 + 3 个选填结构化字段与复核。
  * 输入：路由参数 id；/annotations/{id} 返回 product + annotation + progress。
  * 输出：保存草稿、提交标注、复核通过/驳回、管理员删除。
  * 依赖：useParams、useAuth、getAnnotation/getAnnotationFields、save/submit/review。
  * 阅读顺序：先看两个 effect（角色门禁、加载任务），再看 editable/canReviewThis
  *           两个权限推导，最后看保存/提交/复核三个动作。
  *
- * 坑：editable 与 canReviewThis 是本页最复杂的布尔逻辑，改权限规则时只改这两处；
- *     尤其“不能复核自己标注的任务”是业务硬约束，不能只靠按钮禁用。
+ * 坑 1：editable 与 canReviewThis 是本页最复杂的布尔逻辑，改权限规则时只改这两处；
+ *       尤其“不能复核自己标注的任务”是业务硬约束，不能只靠按钮禁用。
+ * 坑 2：后端 /annotations/fields 现在返回 8 个必填属性 + 3 个 optional 字段；
+ *       progress 和“提交”门禁只能数必填 8 项，选填字段不能把进度顶到 11/8。
+ * 坑 3：复核页右上角必须显示 annotation.labeler_display_name/labeler（原标注员），
+ *       不能再用当前登录用户 user.display_name 冒充标注者。
  */
 
 import Link from "next/link";
@@ -43,6 +47,28 @@ function imageSrc(url: string | null) {
 // 用 split 而不是 JSON：后端 labels 是 Record<string,string>，天然只能存字符串。
 function splitPoints(value: string | undefined) {
   return value ? value.split(" / ").filter(Boolean) : [];
+}
+
+// 与后端 OPTIONAL_ANNOTATION_FIELDS 对应的固定 key；即使后端下发顺序变化也能稳定剥离空值。
+const OPTIONAL_KEYS = ["material_composition", "care_instructions", "size_range"] as const;
+
+const OPTIONAL_PLACEHOLDERS: Record<string, string> = {
+  material_composition: "如：锦纶82%/氨纶18%",
+  care_instructions: "如：手洗、不可漂白、阴凉处晾干",
+  size_range: "如：S-XL",
+};
+
+function optionalHint(field: AnnotationField) {
+  if (field.key === "material_composition") {
+    return "填了必须包含数字百分比（如 82%/18%）；不填写请留空。";
+  }
+  if (field.key === "care_instructions") {
+    return "选填；填了不能为空，与下方备注分开保存。";
+  }
+  if (field.key === "size_range") {
+    return "选填；填了不能为空，例如 S-XL / 均码。";
+  }
+  return field.optional ? "选填，不填写请留空。" : "";
 }
 
 function LabelDetailView() {
@@ -96,9 +122,12 @@ function LabelDetailView() {
     };
   }, [productId]);
 
-  // 进度按“已填且非空”的字段数计算，最多 8。
+  // 后端下发的字段包含 3 个 optional 结构化字段（材质/洗护/尺码）。
+  // 进度和提交门禁只算 8 个必填属性；选填字段不计入 8 项，避免进度出现 11/8。
+  const requiredFields = fields.filter((field) => !field.optional);
+  const optionalFields = fields.filter((field) => field.optional);
   // 注意 selling_points 是多选，但已有值时仍只算 1 项，与后端口径一致。
-  const progress = fields.filter((field) => labels[field.key]?.trim()).length;
+  const progress = requiredFields.filter((field) => labels[field.key]?.trim()).length;
   const status = annotation?.status ?? "draft";
 
   // 修改任意字段时清空顶部提示，避免“已保存”文案在用户继续编辑后仍然显示。
@@ -117,14 +146,82 @@ function LabelDetailView() {
     setField("selling_points", next.join(" / "));
   }
 
+  // 前端先做与后端一致的中文校验，422 仍作为最终兜底：
+  // - 选填字段“没填”= 不传 key（或传空串），一旦传了非空原值就必须 trim 后非空；
+  // - 材质成分必须包含数字百分比（\d+\s*%）；
+  // - 长度不超过后端下发的 max_length。
+  function validateStructuredFields(): string {
+    for (const field of optionalFields) {
+      const raw = labels[field.key];
+      if (raw === undefined || raw === "") continue;
+      const value = raw.trim();
+      if (!value) return `${field.label}不能为空`;
+      if (field.max_length && value.length > field.max_length) {
+        return `${field.label}最多 ${field.max_length} 个字符`;
+      }
+      if (field.pattern) {
+        try {
+          if (!new RegExp(field.pattern).test(value)) {
+            return `${field.label}需包含数字百分比，如：锦纶82%/氨纶18%`;
+          }
+        } catch {
+          // 后端 pattern 异常时不阻塞用户；最终由后端 422 兜底。
+        }
+      }
+    }
+    // 即使后端旧版本没带 optional/pattern 字段，也按固定 key 做一遍兜底校验。
+    const material = labels.material_composition;
+    if (material !== undefined && material !== "") {
+      const value = material.trim();
+      if (!value) return "材质成分不能为空";
+      if (value.length > 200) return "材质成分最多 200 个字符";
+      if (!/\d+\s*%/.test(value)) {
+        return "材质成分需包含数字百分比，如：锦纶82%/氨纶18%";
+      }
+    }
+    const care = labels.care_instructions;
+    if (care !== undefined && care !== "") {
+      const value = care.trim();
+      if (!value) return "洗护说明不能为空";
+      if (value.length > 500) return "洗护说明最多 500 个字符";
+    }
+    const size = labels.size_range;
+    if (size !== undefined && size !== "") {
+      const value = size.trim();
+      if (!value) return "尺码范围不能为空";
+      if (value.length > 64) return "尺码范围最多 64 个字符";
+    }
+    return "";
+  }
+
+  // 提交给后端的 labels：8 个必填属性原样传；3 个选填字段空值不传 key，
+  // 非空则 trim 后传。这样后端“填了必须非空”的校验不会被空字符串误触发。
+  function buildPayloadLabels(): Record<string, string> {
+    const next: Record<string, string> = { ...labels };
+    for (const key of OPTIONAL_KEYS) {
+      const raw = next[key];
+      if (raw === undefined) continue;
+      const value = raw.trim();
+      if (value === "") delete next[key];
+      else next[key] = value;
+    }
+    return next;
+  }
+
 
   // 保存草稿：不校验 8 项是否填完，允许半成品；
   // 成功后用后端返回值回填 annotation（status 可能从 rejected 变 draft）。
   async function handleSave() {
+    const validationError = validateStructuredFields();
+    if (validationError) {
+      setMessage("");
+      setError(validationError);
+      return;
+    }
     setSaving(true);
     setError("");
     try {
-      const saved = await saveAnnotation(productId, { labels, notes });
+      const saved = await saveAnnotation(productId, { labels: buildPayloadLabels(), notes });
       setAnnotation(saved);
       setMessage("草稿已保存");
     } catch (err) {
@@ -139,11 +236,17 @@ function LabelDetailView() {
   // submitting 与 saving 同时置位：防止提交过程中又点保存造成两个并发写。
   async function handleSubmit() {
     if (submitting) return;
+    const validationError = validateStructuredFields();
+    if (validationError) {
+      setMessage("");
+      setError(validationError);
+      return;
+    }
     setSubmitting(true);
     setSaving(true);
     setError("");
     try {
-      const saved = await submitAnnotation(productId, { labels, notes });
+      const saved = await submitAnnotation(productId, { labels: buildPayloadLabels(), notes });
       setAnnotation(saved);
       setMessage("已提交，等待复核");
     } catch (err) {
@@ -220,6 +323,14 @@ function LabelDetailView() {
   }
 
   const src = imageSrc(product.image_url);
+  // 原标注员来自 annotation.labeler_display_name / labeler_username（t103）；
+  // 老数据只有 labeler 快照时兜底。复核页绝不能把当前复核员当成标注员显示。
+  const labelerDisplay = annotation
+    ? annotation.labeler_display_name ||
+      annotation.labeler ||
+      annotation.labeler_username ||
+      "—"
+    : "尚未标注";
   // 可编辑条件（全部满足）：
   // 1) 状态不是 submitted/reviewed（已提交/已复核都锁定）；
   // 2) 复核员默认不能编辑（管理员例外）；
@@ -369,17 +480,59 @@ function LabelDetailView() {
               <div>
                 <h2 className="text-sm font-semibold">8 属性标注</h2>
                 <p className="mt-1 text-[11px] text-[#5b6b6b]">
-                  选择最接近的允许值；不确定时选“其他”并备注。
+                  选择最接近的允许值；不确定时选“其他”并备注。下方另有 3 项选填结构化字段。
                 </p>
               </div>
-              <span className="rounded-md border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-xs text-[#5b6b6b]">
-                {user.display_name}
-                {annotation?.labeler_id === user.id ? " · 本人" : ""}
-              </span>
+              <div className="rounded-md border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-right text-xs text-[#5b6b6b]">
+                <div>
+                  原标注员：{labelerDisplay}
+                  {annotation?.labeler_username ? `（@${annotation.labeler_username}）` : ""}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#8a9a9a]">
+                  当前登录：{user.display_name}
+                  {user.role === "reviewer" ? " · 复核员" : ""}
+                </div>
+              </div>
             </div>
 
+            {annotation ? (
+              <div className="mt-4 rounded-lg border border-[#e1e9e6] bg-[#f7faf9] px-3 py-2 text-[11px] text-[#5b6b6b]">
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  <span>原标注员：{labelerDisplay}</span>
+                  <span>
+                    最近更新（保存/重提）：
+                    {annotation.updated_at?.slice(0, 16).replace("T", " ") || "—"}
+                  </span>
+                  {annotation.reviewer ? <span>复核人：{annotation.reviewer}</span> : null}
+                  {annotation.reviewed_at ? (
+                    <span>
+                      复核时间：{annotation.reviewed_at.slice(0, 16).replace("T", " ")}
+                    </span>
+                  ) : null}
+                </div>
+                {status === "rejected" ? (
+                  <div className="mt-2 rounded-md border border-[#f0c9c0] bg-[#fdf0ed] px-2.5 py-2 text-[#a4452e]">
+                    <div className="font-medium">
+                      已驳回 · 待修改
+                      {annotation.review_note
+                        ? `；驳回原因：${annotation.review_note}`
+                        : "（复核未填写原因）"}
+                    </div>
+                    <div className="mt-0.5">
+                      请标注员按驳回原因修改后重新提交；重新提交后本页状态会回到“已提交”，复核员按最新内容复核。
+                    </div>
+                  </div>
+                ) : null}
+                {status === "submitted" ? (
+                  <div className="mt-2 text-[#0f6b5c]">
+                    已提交，等待复核。复核员请核对上方“原标注员”与当前内容；若为驳回后修改重提，以本次更新时间和最新字段为准。
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              {fields.map((field) => (
+              {requiredFields.map((field) => (
                 <div key={field.key}>
                   <label className="text-[10px] font-medium tracking-wide text-[#5b6b6b]">
                     {field.label}
@@ -423,6 +576,59 @@ function LabelDetailView() {
                 </div>
               ))}
             </div>
+
+            {/* 选填结构化字段：与 8 属性、备注分开保存，写进 labels 的独立 key。 */}
+            {optionalFields.length > 0 ? (
+              <div className="mt-5 rounded-xl border border-[#e1e9e6] bg-[#f7faf9] p-4">
+                <h3 className="text-xs font-semibold">结构化补充字段（选填）</h3>
+                <p className="mt-1 text-[11px] text-[#5b6b6b]">
+                  材质成分、洗护说明、尺码范围会作为 labels 的独立字段保存并随复核数据一并导出，与下方“备注”分开。
+                </p>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                  {optionalFields.map((field) => {
+                    const value = labels[field.key] ?? "";
+                    const multiline = field.key === "care_instructions";
+                    return (
+                      <div className={multiline ? "sm:col-span-2" : ""} key={field.key}>
+                        <label className="text-[10px] font-medium tracking-wide text-[#5b6b6b]">
+                          {field.label}（选填）
+                        </label>
+                        {multiline ? (
+                          <textarea
+                            className="mt-1.5 w-full rounded-md border border-[#d9e2e0] bg-white px-3 py-2 text-xs outline-none focus:border-[#0f6b5c] disabled:bg-[#f7faf9] disabled:text-[#8a9a9a]"
+                            disabled={!editable}
+                            maxLength={field.max_length}
+                            onChange={(event) => setField(field.key, event.target.value)}
+                            placeholder={
+                              field.placeholder ||
+                              OPTIONAL_PLACEHOLDERS[field.key] ||
+                              "选填"
+                            }
+                            rows={2}
+                            value={value}
+                          />
+                        ) : (
+                          <input
+                            className="mt-1.5 w-full rounded-md border border-[#d9e2e0] bg-white px-3 py-2 text-xs outline-none focus:border-[#0f6b5c] disabled:bg-[#f7faf9] disabled:text-[#8a9a9a]"
+                            disabled={!editable}
+                            maxLength={field.max_length}
+                            onChange={(event) => setField(field.key, event.target.value)}
+                            placeholder={
+                              field.placeholder ||
+                              OPTIONAL_PLACEHOLDERS[field.key] ||
+                              "选填"
+                            }
+                            type="text"
+                            value={value}
+                          />
+                        )}
+                        <p className="mt-1 text-[10px] text-[#8a9a9a]">{optionalHint(field)}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
 
             <div className="mt-5">
               <label className="text-[10px] font-medium tracking-wide text-[#5b6b6b]">
@@ -506,7 +712,7 @@ function LabelDetailView() {
 
             {annotation?.review_note ? (
               <div className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[11px] text-[#9a6512]">
-                复核意见：{annotation.review_note}
+                复核意见（驳回原因）：{annotation.review_note}
               </div>
             ) : null}
 

@@ -1,0 +1,201 @@
+{
+  "edge_count": 32,
+  "edges_by_type": {
+    "ANNOTATION_ABOUT_PRODUCT": 1,
+    "ANNOTATION_REFERENCES_IMAGE": 1,
+    "ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE": 9,
+    "ATTRIBUTE_VALUE_IMPLIES_SELLING_POINT": 3,
+    "CATEGORY_HAS_ATTRIBUTE": 7,
+    "IMAGE_SHOWS_ATTRIBUTE_VALUE": 9,
+    "PRODUCT_HAS_CATEGORY": 1,
+    "PRODUCT_HAS_IMAGE": 1
+  },
+  "evidence_fallbacks": {
+    "annotation_id": 0,
+    "image_sha256": 0,
+    "reviewed_at": 0,
+    "reviewer_or_labeler_missing": 0,
+    "split": 0
+  },
+  "extractor_version": "kg-triples-1.0",
+  "field_coverage": {
+    "bra": {
+      "category": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "craft": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "cup": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "fabric": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "lace": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "selling_points": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "strap": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      },
+      "style": {
+        "present": 1,
+        "rate": 1.0,
+        "rows": 1
+      }
+    },
+    "men_panty": {
+      "category": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "craft": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "fabric": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "fit": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "gusset": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "selling_points": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "style": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "waist_type": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      }
+    },
+    "women_panty": {
+      "category": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "craft": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "fabric": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "fit": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "gusset": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "selling_points": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "style": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      },
+      "waist_type": {
+        "present": 0,
+        "rate": 0.0,
+        "rows": 0
+      }
+    }
+  },
+  "format": "bugu-kg-extraction-stats",
+  "ingested_at": "2026-12-15T12:48:48+00:00",
+  "label_counts": {
+    "by_attribute": {
+      "craft": 1,
+      "cup": 1,
+      "fabric": 1,
+      "lace": 1,
+      "selling_points": 3,
+      "strap": 1,
+      "style": 1
+    },
+    "by_status": {
+      "alias": 0,
+      "ambiguous": 0,
+      "canonical": 9,
+      "other_placeholder": 0,
+      "unmapped": 0
+    },
+    "total": 9
+  },
+  "manifest_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "manifest_source": "explicit_image_ids",
+  "node_count": 26,
+  "nodes_by_type": {
+    "Annotation": 1,
+    "Attribute": 7,
+    "AttributeValue": 9,
+    "Category": 1,
+    "Craft": 1,
+    "Image": 1,
+    "Material": 1,
+    "Product": 1,
+    "SellingPoint": 3,
+    "Style": 1
+  },
+  "ontology_schema_version": "0.1.0",
+  "platform_rules_version": "1.4.0",
+  "rejected": [],
+  "rejected_reasons": {},
+  "rows_accepted": 1,
+  "rows_rejected": 0,
+  "rows_seen": 1,
+  "schema_version": "1.0",
+  "source_file": "t105-export.jsonl",
+  "source_sha256": "e3e817b3d996b9b5221b63e9aa2a835b75dd7f0fdbd8fd3bb6b9759b048ae311",
+  "test_exclusion": {
+    "manifest_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "manifest_source": "explicit_image_ids",
+    "matched_rows": 0
+  },
+  "unknown_fields": []
+}

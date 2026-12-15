@@ -153,12 +153,14 @@ from app.schemas import (
 from app.services import visual_detail
 from app.services.annotation import (
     AnnotationPermissionError,
+    annotation_fields_for,
     fields_for,
     normalize_labels,
     progress,
     submitted_jsonl,
     upsert_annotation,
     validate_for_submit,
+    validate_structured_fields,
 )
 from app.services.auto_evidence import (
     AutoEvidenceError,
@@ -180,11 +182,11 @@ from app.services.content import (
 )
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
-from app.services.image_normalize import normalize_square
 from app.services.image_edit import (
     generate_model_images,
     model_shots_for,
 )
+from app.services.image_normalize import normalize_square
 from app.services.image_set import build_image_set
 from app.services.llm import CopyGenerationError, suggest_compliance_fix, translate_text
 from app.services.long_image import build_ordered_long_image
@@ -2562,6 +2564,47 @@ def knowledge_search(q: str, limit: int = 4, db: Session = Depends(get_db)) -> d
 
 
 # ==================== 标注 / 复核 ====================
+def _annotation_out(annotation: Annotation | None, db: Session) -> AnnotationOut | None:
+    """把 Annotation 转成响应，并补上原标注员账号/显示名。
+
+    标注行的 ``labeler`` 是提交时的显示名快照，用户后来改名或账号盘点时
+    仅靠快照不够；复核页需要稳定的 ``labeler_username`` 与当前显示名。
+    """
+    if annotation is None:
+        return None
+    payload = AnnotationOut.model_validate(annotation)
+    if annotation.labeler_id:
+        labeler = db.get(User, annotation.labeler_id)
+        if labeler is not None:
+            payload = payload.model_copy(
+                update={
+                    "labeler_username": labeler.username,
+                    "labeler_display_name": labeler.display_name,
+                }
+            )
+    return payload
+
+
+def _annotation_scope_query(db: Session, user: User):
+    """按角色限定可见的标注样衣（统计与队列共用，避免两处口径漂移）。
+
+    labeler 只能看到还没人标注的 + 自己认领的；reviewer 只看已提交/已复核；
+    admin（以及其他后台角色）看全量。这里只返回 Product 查询，状态过滤由调用方加。
+    """
+    query = (
+        db.query(Product)
+        .outerjoin(Annotation, Annotation.product_id == Product.id)
+        .filter(Product.dataset_type == "annotation")
+    )
+    if user.role == "labeler":
+        query = query.filter(
+            or_(Annotation.id.is_(None), Annotation.labeler_id == user.id)
+        )
+    elif user.role == "reviewer":
+        query = query.filter(Annotation.status.in_(("submitted", "reviewed")))
+    return query
+
+
 @router.get("/annotations/fields")
 def annotation_fields(
     garment_type: str = "bra",
@@ -2569,37 +2612,47 @@ def annotation_fields(
 ) -> dict:
     """返回标注字段定义（前端动态渲染表单，登录即可读）。
 
-    garment_type 决定返回文胸还是女裤字段；不传默认 bra，保持旧前端行为。
+    garment_type 决定 8 个识别属性；另附 3 个选填结构化字段
+    （材质成分/洗护说明/尺码范围），不传 garment_type 默认 bra。
     """
-    return {"fields": fields_for(garment_type)}
+    return {"fields": annotation_fields_for(garment_type)}
 
 
 @router.get("/annotations/stats", response_model=AnnotationStats)
 def annotation_stats(
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AnnotationStats:
     """标注统计。
 
-    draft 的口径：已建草稿 + 还没建标注的样衣；
-    pending = total - submitted - reviewed，表示还没进入复核的数量。
+    口径与队列一致（按角色可见范围）：
+    - labeler：无标注/草稿/驳回/自己的提交/已复核；pending=无标注+草稿+驳回；
+    - reviewer：仅 submitted + reviewed；pending=submitted；
+    - admin：全局；pending=无标注+草稿+驳回。
+    rejected 单独返回，前端可显示“待修改”。
     """
-    annotation_products = db.query(Product).filter(
-        Product.dataset_type == "annotation"
-    )
-    total = annotation_products.count()
-    submitted = db.query(Annotation).filter(Annotation.status == "submitted").count()
-    reviewed = db.query(Annotation).filter(Annotation.status == "reviewed").count()
-    draft = (
-        db.query(Annotation).filter(Annotation.status == "draft").count()
-        + annotation_products.outerjoin(Annotation, Annotation.product_id == Product.id)
-        .filter(Annotation.id.is_(None))
-        .count()
+    rows = _annotation_scope_query(db, user).with_entities(Annotation.status).all()
+    counts: dict[str, int] = {}
+    for (status,) in rows:
+        key = status or "none"
+        counts[key] = counts.get(key, 0) + 1
+    total = sum(counts.values())
+    submitted = counts.get("submitted", 0)
+    reviewed = counts.get("reviewed", 0)
+    rejected = counts.get("rejected", 0)
+    draft = counts.get("none", 0) + counts.get("draft", 0)
+    # 复核员的“待办”是待复核（submitted），不能拿总可见数减已复核；
+    # 标注员/管理员的 pending 才是尚未进入复核的数量（无标注+草稿+驳回）。
+    pending = (
+        submitted
+        if user.role == "reviewer"
+        else max(0, total - submitted - reviewed)
     )
     return AnnotationStats(
         total=total,
-        pending=max(0, total - submitted - reviewed),
+        pending=pending,
         draft=draft,
+        rejected=rejected,
         submitted=submitted,
         reviewed=reviewed,
     )
@@ -2618,34 +2671,31 @@ def annotation_queue(
     - labeler：只看“未标注”或“自己标注”的样衣，不能抢别人的；
     - reviewer：只看已提交/已复核，草稿不进入复核视野；
     - admin：看全部。
-    status 过滤：pending 映射为“未标注或草稿”，submitted/reviewed 按标注状态；
-    非 reviewer 的 pending 用 outerjoin + Annotation.id is null 找出未建标注的样衣。
+    status 过滤：非 reviewer 的 pending 映射为“无标注/草稿/驳回”（与 stats.pending 一致），
+    rejected 返回被驳回待修改；reviewer 只有 submitted/reviewed，pending 映射 submitted。
     limit 夹在 1..200，防止一次拉全库。
     """
-    query = db.query(Product, Annotation).outerjoin(
-        Annotation, Annotation.product_id == Product.id
-    ).filter(Product.dataset_type == "annotation")
+    visibility = _annotation_scope_query(db, user)
+    query = visibility.add_entity(Annotation)
 
-    if user.role == "labeler":
-        # 标注员只看“还没人标注”的样衣 + 自己已认领的样衣，避免抢别人的任务。
-        query = query.filter(
-            or_(Annotation.id.is_(None), Annotation.labeler_id == user.id)
-        )
-    elif user.role == "reviewer":
-        # 复核员只看已提交/已复核：草稿属于标注员，不应进入复核视野。
+    if user.role == "reviewer":
         if status in {"pending", "draft", "submitted"}:
             query = query.filter(Annotation.status == "submitted")
         elif status == "reviewed":
             query = query.filter(Annotation.status == "reviewed")
+        elif status == "rejected":
+            query = query.filter(Annotation.status == "rejected")
         else:
             query = query.filter(Annotation.status.in_(("submitted", "reviewed")))
-
-    if user.role != "reviewer":
+    else:
         if status == "pending":
             query = query.filter(
-                or_(Annotation.id.is_(None), Annotation.status == "draft")
+                or_(
+                    Annotation.id.is_(None),
+                    Annotation.status.in_(("draft", "rejected")),
+                )
             )
-        elif status in {"draft", "submitted", "reviewed"}:
+        elif status in {"draft", "rejected", "submitted", "reviewed"}:
             query = query.filter(Annotation.status == status)
 
     rows = (
@@ -2657,9 +2707,7 @@ def annotation_queue(
         items.append(
             {
                 "product": ProductOut.model_validate(product),
-                "annotation": AnnotationOut.model_validate(annotation)
-                if annotation
-                else None,
+                "annotation": _annotation_out(annotation, db),
                 "progress": progress(annotation.labels, product.garment_type)
                 if annotation
                 else 0,
@@ -2723,7 +2771,7 @@ def get_annotation(
 
     return {
         "product": ProductOut.model_validate(product),
-        "annotation": AnnotationOut.model_validate(annotation) if annotation else None,
+        "annotation": _annotation_out(annotation, db),
         "progress": progress(annotation.labels, product.garment_type)
         if annotation
         else 0,
@@ -2736,7 +2784,7 @@ def save_annotation(
     payload: AnnotationSave,
     user: User = Depends(require_roles("labeler", "admin")),
     db: Session = Depends(get_db),
-) -> Annotation:
+) -> AnnotationOut:
     """保存标注草稿（upsert）。
 
     已提交/已复核的样本不能直接改（409），必须先走驳回流程；
@@ -2746,6 +2794,9 @@ def save_annotation(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    errors = validate_structured_fields(payload.labels)
+    if errors:
+        raise HTTPException(status_code=422, detail="；".join(errors))
 
     annotation = (
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
@@ -2772,7 +2823,7 @@ def save_annotation(
         annotation.reviewed_at = None
         db.commit()
         db.refresh(annotation)
-    return annotation
+    return _annotation_out(annotation, db)
 
 
 @router.post("/annotations/{product_id}/submit", response_model=AnnotationOut)
@@ -2781,7 +2832,7 @@ def submit_annotation(
     payload: AnnotationSubmit,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> Annotation:
+) -> AnnotationOut:
     """提交标注，进入复核队列。
 
     校验顺序：归属（只能提交自己的）→ 状态（不能重复提交）→ 字段完整性。
@@ -2791,6 +2842,9 @@ def submit_annotation(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    errors = validate_structured_fields(payload.labels)
+    if errors:
+        raise HTTPException(status_code=422, detail="；".join(errors))
 
     annotation = (
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
@@ -2841,7 +2895,7 @@ def submit_annotation(
     product.status = "annotated"
     db.commit()
     db.refresh(annotation)
-    return annotation
+    return _annotation_out(annotation, db)
 
 
 @router.post("/annotations/{product_id}/review", response_model=AnnotationOut)
@@ -2850,7 +2904,7 @@ def review_annotation(
     payload: AnnotationReview,
     user: User = Depends(require_roles("reviewer", "admin")),
     db: Session = Depends(get_db),
-) -> Annotation:
+) -> AnnotationOut:
     """复核标注：通过（reviewed）或驳回（rejected）。
 
     只有 submitted 能复核；不能复核自己标注的样本（403）；
@@ -2875,4 +2929,4 @@ def review_annotation(
     annotation.status = payload.decision
     db.commit()
     db.refresh(annotation)
-    return annotation
+    return _annotation_out(annotation, db)

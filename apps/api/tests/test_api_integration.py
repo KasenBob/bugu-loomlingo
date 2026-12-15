@@ -637,6 +637,265 @@ def test_annotation_export_includes_evidence_fields(client, auth) -> None:
     assert record["image_sha256"] == hashlib.sha256(image_bytes).hexdigest()
 
 
+def test_annotation_structured_fields_validation_and_export(client, auth, users) -> None:
+    """材质/洗护/尺码三个选填字段：字段定义、校验、落库与 reviewed 导出都要带。"""
+    fields = client.get(
+        "/api/v1/annotations/fields?garment_type=women_panty",
+        headers=auth["labeler"],
+    )
+    assert fields.status_code == 200
+    field_keys = {item["key"] for item in fields.json()["fields"]}
+    assert field_keys == {
+        "category", "waist_type", "fit", "fabric", "craft", "style", "gusset",
+        "selling_points", "material_composition", "care_instructions", "size_range",
+    }
+
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"ANN-{uuid4().hex[:8]}",
+            "title": "结构化标注样衣",
+            "dataset_type": "annotation",
+        },
+        headers=auth["admin"],
+    )
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+
+    # 材质成分必须含数字百分比；空白的洗护/超长尺码也不允许落库。
+    invalid = client.put(
+        f"/api/v1/annotations/{product_id}",
+        json={"labels": _labels(material_composition="锦纶/氨纶")},
+        headers=auth["labeler"],
+    )
+    assert invalid.status_code == 422
+    assert "材质成分" in invalid.json()["detail"]
+    assert (
+        client.put(
+            f"/api/v1/annotations/{product_id}",
+            json={"labels": _labels(care_instructions="   ")},
+            headers=auth["labeler"],
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"/api/v1/annotations/{product_id}",
+            json={"labels": _labels(size_range="S" * 65)},
+            headers=auth["labeler"],
+        ).status_code
+        == 422
+    )
+    with SessionLocal() as db:
+        assert db.query(Annotation).filter_by(product_id=product_id).count() == 0
+
+    structured = {
+        "material_composition": "锦纶82%/氨纶18%",
+        "care_instructions": "手洗、不可漂白、阴凉处晾干",
+        "size_range": "S-XL",
+    }
+    saved = client.put(
+        f"/api/v1/annotations/{product_id}",
+        json={"labels": _labels(**structured)},
+        headers=auth["labeler"],
+    )
+    assert saved.status_code == 200, saved.text
+    for key, value in structured.items():
+        assert saved.json()["labels"][key] == value
+    assert saved.json()["labeler_username"] == users["labeler"]["username"]
+    assert (
+        saved.json()["labeler_display_name"] == users["labeler"]["display_name"]
+    )
+
+    detail = client.get(
+        f"/api/v1/annotations/{product_id}", headers=auth["labeler"]
+    )
+    assert detail.status_code == 200
+    assert detail.json()["annotation"]["labels"]["size_range"] == "S-XL"
+
+    assert (
+        client.post(
+            f"/api/v1/annotations/{product_id}/submit",
+            json={"labels": _labels(**structured)},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    reviewed = client.post(
+        f"/api/v1/annotations/{product_id}/review",
+        json={"decision": "reviewed"},
+        headers=auth["reviewer"],
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["labeler_username"] == "labeler"
+
+    export = client.get("/api/v1/annotations/export", headers=auth["reviewer"])
+    assert export.status_code == 200
+    record = json.loads(export.text.strip())
+    for key, value in structured.items():
+        assert record["labels"][key] == value
+
+
+def test_annotation_stats_and_queue_follow_role_visibility(client, auth) -> None:
+    """stats 与 queue 必须按 labeler/reviewer/admin 同一口径，rejected 单独计数。"""
+
+    def create_annotation_product(title: str) -> str:
+        response = client.post(
+            "/api/v1/products",
+            json={
+                "sku": f"ANN-{uuid4().hex[:8]}",
+                "title": title,
+                "dataset_type": "annotation",
+            },
+            headers=auth["admin"],
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def save_and_submit(product_id: str, who: str) -> None:
+        assert (
+            client.put(
+                f"/api/v1/annotations/{product_id}",
+                json={"labels": _labels()},
+                headers=auth[who],
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                f"/api/v1/annotations/{product_id}/submit",
+                json={"labels": _labels()},
+                headers=auth[who],
+            ).status_code
+            == 200
+        )
+
+    none_id = create_annotation_product("未标注")
+    draft1_id = create_annotation_product("草稿一")
+    rejected_id = create_annotation_product("被驳回")
+    submitted_id = create_annotation_product("待复核")
+    reviewed_id = create_annotation_product("已复核")
+    draft2_id = create_annotation_product("草稿二")
+
+    assert (
+        client.put(
+            f"/api/v1/annotations/{draft1_id}",
+            json={"labels": _labels()},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"/api/v1/annotations/{draft2_id}",
+            json={"labels": _labels()},
+            headers=auth["labeler2"],
+        ).status_code
+        == 200
+    )
+    save_and_submit(rejected_id, "labeler")
+    assert (
+        client.post(
+            f"/api/v1/annotations/{rejected_id}/review",
+            json={"decision": "rejected", "note": "请补材质成分"},
+            headers=auth["reviewer"],
+        ).status_code
+        == 200
+    )
+    save_and_submit(submitted_id, "labeler")
+    save_and_submit(reviewed_id, "labeler")
+    assert (
+        client.post(
+            f"/api/v1/annotations/{reviewed_id}/review",
+            json={"decision": "reviewed"},
+            headers=auth["reviewer"],
+        ).status_code
+        == 200
+    )
+
+    labeler_stats = client.get(
+        "/api/v1/annotations/stats", headers=auth["labeler"]
+    ).json()
+    assert labeler_stats == {
+        "total": 5,
+        "pending": 3,
+        "draft": 2,
+        "rejected": 1,
+        "submitted": 1,
+        "reviewed": 1,
+    }
+    labeler_pending = client.get(
+        "/api/v1/annotations/queue?status=pending", headers=auth["labeler"]
+    )
+    assert labeler_pending.status_code == 200
+    assert {item["product"]["id"] for item in labeler_pending.json()} == {
+        none_id,
+        draft1_id,
+        rejected_id,
+    }
+    labeler_rejected = client.get(
+        "/api/v1/annotations/queue?status=rejected", headers=auth["labeler"]
+    ).json()
+    assert [item["product"]["id"] for item in labeler_rejected] == [rejected_id]
+    assert labeler_rejected[0]["annotation"]["labeler_username"] == "labeler"
+
+    labeler2_stats = client.get(
+        "/api/v1/annotations/stats", headers=auth["labeler2"]
+    ).json()
+    assert labeler2_stats["total"] == 2
+    assert labeler2_stats["pending"] == 2
+    assert labeler2_stats["rejected"] == 0
+    assert {
+        item["product"]["id"]
+        for item in client.get(
+            "/api/v1/annotations/queue?status=pending", headers=auth["labeler2"]
+        ).json()
+    } == {none_id, draft2_id}
+
+    reviewer_stats = client.get(
+        "/api/v1/annotations/stats", headers=auth["reviewer"]
+    ).json()
+    assert reviewer_stats == {
+        "total": 2,
+        "pending": 1,
+        "draft": 0,
+        "rejected": 0,
+        "submitted": 1,
+        "reviewed": 1,
+    }
+    reviewer_pending = client.get(
+        "/api/v1/annotations/queue?status=pending", headers=auth["reviewer"]
+    ).json()
+    assert {item["product"]["id"] for item in reviewer_pending} == {submitted_id}
+    assert (
+        client.get(
+            "/api/v1/annotations/queue?status=rejected", headers=auth["reviewer"]
+        ).json()
+        == []
+    )
+
+    admin_stats = client.get(
+        "/api/v1/annotations/stats", headers=auth["admin"]
+    ).json()
+    assert admin_stats == {
+        "total": 6,
+        "pending": 4,
+        "draft": 3,
+        "rejected": 1,
+        "submitted": 1,
+        "reviewed": 1,
+    }
+    admin_pending = client.get(
+        "/api/v1/annotations/queue?status=pending", headers=auth["admin"]
+    ).json()
+    assert {item["product"]["id"] for item in admin_pending} == {
+        none_id,
+        draft1_id,
+        rejected_id,
+        draft2_id,
+    }
+
+
 # 保护“不能自审”：复核员对自己标的样本 review 必须 403。
 def test_reviewer_cannot_review_own_annotation(client, auth, users) -> None:
     client.headers.update(auth["admin"])

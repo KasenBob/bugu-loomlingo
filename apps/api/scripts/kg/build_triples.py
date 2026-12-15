@@ -84,6 +84,14 @@ SOURCE_KNOWLEDGE = "knowledge_base"
 SOURCE_RULE = "platform_rule"
 SOURCE_PRODUCT = "product_profile"
 
+# 标注页新增的三个选填结构化字段，不属于 ontology 的 8 个识别属性；
+# 它们保留在导出 JSONL 的 labels 里，但不应计入 unknown_fields 或生成节点。
+OPTIONAL_ANNOTATION_KEYS = {
+    "material_composition",
+    "care_instructions",
+    "size_range",
+}
+
 ALLOWED_SPLITS = {"train", "val"}
 DISALLOWED_STATUSES = {"draft", "submitted", "rejected"}
 
@@ -906,7 +914,10 @@ def build_triples(
                 if status_key in label_counts["by_status"]:
                     label_counts["by_status"][status_key] += 1
         for key in labels:
-            if key not in {field["key"] for field in field_defs}:
+            if (
+                key not in {field["key"] for field in field_defs}
+                and key not in OPTIONAL_ANNOTATION_KEYS
+            ):
                 unknown_fields.add(key)
 
         signature = tuple(
