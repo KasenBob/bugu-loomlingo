@@ -43,3 +43,8 @@ docs/交付文档/screenshots/t26-detail-policy/
 
 # 本地数据库备份（含业务数据，不入库）
 backups/
+
+# 平台规则是运行时代码依赖，必须入库（data/ 其余是运行时产物）
+!apps/api/app/data/
+!apps/api/app/data/platform_rules/
+!apps/api/app/data/platform_rules/*.json
