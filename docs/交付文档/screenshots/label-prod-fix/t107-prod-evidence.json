@@ -1,0 +1,26 @@
+{
+  "environment": "production http://117.72.106.67",
+  "release": "51c5cbb",
+  "checked_at": "2026-12-15 21:05 CST",
+  "task": {"product_id":"8cf85890-8b31-4eb3-bdf4-05338c6d38c0","sku":"PN-20261215-60A1","title":"t107生产验收-标注","final_status":"reviewed"},
+  "labeler_stats": {
+    "before": {"total":1,"pending":0,"draft":0,"rejected":0,"submitted":0,"reviewed":1},
+    "after_draft": {"total":2,"pending":1,"draft":1,"rejected":0,"submitted":0,"reviewed":1},
+    "after_reject": {"total":2,"pending":1,"draft":0,"rejected":1,"submitted":0,"reviewed":1},
+    "after_approve": {"total":2,"pending":0,"draft":0,"rejected":0,"submitted":0,"reviewed":2}
+  },
+  "reviewer_stats": {
+    "before_approve": {"total":3,"pending":1,"draft":0,"rejected":0,"submitted":1,"reviewed":2},
+    "after_approve": {"total":3,"pending":0,"draft":0,"rejected":0,"submitted":0,"reviewed":3},
+    "submitted_queue_len": 0,
+    "reviewed_queue_len": 3
+  },
+  "fields": {
+    "bra": 11, "women_panty": 11, "men_panty": 11,
+    "keys": ["category","cup","strap","lace","fabric","craft","style","selling_points","material_composition","care_instructions","size_range"]
+  },
+  "validation_422": {"status":422,"detail":"材质成分需包含数字和百分比（如 锦纶82%）"},
+  "export": {"rows":3,"all_reviewed":true,"structured_fields_present":["material_composition","care_instructions","size_range"]},
+  "kg": {"rows":3,"accepted":3,"rejected":0,"nodes":41,"edges":60,"field_coverage_attributes":8},
+  "health": {"api":200,"readyz":200,"web":200,"api_500_or_traceback_last_20m":0}
+}
