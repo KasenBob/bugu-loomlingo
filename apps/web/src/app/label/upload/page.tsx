@@ -44,6 +44,8 @@ export default function LabelUploadPage() {
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
+  // 标注任务必须带品类：决定第 2 步加载文胸/女裤/男裤的 8 个字段。
+  const [garmentType, setGarmentType] = useState<"bra" | "women_panty" | "men_panty">("bra");
 
   useEffect(() => {
     imagesRef.current = images;
@@ -129,6 +131,7 @@ export default function LabelUploadPage() {
         await createProduct({
           title: item.file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "未命名样衣",
           image_url: uploaded.url,
+          garment_type: garmentType,
           dataset_type: "annotation",
         });
         created += 1;
@@ -213,6 +216,33 @@ export default function LabelUploadPage() {
           </div>
         ) : (
           <section className="mt-5 rounded-2xl border border-[#e1e9e6] bg-white p-5">
+            <div className="mb-4 rounded-xl border border-[#e1e9e6] bg-[#f7faf9] p-3">
+              <p className="text-xs font-medium text-[#1f2a2a]">标注品类</p>
+              <p className="mt-1 text-[11px] text-[#5b6b6b]">
+                决定第 2 步的 8 个属性与尺码表字段；一张图只做一个品类。
+              </p>
+              <div className="mt-2 flex gap-2">
+                {[
+                  ["bra", "文胸"],
+                  ["women_panty", "女裤"],
+                  ["men_panty", "男裤"],
+                ].map(([value, label]) => (
+                  <button
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                      garmentType === value
+                        ? "border-[#0f6b5c] bg-[#0f6b5c] text-white"
+                        : "border-[#d9e2e0] bg-white text-[#5b6b6b]"
+                    }`}
+                    disabled={busy}
+                    key={value}
+                    onClick={() => setGarmentType(value as "bra" | "women_panty" | "men_panty")}
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             {images.length > 0 ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
