@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-15",
+  "environment": "local working tree (uncommitted t113-t118 fixes)",
+  "temporary_product_id": "9d3810ee-2faa-44b4-8b05-1d4f653ba07a",
+  "temporary_product_title": "t119全链路验收临时样衣",
+  "cleanup": "DELETE /products/{id} -> 204; product list empty; temp user t119_user deleted 204",
+  "p0_real_upload": {
+    "upload_url": "/media/normalized/f055e8c681904c21b3132086b8009cff.jpg",
+    "recognize_http": 200,
+    "status": "recognized",
+    "model": "qwen3.7-plus",
+    "mock": false,
+    "fallback_reason": null,
+    "latency_ms": 6611,
+    "image_url_read": "/media/normalized/f055e8c681904c21b3132086b8009cff.jpg"
+  },
+  "p0_failure_path": {
+    "product_id": "95611518-a6f1-4f76-aa35-1befd230b828",
+    "recognize_http": 502,
+    "detail": "识别失败：图片不存在：/media/normalized/missing-t119.jpg",
+    "status_after": "draft",
+    "attributes_after": {},
+    "cleanup": "DELETE -> 204"
+  },
+  "p1_translation": {
+    "source": "Nylon 82% / Spandex 18%",
+    "target": "th",
+    "model": "deepseek-v4.1-flash",
+    "mock": false,
+    "chinese_chars": false
+  },
+  "p1_rbac": {
+    "user": "t119_user",
+    "fields_http": 200,
+    "stats_http": 403,
+    "queue_http": 403,
+    "submit_http": 403,
+    "cleanup": "DELETE user -> 204"
+  },
+  "p1_stale_gate": {
+    "generation_id": "941df9ab-e4fb-4585-8108-a8464c914adf",
+    "export_before_200": true,
+    "attribute_patch": "craft=无钢圈 -> status recognized",
+    "export_after_http": 409,
+    "detail": "商品信息已变更，当前文案已失效（stale），请重新生成文案并确认",
+    "confirm_after_http": 409
+  },
+  "secret_fail_closed": {
+    "admin_default_rc": 1,
+    "auth_default_rc": 1
+  },
+  "baseline": {
+    "pytest": "275 passed, 2 warnings in 45.24s (bugu_t119_test)",
+    "lint_rc": 0,
+    "tsc_rc": 0,
+    "build_rc": 0,
+    "git_diff_check_rc": 0,
+    "frontend_contract_tests": "8/8",
+    "ruff": "All checks passed!"
+  }
+}
