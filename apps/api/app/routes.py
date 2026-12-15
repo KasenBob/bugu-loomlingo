@@ -180,6 +180,7 @@ from app.services.content import (
 )
 from app.services.detail_page import build_detail_page
 from app.services.export import build_export, build_image_set_export
+from app.services.image_normalize import normalize_square
 from app.services.image_edit import (
     generate_model_images,
     model_shots_for,
@@ -404,8 +405,20 @@ async def upload_image(
     filename = f"{uuid4().hex}{suffix}"
     directory = Path(settings.storage_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    # 原图按原格式保留；另存一份 1:1 规范化图作为 image_url 使用。
     (directory / filename).write_bytes(content)
-    return UploadOut(url=f"/media/{filename}", filename=filename)
+    normalized, width, height = normalize_square(content)
+    normalized_name = f"{uuid4().hex}.jpg"
+    normalized_dir = directory / "normalized"
+    normalized_dir.mkdir(parents=True, exist_ok=True)
+    (normalized_dir / normalized_name).write_bytes(normalized)
+    return UploadOut(
+        url=f"/media/normalized/{normalized_name}",
+        original_url=f"/media/{filename}",
+        filename=filename,
+        width=width,
+        height=height,
+    )
 
 
 
@@ -472,16 +485,22 @@ async def add_product_image(
     filename = f"{uuid4().hex}{suffix}"
     target = directory / filename
     target.write_bytes(content)
+    normalized, nwidth, nheight = normalize_square(content)
+    normalized_name = f"{uuid4().hex}.jpg"
+    normalized_dir = directory / "normalized"
+    normalized_dir.mkdir(parents=True, exist_ok=True)
+    (normalized_dir / normalized_name).write_bytes(normalized)
     image = ProductImage(
         id=str(uuid4()),
         product_id=product_id,
-        image_url=f"/media/sets/{product_id}/{filename}",
+        image_url=f"/media/sets/{product_id}/normalized/{normalized_name}",
+        original_url=f"/media/sets/{product_id}/{filename}",
         filename=file.filename or filename,
         kind="upload",
         source="upload",
         sort_order=next_order,
-        width_px=width,
-        height_px=height,
+        width_px=nwidth,
+        height_px=nheight,
     )
     db.add(image)
     try:
@@ -1206,6 +1225,7 @@ def create_product(
         sku=sku,
         title=payload.title,
         image_url=payload.image_url,
+        original_image_url=payload.original_image_url,
         attributes={},
         garment_type=payload.garment_type,
         market_region=payload.market_region,

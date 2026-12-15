@@ -2517,16 +2517,17 @@ def test_product_region_fields_and_uploaded_image_dimensions_roundtrip(client, a
     )
     assert uploaded.status_code == 201, uploaded.text
     image = uploaded.json()
-    assert image["width_px"] == 20
-    assert image["height_px"] == 30
-    assert image["width"] == 20
-    assert image["height"] == 30
+    assert image["width_px"] == 1200
+    assert image["height_px"] == 1200
+    assert image["width"] == 1200
+    assert image["height"] == 1200
+    assert image.get("original_url", "").startswith("/media/sets/")
 
     with SessionLocal() as db:
         stored = db.get(ProductImage, image["id"])
         assert stored is not None
-        assert stored.width_px == 20
-        assert stored.height_px == 30
+        assert stored.width_px == 1200
+        assert stored.height_px == 1200
 
 
 def test_compliance_exposes_region_and_skipped_details(client, auth) -> None:

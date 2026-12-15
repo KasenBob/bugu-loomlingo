@@ -323,6 +323,7 @@ export function NewProductUpload({ onDone, onGarmentChange }: Props) {
       const product = await createProduct({
         title,
         image_url: uploaded.url,
+        original_image_url: uploaded.original_url,
         garment_type: garmentType,
         market_region: marketRegion,
         currency: currency.trim() || undefined,

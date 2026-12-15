@@ -91,6 +91,18 @@ def init_db() -> None:
                 "add column if not exists owner_id varchar(36)"
             )
         )
+        conn.execute(
+            text(
+                "alter table if exists products "
+                "add column if not exists original_image_url varchar(500)"
+            )
+        )
+        conn.execute(
+            text(
+                "alter table if exists product_images "
+                "add column if not exists original_url varchar(500)"
+            )
+        )
         # 品类列：老库补列时默认 bra，已有文胸数据不需要回填。
         conn.execute(
             text(

@@ -256,6 +256,7 @@ export type Product = {
   sku: string;
   title: string;
   image_url: string | null;
+  original_image_url?: string | null;
   status: "draft" | "recognized" | "confirmed" | "annotated" | string;
   attributes: Recognition | Record<string, never>;
   /** 品类；老数据/老响应没有该字段时页面按 bra 兜底。 */
@@ -457,7 +458,7 @@ export function getHealth() {
 export function uploadImage(file: File) {
   const body = new FormData();
   body.append("file", file);
-  return request<{ url: string; filename: string }>("/api/v1/uploads", {
+  return request<{ url: string; original_url?: string; filename: string; width?: number; height?: number }>("/api/v1/uploads", {
     method: "POST",
     body,
   });
@@ -469,6 +470,8 @@ export function uploadImage(file: File) {
 export function createProduct(input: {
   title: string;
   image_url: string;
+  /** 用户原图地址；image_url 是系统规范化后的 1:1 展示图。 */
+  original_image_url?: string;
   /** 不传时后端按 bra 处理；女裤/男裤必须显式传 women_panty / men_panty。 */
   garment_type?: GarmentType;
   /** 目标市场：不传后端按 GLOBAL（待选），新建表单默认传 ID。 */
@@ -738,6 +741,7 @@ export type ProductImage = {
   id: string;
   product_id: string;
   image_url: string;
+  original_url?: string | null;
   filename: string;
   kind: "main" | "selling" | "material" | "size" | "scene" | "upload" | string;
   source: "generated" | "upload" | string;

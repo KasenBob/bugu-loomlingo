@@ -46,7 +46,10 @@ class HealthResponse(BaseModel):
 class UploadOut(BaseModel):
     """上传成功响应：url 是 `/media/<uuid>.<ext>` 相对地址，filename 是落盘文件名。"""
     url: str
+    original_url: str | None = None
     filename: str
+    width: int | None = None
+    height: int | None = None
 
 
 # ==================== 产品 / 图片 ====================
@@ -60,6 +63,7 @@ class ProductCreate(BaseModel):
     sku: str | None = Field(default=None, max_length=64)
     title: str = Field(default="未命名样衣", min_length=1, max_length=200)
     image_url: str | None = Field(default=None, max_length=500)
+    original_image_url: str | None = Field(default=None, max_length=500)
     # 不传时按文胸处理，老前端/老脚本无需改动。
     garment_type: GarmentType = "bra"
     # 目标市场不传=待选 GLOBAL；平台规则仍会检查，但不会按某国过滤。
@@ -133,6 +137,7 @@ class ProductOut(BaseModel):
     sku: str
     title: str
     image_url: str | None
+    original_image_url: str | None = None
     status: str
     attributes: dict[str, Any]
     # 老库行在 ORM 层可能还是 None，响应统一按 bra 兜底。
@@ -235,6 +240,7 @@ class ProductImageOut(BaseModel):
     id: str
     product_id: str
     image_url: str
+    original_url: str | None = None
     filename: str
     kind: str
     source: str

@@ -68,6 +68,8 @@ class Product(Base):
     sku: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     title: Mapped[str] = mapped_column(String(200))
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # 用户上传的原始文件；image_url 是系统规范化后的 1:1 展示图。
+    original_image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
     attributes: Mapped[dict] = mapped_column(JSONB, default=dict)
     # 品类：bra=文胸（历史数据/默认），women_panty=女裤，men_panty=男裤。
@@ -230,6 +232,8 @@ class ProductImage(Base):
         ForeignKey("products.id", ondelete="CASCADE"), index=True
     )
     image_url: Mapped[str] = mapped_column(String(500))
+    # 追加图片的原图；image_url 是规范化后的 1:1 版本。
+    original_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     filename: Mapped[str] = mapped_column(String(255))
     kind: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
     source: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
