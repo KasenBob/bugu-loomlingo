@@ -1,0 +1,15 @@
+.git
+.env
+**/node_modules
+**/.next
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+data/uploads
+docs/交付文档/evidence
+docs/evidence
+test_picture
+assets/test_picture
+*.log
+.DS_Store
