@@ -55,7 +55,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 /**
  * 全局登录态 Provider：应用根部（app/layout.tsx）包住所有页面。
  * - 初始化：读 localStorage token → 拉 /auth/me；没有 token 时立即结束 loading。
- * - 401：清 token 并广播 bugu:unauthorized，由 AuthRequiredNotice 统一提示。
+ * - 401：lib/api.ts 广播 bugu:unauthorized，这里监听并清 token/user；
+ *        同时 AuthRequiredNotice 监听同一事件显示“请重新登录”提示条。
  * - 对外暴露 user/loading/login/register/logout/refresh 与派生权限 canReview/isAdmin。
  * 注意：权限判断只用于“显示/隐藏入口”，接口鉴权必须由后端再做一次。
  */
@@ -89,6 +90,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => void refresh(), 0);
     return () => window.clearTimeout(timer);
   }, [refresh]);
+
+  // 任意 API 请求收到 401 时，api.ts 会 window.dispatchEvent("bugu:unauthorized")。
+  // 必须在这里清掉 localStorage token 与内存里的 user，否则登录页仍会看到旧 user，
+  // 一进入 /login 就被“已登录”effect 自动跳回原页面，用户永远看不到登录表单（F-01）。
+  // 只监听不跳转：跳转交给 AuthRequiredNotice 的“去登录”链接，保留用户当前路径作为 next。
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setToken(null);
+      setUser(null);
+    };
+    window.addEventListener("bugu:unauthorized", handleUnauthorized);
+    return () => window.removeEventListener("bugu:unauthorized", handleUnauthorized);
+  }, []);
 
   // 登录成功后先 setToken 再 setUser：保证后续请求立即带上 Authorization，
   // 刷新页面时 refresh() 也能从 localStorage 恢复会话。register 同理。

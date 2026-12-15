@@ -3589,7 +3589,7 @@
     "supplemental_checks": 3,
     "pending_confirmations": 8,
     "sources": 21,
-    "data_requirements": 40,
+    "data_requirements": 44,
     "pending_confirmations_total": 8,
     "pending_confirmations_open": 5,
     "pending_confirmations_resolved": 3

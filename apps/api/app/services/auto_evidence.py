@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Product, ProductImage
+from app.services.media import is_remote_image_allowed, resolve_media_path
 from app.services.recognition import (
     RecognitionError,
     _extract_message_content,
@@ -114,27 +115,20 @@ def _build_prompt(product: Product | None) -> str:
 
 
 def _local_path(image_url: str) -> Path | None:
-    """把 /media/... 地址解析到 storage_dir 内；远程 URL 返回 None。"""
-    if image_url.startswith(("http://", "https://")):
-        return None
-    settings = get_settings()
-    storage = Path(settings.storage_dir).resolve()
-    if image_url.startswith("/media/"):
-        direct = (storage / image_url.removeprefix("/media/")).resolve()
-    else:
-        direct = (storage / Path(image_url).name).resolve()
-    try:
-        direct.relative_to(storage)
-    except ValueError as exc:
-        raise AutoEvidenceError(f"图片路径不在存储目录内：{image_url}") from exc
-    if not direct.is_file():
-        raise AutoEvidenceError(f"图片不存在：{image_url}")
-    return direct
+    """把 /media/... 地址解析到 storage 根内；远程/越界路径返回 None。"""
+    path = resolve_media_path(image_url)
+    if path is None:
+        raise AutoEvidenceError(f"图片不存在或不在存储目录内：{image_url}")
+    return path
 
 
 def _image_to_data_url(image_url: str) -> str:
     """把本地/远程图片压到 1280 长边并转成 data URL（透明图铺白底）。"""
     if image_url.startswith(("http://", "https://")):
+        if not is_remote_image_allowed(image_url):
+            raise AutoEvidenceError(
+                "远程图片地址未授权：请先上传到本站；如需放行请在 ALLOWED_IMAGE_HOSTS 配置白名单"
+            )
         try:
             response = httpx.get(image_url, timeout=30)
             response.raise_for_status()

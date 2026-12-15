@@ -15,11 +15,11 @@ import json
 import urllib.error
 import urllib.request
 from io import BytesIO
-from pathlib import Path
 
 from PIL import Image
 
 from app.config import get_settings
+from app.services.media import resolve_media_path
 
 
 class ModelEditError(RuntimeError):
@@ -154,7 +154,7 @@ def find_base_model_image(images: list) -> bytes | None:
             and getattr(item, "source", None) == "ai"
             and "front" in (getattr(item, "filename", "") or "")
         ):
-            path = Path(get_settings().storage_dir) / "models" / item.product_id / Path(item.image_url).name
-            if path.is_file():
+            path = resolve_media_path(getattr(item, "image_url", None))
+            if path is not None:
                 return path.read_bytes()
     return None

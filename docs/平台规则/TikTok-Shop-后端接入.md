@@ -2,7 +2,7 @@
 
 > 任务：t70。范围：后端合规检查、响应契约、测试与报告；不做 Shopee/Lazada 官方规则，不改前端。
 >
-> 规则来源：`docs/平台规则/tiktok.rules.json`（t75 更新后：27 条生效 8 类规则 + 1 条退役规则 + 3 条补充检查；schema 1.1.0，含 `regions_applicable` / `requires_data` / `missing_data_semantics`）。
+> 规则来源：`docs/平台规则/tiktok.rules.json`（当前 t118：27 条生效 8 类规则 + 1 条退役规则 + 3 条补充检查；schema 1.4.0，含 44 个 `data_requirements`、`regions_applicable`、`requires_data`、`missing_data_semantics`；下文为 t70 原始接入记录）。
 
 ## 1. 结论
 

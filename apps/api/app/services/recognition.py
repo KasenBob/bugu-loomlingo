@@ -1,6 +1,7 @@
 """Qwen-VL 视觉识别：把一张内衣样衣图变成 8 个可编辑的属性字段。
 
-【输入】商品主图的 URL（http/https 直接下载），或 /storage 下的本地文件名。
+【输入】商品主图的 URL（http/https 直接下载），或 /media/... 本地地址（统一由
+        media.resolve_media_path 解析，含 /media/normalized/<uuid>.jpg）。
 【输出】products.attributes 的 JSON：
         {"items": {category/cup/strap/lace/fabric/craft/style/selling_points:
                    {value, confidence, evidence}},
@@ -8,9 +9,9 @@
 【外部 API】阿里云百炼 OpenAI 兼容接口（QWEN_VL_BASE_URL + /chat/completions，
         Bearer DASHSCOPE_API_KEY），默认 qwen3-vl-plus。qwen3-* 必须显式
         enable_thinking=False，否则模型先"想"三十多秒，前端会以为卡死。
-【失败回退】没配 Key、网络/接口异常、两次 JSON 都解析失败 → 返回内置
-        MOCK_ITEMS 模拟结果并写 fallback_reason，保证学生仍能进入第 2 步人工
-        确认；识别失败不会阻塞整条流程。
+【失败策略】VISION_MODE=qwen 时，没配 Key、网络/接口异常、两次 JSON 都解析失败
+        一律抛 RecognitionError，由路由转 502，不写属性、不改商品状态；只有
+        VISION_MODE=mock 的显式演示模式才返回 MOCK_ITEMS（mock=true）。
 【六步位置】第 1 步「上传并识别」的写入口；第 2 步「确认属性」在其结果上
         人工修订，第 3 步「生成内容」把 items 当作唯一事实来源（见 content.py）。
 """
@@ -23,7 +24,6 @@ import io
 import json
 import logging
 import time
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -31,11 +31,12 @@ from PIL import Image
 
 from app.config import get_settings
 from app.services.annotation import ANNOTATION_FIELDS, FIELD_KEYS, fields_for  # noqa: F401 - 兼容旧测试/调用方
+from app.services.media import is_remote_image_allowed, resolve_media_path
 
 logger = logging.getLogger(__name__)
 
-# 没有模型 Key 或调用失败时的保底数据：字段形状与真实识别完全一致。
-# 这样前端、确认页、文案生成都不需要区分"真识别"和"演示数据"。
+# 显式演示模式（VISION_MODE=mock）使用的数据：字段形状与真实识别完全一致，
+# 但结果带 mock=true；确认接口默认拒绝 mock 结果，避免 demo 数据进入生产链路。
 MOCK_ITEMS: dict[str, dict[str, Any]] = {
     "category": {"value": "文胸", "confidence": 0.98, "evidence": "杯型轮廓"},
     "cup": {"value": "3/4 杯", "confidence": 0.95, "evidence": "杯面覆盖范围"},
@@ -102,7 +103,7 @@ SYSTEM_PROMPT = """你是普宁内衣工厂的视觉质检与商品信息抽取�
 # 独立异常类型：上层据此区分"模型/网络失败"（可回退 mock）与代码 bug
 # （应直接暴露，不能悄悄吞掉）。
 class RecognitionError(RuntimeError):
-    """视觉模型调用失败或 JSON 不可用时抛出；先重试，仍失败再交由上层回退 mock。"""
+    """视觉模型调用失败、图片读取失败或 JSON 不可用时抛出；由路由转 502，不回退 mock。"""
 
 
 # 构造用户提示词：把"可选值 + 判定依据 + 输出格式"一次性讲清楚。
@@ -223,31 +224,37 @@ def _build_prompt(garment_type: str = "bra") -> str:
 
 
 # 图片统一转成 data URL 交给模型：http 图直接下载（限制 30 秒，避免长挂），
-# 本地图读 storage_dir；透明 PNG 必须铺白底再转 JPEG，否则透明通道会变黑，
+# 本地图统一经 media.resolve_media_path 解析（支持 /media/normalized/...）；
+# 透明 PNG 必须铺白底再转 JPEG，否则透明通道会变黑，
 # 模型把黑边误判成"深色面料"；缩到 1280 长边是速度与细节的折中。
 def _image_to_data_url(image_url: str | None) -> str:
     """
     把图片地址转成 base64 data URL，并压缩到模型可接受的尺寸。
 
-    参数：image_url —— http(s) 链接或 /media/ 本地路径。
+    参数：image_url —— http(s) 链接或 /media/... 本地路径。
     返回：str，"data:image/jpeg;base64,..."。
-    回退：没有图片、下载失败、解码失败都抛 RecognitionError（带中文原因）；
-          本地图先缩到最长边 1280、转 RGB 白底、JPEG q86，避免请求体过大。
+    回退：没有图片、本地文件不存在、下载/解码失败都抛 RecognitionError（带中文原因）；
+          本地图路径统一走 media.resolve_media_path，先缩到最长边 1280、转 RGB 白底、
+          JPEG q86，避免请求体过大。
     流程：第1步 上传并识别。
     """
     if not image_url:
         raise RecognitionError("样衣没有图片")
 
     if image_url.startswith(("http://", "https://")):
+        if not is_remote_image_allowed(image_url):
+            raise RecognitionError(
+                "远程图片地址未授权：请先上传到本站；如需放行请在 ALLOWED_IMAGE_HOSTS 配置白名单"
+            )
         response = httpx.get(image_url, timeout=30)
         response.raise_for_status()
         raw = response.content
     else:
-        settings = get_settings()
-        filename = Path(image_url).name
-        path = Path(settings.storage_dir) / filename
-        if not path.exists():
-            raise RecognitionError(f"图片不存在：{path}")
+        # 统一走 media 解析：/media/normalized/<uuid>.jpg 必须映射到
+        # storage_dir/normalized/...，不能只取 basename 去 storage 根目录找。
+        path = resolve_media_path(image_url)
+        if path is None:
+            raise RecognitionError(f"图片不存在：{image_url}")
         raw = path.read_bytes()
 
     image = Image.open(io.BytesIO(raw))
@@ -432,7 +439,7 @@ def _mock_result(image_url: str | None, garment_type: str = "bra") -> dict[str, 
     参数：image_url —— 原图地址，原样回填；
           garment_type —— 决定返回文胸还是女裤的演示字段。
     返回：dict，结构同 _result，model="mock-v0"、mock=True。
-    回退：纯常量，不访问网络；用于未配 Key 或识别失败时兜底。
+    回退：纯常量，不访问网络；只在显式 VISION_MODE=mock 演示模式使用。
     流程：第1步 上传并识别。
     """
     items = (
@@ -465,7 +472,7 @@ def recognize_with_qwen(
     返回：dict，识别结果（含 model/usage/latency）。
     回退：未配置 DASHSCOPE_API_KEY 抛 RecognitionError；qwen3 系列显式关闭
           enable_thinking 以省 token；第一次失败后第二次在提示词里追加"只输出 JSON"；
-          两次都失败抛错，由 recognize 回落 mock。
+          两次都失败抛错，由路由返回 502，不再回落 mock。
     流程：第1步 上传并识别。
     """
     settings = get_settings()
@@ -531,25 +538,22 @@ def recognize_with_qwen(
     raise RecognitionError(f"Qwen-VL 调用失败：{last_error}") from last_error
 
 
-# 对外唯一入口：vision_mode=qwen 且调用成功才用真模型，任何异常都退到 mock。
-# 回退原因只留 300 字：足够排查，又不会把整段堆栈写进数据库。
+# 对外唯一入口：qwen 真实识别失败必须向上抛 RecognitionError，不能静默变 mock；
+# 只有 VISION_MODE=mock 的显式演示模式才返回内置演示结果。
 def recognize(image_url: str | None, garment_type: str = "bra") -> dict[str, Any]:
     """
-    识别总入口：配了 Qwen 就走真实识别，否则或失败时回落 mock。
+    识别总入口：qwen 模式走真实识别并 fail-closed，mock 模式返回演示结果。
 
-    参数：image_url —— 样衣图片地址；garment_type —— bra/women_panty。
-    返回：dict，识别结果；回落时多带 fallback_reason 字段。
-    回退：vision_mode 不是 qwen 直接用 mock；Qwen 任何异常都记 warning 后返回 mock，
-          保证演示环境没 Key 也能走完六步（前端会显示"演示数据"横幅）。
+    参数：image_url —— 样衣图片地址；garment_type —— bra/women_panty/men_panty。
+    返回：dict，识别结果；mock 模式下 mock=true、model="mock-v0"。
+    异常：qwen 模式下模型/网络/图片/解析失败抛 RecognitionError；
+          未知 vision_mode 也抛 RecognitionError，由路由转 502。
     流程：第1步 上传并识别。
     """
     settings = get_settings()
-    if settings.vision_mode.strip().lower() == "qwen":
-        try:
-            return recognize_with_qwen(image_url, garment_type)
-        except Exception as exc:  # noqa: BLE001 - demo must keep running
-            logger.warning("Qwen-VL failed, falling back to mock: %s", exc)
-            result = _mock_result(image_url, garment_type)
-            result["fallback_reason"] = str(exc)[:300]
-            return result
-    return _mock_result(image_url, garment_type)
+    mode = settings.vision_mode.strip().lower()
+    if mode == "qwen":
+        return recognize_with_qwen(image_url, garment_type)
+    if mode == "mock":
+        return _mock_result(image_url, garment_type)
+    raise RecognitionError(f"未知 VISION_MODE：{settings.vision_mode}（仅支持 qwen / mock）")

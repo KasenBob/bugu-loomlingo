@@ -164,6 +164,10 @@ class Generation(Base):
     content_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     compliance_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     compliance_checks: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    # 生成时商品事实（标题/品类/attributes，含尺码、面料、洗护）的指纹。
+    # 商品事实改动后，旧文案即使还留着 100 分/确认时间也不能再导出；
+    # "stale" 是显式失效哨兵。老数据为空视为未记录指纹（兼容历史行）。
+    facts_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cost_cny: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

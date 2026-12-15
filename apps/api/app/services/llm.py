@@ -149,14 +149,17 @@ def _prompt(
     variant: str,
     sources: list[dict[str, Any]],
     limits: dict[str, int],
+    zh_content: dict[str, Any] | None = None,
 ) -> str:
     """
     拼出文案生成提示词：事实 + 知识库片段 + 平台限制 + 三版本人设。
 
     参数：product —— 商品；platform/language/variant —— 目标平台、语言、版本；
-          sources —— 检索到的知识库片段（最多取 4 条）；limits —— 平台字数上限。
+          sources —— 检索到的知识库片段（最多取 4 条）；limits —— 平台字数上限；
+          zh_content —— 同一平台/版本的中文原稿（title/bullets/description/keywords），
+          非中文语言有值时要求以它为唯一事实与术语基准翻译/改写，避免中/外语各写各的。
     返回：str，要求模型只输出约定 JSON 键。
-    回退：纯字符串拼装；知识库为空时不塞空段落。
+    回退：纯字符串拼装；知识库为空时不塞空段落；zh_content 为空时退回只看商品事实。
     流程：第3步 生成内容。
     """
     facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
@@ -183,6 +186,26 @@ def _prompt(
         )
         or "- 无"
     )
+    # 中文原稿只在“翻译/改写外语”时提供：它是同一平台同一版本刚生成或已复用的中文版本，
+    # 让外文有确定的术语和卖点来源，而不是第二次独立发挥；原稿缺字段也不报错，
+    # 模型仍能用上面的商品事实补齐，所以这里只透传存在的字段。
+    zh_block = ""
+    if zh_content:
+        zh_payload = {
+            key: zh_content.get(key)
+            for key in ("title", "bullets", "description", "keywords")
+            if zh_content.get(key)
+        }
+        if zh_payload:
+            zh_block = f"""
+【中文原稿（唯一事实与术语基准，必须以此为底稿翻译/改写为 {LANGUAGE_NAMES.get(language, "English")}）】
+{json.dumps(zh_payload, ensure_ascii=False, indent=2)}
+【中文原稿使用规则】
+1. 必须完整、忠实地翻译原稿的标题、卖点、描述与关键词，不得增删卖点、数字、尺码、成分比例或改变商品属性。
+2. 原稿没有的认证、销量、功效、促销承诺一律不得补充。
+3. 关键词按目标语言的搜索习惯翻译，字段结构保持不变。
+4. 外语里不得出现中文。
+"""
     return f"""{role}。请根据商品事实和知识库，写一套 {LANGUAGE_NAMES.get(language, "English")} 商品文案。
 
 【商品事实】
@@ -190,7 +213,7 @@ def _prompt(
 
 【知识库依据】
 {source_lines}
-
+{zh_block}
 【平台与版本】
 - 平台：{platform}
 - 语言：{LANGUAGE_NAMES.get(language, "English")}
@@ -284,8 +307,8 @@ def _normalize(
         raise CopyGenerationError("可用卖点或关键词不足")
 
     combined = "\n".join([title, description, *bullets, *keywords])
-    if language in {"en", "id"} and _CJK.search(combined):
-        raise CopyGenerationError("英文/印尼语文案里出现中文")
+    if language in {"en", "id", "th"} and _CJK.search(combined):
+        raise CopyGenerationError("英文/印尼语/泰语文案里出现中文")
 
     return {
         "title": title,
@@ -380,12 +403,14 @@ def generate_copy(
     language: str,
     variant: str,
     sources: list[dict[str, Any]] | None = None,
+    zh_content: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     DeepSeek 生成整篇文案；任何失败都抛错，让 content 层回落模板。
 
     参数：product —— 商品事实来源；platform/language/variant —— 目标；
-          sources —— RAG 检索结果（写进提示词并回填到 sources 字段）。
+          sources —— RAG 检索结果（写进提示词并回填到 sources 字段）；
+          zh_content —— 可选中文原稿，外语生成时并入提示词作为翻译/改写底稿。
     返回：dict：listing 字段 + model/cost_cny/latency_ms/mock=False/usage。
     回退：未配置 key 直接抛 CopyGenerationError；失败重试一次（第二次提示词追加纠错），
           两次都失败抛错，由 build_listing 记录 fallback_reason 并给模板稿。
@@ -403,7 +428,13 @@ def generate_copy(
             {
                 "role": "user",
                 "content": _prompt(
-                    product, platform, language, variant, sources or [], limits
+                    product,
+                    platform,
+                    language,
+                    variant,
+                    sources or [],
+                    limits,
+                    zh_content=zh_content,
                 ),
             },
         ],
@@ -437,28 +468,28 @@ def generate_copy(
     raise CopyGenerationError(f"DeepSeek 文案生成失败：{last_error}") from last_error
 
 
-# 翻译入口有一个省钱的前置判断：空文本、或目标语种与原文语种一致时
-# 直接返回原文且 model="local"，完全不调用模型（详情页/套图会频繁调用）。
+# 翻译入口只在两种“译文必然等于原文”的情况下本地直通：
+# ① 空文本；② 目标就是中文且源文已以中文为主（回译中文时）——都标 model="local"。
+# 不能因为“源文不含中文”就断定不用翻译：源文可能是印尼语/泰语/英语，
+# 要译成其他外语或纠错时仍必须真调模型，否则会把原文原样当译文返回并伪装成功。
 # 真调用时 temperature=0 求稳定；max_tokens 先 800 后 1200，
 # 覆盖长描述被截断的情况；网络错误转成中文提示而不是抛英文栈。
 def translate_text(text: str, target_language: str) -> tuple[str, str]:
     """
-    把运营填写的中文修改意见翻译成上架语言（本地短路避免无意义调用）。
+    把一段文本翻译成目标语言（只有空文本与“中文→中文”走本地直通）。
 
-    参数：text —— 待翻译文本；target_language —— 目标语言代码。
-    返回：(译文, 模型名)；未真正调用模型时模型名是 "local"。
-    回退：目标就是中文且源文是中文、或源文已是目标语言时原样返回；
-          LLM 失败重试一次，仍失败则抛错（调用方保留原文）。
-    流程：第5步 文案确认（保存人工修改时的翻译）。
+    参数：text —— 待翻译文本；target_language —— 目标语言代码（en/id/th/zh）。
+    返回：(译文, 模型名)；未真正调用模型时模型名是 "local"（空文本/中文直通）。
+    回退：目标就是中文且源文以中文为主时原样返回并标 local；
+          其他情况（包括源文不含中文但目标为 en/id/th）都必须真调模型；
+          LLM 重试一次仍失败抛 CopyGenerationError，调用方转 502 或批量 failed。
+    流程：第5步 文案确认（保存人工修改时的翻译/中文回译）。
     """
     settings = get_settings()
     source = text.strip()
     if not source:
         return "", "local"
-    if target_language == "zh":
-        if _mostly_chinese(source):
-            return source, "local"
-    elif not _CJK.search(source):
+    if target_language == "zh" and _mostly_chinese(source):
         return source, "local"
 
     language = "中文" if target_language == "zh" else LANGUAGE_NAMES.get(
@@ -506,7 +537,7 @@ def translate_text(text: str, target_language: str) -> tuple[str, str]:
 
     if not translated:
         raise CopyGenerationError(f"翻译失败：{last_error or '模型返回内容为空'}")
-    if target_language in {"en", "id"} and _CJK.search(translated):
+    if target_language in {"en", "id", "th"} and _CJK.search(translated):
         raise CopyGenerationError("翻译结果仍含中文，请调整原文后重试")
     if target_language == "zh" and not _CJK.search(translated):
         raise CopyGenerationError("翻译结果不是中文，请重试")

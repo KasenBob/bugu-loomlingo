@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -116,8 +117,15 @@ def _as_text(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return "\n".join(_as_text(item) for item in value)
     if isinstance(value, dict):
-        # 属性对象可能长成 {"value": "..."}；优先取 value，避免把 confidence 拼进文本。
-        return _as_text(value.get("value") if "value" in value else value)
+        # 属性对象可能长成 {"value": "..."}；优先取 value；其余字典把值摊平，
+        # 避免 JSONB（如结构化证书）因没有 value 键而无限递归。
+        if "value" in value:
+            return _as_text(value.get("value"))
+        return "\n".join(
+            _as_text(item)
+            for key, item in value.items()
+            if str(key) not in {"confidence", "score", "bbox", "coordinates"}
+        )
     return str(value)
 
 
@@ -233,11 +241,13 @@ class _Context:
         self.category = str(getattr(self.product, "garment_type", "") or "")
 
     def videos(self) -> Any:
-        """返回视频列表；没有视频时返回 []（t81：无视频是“明确无视频”）。
+        """返回视频数据；数据源未提供返回 _MISSING，显式空列表才是“明确无视频”。
 
         t75 契约里 video.list 是独立数据源（后续可迁 products_videos 表）；
         t76 过渡期先支持 content.videos，其次汇总 ProductImage.video_meta。
-        旧数据没有视频字段也视为没有视频，不再进入 skipped。
+        t81 曾把旧数据没有视频字段当成“明确无视频”，会把“没采集”误判为 pass；
+        t118 修正为：只有显式 `videos=[]` 才按 empty_data_semantics pass，
+        数据源缺失（_MISSING）进入 skipped/manual。
         """
         if "videos" in self.content:
             value = self.content.get("videos")
@@ -249,7 +259,7 @@ class _Context:
                 # 一个 video_meta 可能放单条视频，也可能是 {"videos": [...]}。
                 nested = meta.get("videos")
                 metas.extend(nested if isinstance(nested, list) else [meta])
-        return metas
+        return metas if metas else _MISSING
 
     def value(self, field: str) -> Any:
         field = field.strip()
@@ -549,6 +559,9 @@ _CERT_CATEGORY_ALIASES = {
 _MANUAL_DATA_IDS = {
     "image.ocr_text",
     "image.visual_analysis",
+    "video.list",
+    "video.count",
+    "video.size_bytes",
     "video.visual_analysis",
     "store.name",
     "certifications",
@@ -660,6 +673,267 @@ def _required_cert_category(rule: dict[str, Any], ctx: _Context) -> str | None:
         if key in mapping:
             return key
     return None
+
+
+_CERT_PLACEHOLDER_RE = re.compile(
+    r"^(?:none|null|n/?a|unknown|pending|todo|tbd|unverified|无|暂无|无认证|未认证|"
+    r"未提供|待定|待补充|待审核|无效|过期|已过期|已撤销|作废)$",
+    re.IGNORECASE,
+)
+_CERT_INVALID_TEXT_RE = re.compile(
+    r"(已过期|已失效|过期|已撤销|已作废|作废|无效|吊销|挂起|驳回|"
+    r"expired|revoked|invalid|suspended|rejected|inactive|cancelled|canceled)",
+    re.IGNORECASE,
+)
+_CERT_INVALID_STATUSES = {
+    "expired",
+    "revoked",
+    "invalid",
+    "rejected",
+    "suspended",
+    "inactive",
+    "cancelled",
+    "canceled",
+    "pending",
+    "unverified",
+    "draft",
+    "过期",
+    "已过期",
+    "已撤销",
+    "无效",
+    "已失效",
+    "吊销",
+    "挂起",
+    "驳回",
+    "未生效",
+    "待审核",
+}
+_CERT_DATE_KEYS = (
+    "expires_on",
+    "expires_at",
+    "expiry_date",
+    "valid_until",
+    "valid_to",
+    "expiration_date",
+)
+_CERT_META_KEYS = {
+    "status",
+    "state",
+    "valid",
+    "is_valid",
+    "verified",
+    *_CERT_DATE_KEYS,
+}
+_CERT_REQUIRED_ALIASES: dict[str, tuple[str, ...]] = {
+    "bpom": ("bpom",),
+    "spp-irt": (r"spp[\s\-_]*irt", r"(?<![a-z0-9])pirt(?![a-z0-9])"),
+    "psat": (r"(?<![a-z0-9])psat(?![a-z0-9])",),
+    "product_registration_number": (
+        r"product[\s_\-]*registration[\s_\-]*(?:number|no\.?)",
+        "产品注册号",
+        "注册证号",
+        "注册号",
+        "备案号",
+    ),
+}
+_CERT_CLAIM_ALIASES: dict[str, tuple[str, ...]] = {
+    "BPOM": ("bpom",),
+    "SPP-IRT": ("spp-irt", "sppirt", "pirt"),
+    "PIRT": ("spp-irt", "sppirt", "pirt"),
+    "PSAT": ("psat",),
+    "HALAL": ("halal", "清真"),
+    "SNI": ("sni",),
+    "FDA": ("fda",),
+    "GMP": ("gmp",),
+    "ISO": ("iso",),
+    "OEKO-TEX": ("oeko-tex", "oekotex", "oeko tex"),
+    "EWG": ("ewg",),
+}
+_CERT_GENERIC_CLAIMS = {"认证", "注册证", "备案号"}
+
+
+def _parse_cert_date(value: Any) -> date | None:
+    """解析证书到期日；支持 YYYY-MM-DD / YYYY/MM/DD 及带时间的 ISO 文本。"""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    match = re.match(r"^\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", str(value))
+    if not match:
+        return None
+    try:
+        return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+
+
+def _cert_entry_text(entry: Any) -> str:
+    if isinstance(entry, str):
+        return entry.strip()
+    if isinstance(entry, dict) and "value" not in entry:
+        # 兼容 {"BPOM": "123"}：键本身也是证书类型，必须参与 token 匹配。
+        return "\n".join(
+            f"{key} {_as_text(value)}".strip() for key, value in entry.items()
+        ).strip()
+    return _as_text(entry).strip()
+
+
+def _cert_field_meaningful(value: Any) -> bool:
+    if value is None or value is False:
+        return False
+    text = _as_text(value).strip()
+    if not text or _CERT_PLACEHOLDER_RE.fullmatch(text):
+        return False
+    return not bool(_CERT_INVALID_TEXT_RE.search(text))
+
+
+def _cert_dict_valid(entry: dict[str, Any]) -> bool:
+    """结构化证书：状态无效、已过期或缺少可识别字段时不作为有效证据。"""
+    for key in ("valid", "is_valid", "verified"):
+        if key in entry and entry.get(key) is False:
+            return False
+    status = entry.get("status", entry.get("state"))
+    if status is not None:
+        status_text = _as_text(status).strip().lower()
+        if status_text and (
+            status_text in _CERT_INVALID_STATUSES
+            or bool(_CERT_INVALID_TEXT_RE.search(status_text))
+        ):
+            return False
+    for key in _CERT_DATE_KEYS:
+        raw = entry.get(key)
+        if raw in (None, ""):
+            continue
+        parsed = _parse_cert_date(raw)
+        if parsed is None or parsed < date.today():
+            return False
+    identity_keys = (
+        "certificate",
+        "credential",
+        "cert_no",
+        "number",
+        "registration_number",
+        "registration_no",
+        "certificate_number",
+        "evidence_url",
+        "document_url",
+        "url",
+        "file",
+    )
+    if any(_cert_field_meaningful(entry.get(key)) for key in identity_keys):
+        return True
+    # 兼容 {"BPOM": "123"} 这类以证书名为键的对象。
+    return any(
+        _cert_field_meaningful(key) and _cert_field_meaningful(value)
+        for key, value in entry.items()
+        if str(key) not in _CERT_META_KEYS
+        and str(key) not in {"cert_type", "type", "name", "title"}
+    )
+
+
+def _cert_scalar_valid(entry: Any) -> bool:
+    text = _cert_entry_text(entry)
+    if not text or _CERT_PLACEHOLDER_RE.fullmatch(text):
+        return False
+    if _CERT_INVALID_TEXT_RE.search(text):
+        return False
+    return bool(re.search(r"[A-Za-z0-9\u4e00-\u9fff]", text))
+
+
+def _cert_entries(value: Any) -> list[Any]:
+    """把 string/list/dict 形式的 certifications 统一成条目列表。"""
+    if value is None or value is _MISSING:
+        return []
+    if isinstance(value, dict):
+        for key in ("items", "certifications", "records", "documents"):
+            inner = value.get(key)
+            if isinstance(inner, (list, tuple)):
+                return _cert_entries(inner)
+        return [value]
+    if isinstance(value, (list, tuple, set)):
+        entries: list[Any] = []
+        for item in value:
+            if isinstance(item, (list, tuple)):
+                entries.extend(_cert_entries(item))
+            else:
+                entries.append(item)
+        return entries
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        parts = [part.strip() for part in re.split(r"[\n;；、]+", text) if part.strip()]
+        return parts or [text]
+    return [value]
+
+
+def _cert_valid_evidence(value: Any, require_valid: bool) -> list[str]:
+    evidence: list[str] = []
+    for entry in _cert_entries(value):
+        text = _cert_entry_text(entry)
+        if not text:
+            continue
+        if require_valid:
+            valid = _cert_dict_valid(entry) if isinstance(entry, dict) else _cert_scalar_valid(entry)
+            if not valid:
+                continue
+        evidence.append(text)
+    return evidence
+
+
+def _cert_claim_tokens(text: str, pattern: str) -> list[str]:
+    if not pattern or not text:
+        return []
+    try:
+        matches = re.finditer(pattern, text, re.IGNORECASE)
+    except re.error:
+        return []
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for match in matches:
+        token = (match.group(0) or "").strip()
+        key = token.upper()
+        if token and key not in seen:
+            seen.add(key)
+            tokens.append(token)
+    return tokens
+
+
+def _compact_cert_text(text: Any) -> str:
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", _as_text(text).lower())
+
+
+def _cert_claim_supported(token: str, evidence_texts: list[str]) -> bool:
+    """判断一个认证/资质宣称是否有有效证书证据支持（别名兼容 BPOM/PIRT 等）。"""
+    key = token.strip().upper()
+    if key in _CERT_GENERIC_CLAIMS:
+        return bool(evidence_texts)
+    aliases = _CERT_CLAIM_ALIASES.get(key, (key.lower(),))
+    compact_evidence = [_compact_cert_text(text) for text in evidence_texts]
+    for alias in aliases:
+        needle = _compact_cert_text(alias)
+        if needle and any(needle in evidence for evidence in compact_evidence):
+            return True
+    return False
+
+
+def _required_cert_matches(evidence: str, token: str) -> bool:
+    """有效证书文本是否覆盖 required_by_category 指定的一个 token。"""
+    key = token.strip().lower()
+    patterns = _CERT_REQUIRED_ALIASES.get(key)
+    if patterns is None:
+        escaped = re.escape(key)
+        if re.fullmatch(r"[a-z0-9 ._/\-]+", key):
+            patterns = (rf"(?<![a-z0-9]){escaped}(?![a-z0-9])",)
+        else:
+            patterns = (escaped,)
+    for pattern in patterns:
+        try:
+            if re.search(pattern, evidence, re.IGNORECASE):
+                return True
+        except re.error:
+            continue
+    return False
 
 
 def _missing_detail(missing_ids: list[str]) -> tuple[str, list[str], dict[str, str], dict[str, str]]:
@@ -1219,16 +1493,35 @@ def _evaluate_rule(rule: dict[str, Any], ctx: _Context) -> tuple[str, str, str] 
 
     if kind == "required_certifications":
         category = _required_cert_category(rule, ctx)
+        require_valid = bool(condition.get("require_valid_document"))
+        evidence_texts = _cert_valid_evidence(ctx.value("certifications"), require_valid)
+        claim_pattern = str(condition.get("claim_pattern") or "")
+        claim_fields = str(condition.get("claim_fields") or "title,description,bullets")
+        claim_tokens = _cert_claim_tokens(ctx.text_of(claim_fields), claim_pattern)
+        unsupported_claims: list[str] = []
+        if claim_tokens and condition.get("require_evidence_for_claim", True):
+            unsupported_claims = [
+                token
+                for token in claim_tokens
+                if not _cert_claim_supported(token, evidence_texts)
+            ]
         if category is None:
-            # 普通服装（bra/women_panty/men_panty 等）不在受管制品类内，
-            # 证书不是上架必需项；资质宣称仍由 ABSOLUTE-002 等规则处理。
-            return passed()
-        cert_text = _as_text(ctx.value("certifications")).strip()
-        if not cert_text:
-            return hit()
+            # 普通服装（bra/women_panty/men_panty 等）不要求提交证书；
+            # 但如果标题/描述出现 BPOM/认证等宣称，仍必须有有效证据支持。
+            return hit() if unsupported_claims else passed()
         mapping = condition.get("required_by_category") or {}
-        required = [str(item).lower() for item in mapping.get(category) or []]
-        if required and not any(item in cert_text.lower() for item in required):
+        required = [str(item) for item in mapping.get(category) or []]
+        if required:
+            matched = any(
+                _required_cert_matches(evidence, token)
+                for evidence in evidence_texts
+                for token in required
+            )
+            if not matched:
+                return hit()
+        elif not evidence_texts:
+            return hit()
+        if unsupported_claims:
             return hit()
         return passed()
 
@@ -1335,6 +1628,10 @@ def _evaluate_with_policy(
     if str((rule.get("condition") or {}).get("type") or "") == "required_certifications" and (
         _required_cert_category(rule, ctx) is None
     ):
+        # 非受管制品类不要求证书；但若出现认证宣称却无有效证据，仍按 hit 输出。
+        result = _evaluate_rule(rule, ctx)
+        if result is not None and result[0] != "pass":
+            return result, [], ""
         return (
             (
                 "pass",

@@ -11,7 +11,7 @@
     "annotation_export": "apps/api/app/services/annotation.py::submitted_jsonl（GET /api/v1/annotations/export）",
     "data_dictionary": "docs/交付文档/数据管理说明.md",
     "models": "apps/api/app/models.py",
-    "platform_rules": "docs/平台规则/tiktok.rules.json（schema_version 1.1.0）",
+    "platform_rules": "docs/平台规则/tiktok.rules.json（schema_version 1.4.0）",
     "platform_region_contract": "docs/平台规则/TikTok-Shop-地区与数据源契约.md",
     "knowledge_seed": "apps/api/app/knowledge/seed_data.py",
     "roadmap": "docs/待做清单.md（P1 · 知识图谱）"

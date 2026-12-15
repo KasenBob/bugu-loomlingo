@@ -674,19 +674,22 @@ def _description(language: str, variant: str, product: Product) -> str:
 
 # 每个语言 6 个关键词：品类 + 花边 + 面料 + 风格 + 平台常用词，
 # 去重后不足时用兜底词补齐，保证平台要求的"关键词覆盖"不为空。
-def _keywords(language: str, garment_type: str = "bra") -> list[str]:
+def _keywords(
+    language: str, garment_type: str = "bra", product: Product | None = None
+) -> list[str]:
     """
     按语言给出搜索关键词列表。
 
-    参数：language —— 目标语言。
+    参数：language —— 目标语言；garment_type —— 品类；product —— 女裤需要读 waist_type
+          生成对应腰型关键词（中/低腰不能写高腰）。
     返回：list[str]。
-    回退：未知语言回落英文；不抛异常。
+    回退：未知语言回落英文；未知腰型回退“高腰”；不抛异常。
     流程：第3步 生成内容。
     """
     if garment_type == "men_panty":
         return _men_keywords(language)
     if garment_type == "women_panty":
-        return _women_keywords(language)
+        return _women_keywords(language, product)
     if language == "zh":
         return [
             "无痕文胸",
@@ -832,7 +835,7 @@ def _template_listing(
         "title": titles[variant],
         "bullets": _bullets(language, variant, product),
         "description": _description(language, variant, product),
-        "keywords": _keywords(language, garment_type),
+        "keywords": _keywords(language, garment_type, product),
         "size_chart": _size_chart(product),
         "fabric": (MEN_FABRIC if garment_type == "men_panty" else FABRIC)
         .get(raw_fabric, {})
@@ -874,12 +877,14 @@ def build_listing(
     variant: str,
     sources: list[dict[str, Any]] | None = None,
     rag: dict[str, Any] | None = None,
+    zh_content: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     生成内容总入口：有 DeepSeek 就先走模型，失败或未配置时回落模板。
 
     参数：product —— 商品；platform/language/variant —— 目标；
-          sources —— RAG 检索片段；rag —— 检索元信息。
+          sources —— RAG 检索片段；rag —— 检索元信息；
+          zh_content —— 同一平台/版本的中文原稿；非中文语言有值时作为翻译底稿。
     返回：dict，完整文案 + model/cost/latency/mock 标记与 fallback_reason。
     回退：未配置 key、模型报错、JSON 不合格都会回落 _template_listing，并把原因
           写进 fallback_reason 供前端提示；绝不把异常抛给路由层。
@@ -903,6 +908,7 @@ def build_listing(
             language,
             variant,
             sources=base.get("sources") or [],
+            zh_content=zh_content,
         )
         if _is_women(product) or _is_men(product):
             joined = " ".join(
@@ -969,29 +975,37 @@ def _women_titles(language: str, platform: str, product: Product) -> dict[str, s
     noun_zh = "丁字裤" if "丁字" in fit else "平角内裤" if "平角" in fit else "三角裤" if "三角" in fit else "内裤"
     noun_id = "Celana Dalam"
     noun_th = "กางเกงใน"
+    # 腰型必须跟随识别/确认的 waist_type：中腰、低腰款写成高腰是“看起来成功但事实错误”。
+    raw_waist = _value(product, "waist_type", "高腰")
+    waist_meta = WAIST_TYPE.get(raw_waist, WAIST_TYPE["高腰"])
+    waist_zh = raw_waist if raw_waist in WAIST_TYPE else "高腰"
+    waist_en = waist_meta["en"]
+    waist_en_title = waist_en.replace(" ", "-").title()
+    waist_id = waist_meta["id"].title()
+    waist_th = waist_meta["th"]
     if language == "zh":
         titles = {
-            "stable": f"高腰{noun_zh} — 不勒腰、无痕贴合、通勤一条够",
-            "social": f"这条{noun_zh}坐下也不勒 — 高腰显腿长，通勤约会都能穿",
-            "promo": f"最后一批：高腰{noun_zh} — 限时优惠，S–XL 少量库存",
+            "stable": f"{waist_zh}{noun_zh} — 不勒腰、无痕贴合、通勤一条够",
+            "social": f"这条{noun_zh}坐下也不勒 — {waist_zh}显腿长，通勤约会都能穿",
+            "promo": f"最后一批：{waist_zh}{noun_zh} — 限时优惠，S–XL 少量库存",
         }
     elif language == "id":
         titles = {
-            "stable": f"{noun_id} High Waist — Tidak Menekan, Nyaman, Siap Dipakai Harian",
-            "social": f"{noun_id} yang Tidak Terasa Ditekan Saat Duduk — High Waist, Nyaman Seharian",
-            "promo": f"Promo Terakhir: {noun_id} High Waist — Stok S–XL Terbatas",
+            "stable": f"{noun_id} {waist_id} — Tidak Menekan, Nyaman, Siap Dipakai Harian",
+            "social": f"{noun_id} yang Tidak Terasa Ditekan Saat Duduk — {waist_id}, Nyaman Seharian",
+            "promo": f"Promo Terakhir: {noun_id} {waist_id} — Stok S–XL Terbatas",
         }
     elif language == "th":
         titles = {
-            "stable": f"{noun_th}เอวสูง — ไม่รัด เนียนกระชับ ใส่ได้ทุกวัน",
-            "social": f"{noun_th}ที่ใส่แล้วไม่รัดเวลานั่ง — เอวสูง ใส่สบายทั้งวัน",
-            "promo": f"โอกาสสุดท้าย: {noun_th}เอวสูง — ลดพิเศษ จำนวนจำกัด",
+            "stable": f"{noun_th}{waist_th} — ไม่รัด เนียนกระชับ ใส่ได้ทุกวัน",
+            "social": f"{noun_th}ที่ใส่แล้วไม่รัดเวลานั่ง — {waist_th} ใส่สบายทั้งวัน",
+            "promo": f"โอกาสสุดท้าย: {noun_th}{waist_th} — ลดพิเศษ จำนวนจำกัด",
         }
     else:
         titles = {
-            "stable": f"High-Waist Women's {noun_en} — No Digging, Clean Lines, Everyday Comfort",
-            "social": f"The {noun_en} That Never Digs In When You Sit — High Waist, Flattering Fit",
-            "promo": f"Last Chance: High-Waist {noun_en} — Limited S–XL Stock",
+            "stable": f"{waist_en_title} Women's {noun_en} — No Digging, Clean Lines, Everyday Comfort",
+            "social": f"The {noun_en} That Never Digs In When You Sit — {waist_en.title()}, Flattering Fit",
+            "promo": f"Last Chance: {waist_en_title} {noun_en} — Limited S–XL Stock",
         }
     if platform in {"shopee", "lazada"}:
         suffix = {
@@ -1029,7 +1043,7 @@ def _women_bullets(language: str, variant: str, product: Product) -> list[str]:
             f"{style_t}场景，一条搭衬衫、针织、T 恤都行。",
         ]
         if variant == "social":
-            base[0] = "终于找到一条坐下不勒肚子的女裤，高腰还把腿拉长了。"
+            base[0] = f"终于找到一条坐下不勒肚子的女裤，{waist_t}还把腿拉长了。"
             base[1] = f"{fabric}垂感很好，通勤穿一天也不塌。"
         elif variant == "promo":
             base[0] = "本周限时优惠，S–XL 少量库存，先看尺码表再下单。"
@@ -1042,7 +1056,7 @@ def _women_bullets(language: str, variant: str, product: Product) -> list[str]:
             f"Cocok untuk gaya {style_t}; mudah dipadukan dengan kemeja, knit, atau kaos.",
         ]
         if variant == "social":
-            base[0] = "Akhirnya celana yang tidak menekan perut saat duduk — high waist bikin kaki lebih panjang."
+            base[0] = f"Akhirnya celana yang tidak menekan perut saat duduk — {waist_t} bikin kaki lebih panjang."
             base[1] = f"Bahan {fabric} jatuh indah, tetap rapi seharian di kantor."
         elif variant == "promo":
             base[0] = "Promo minggu ini, stok S–XL terbatas. Cek size chart sebelum checkout."
@@ -1055,7 +1069,7 @@ def _women_bullets(language: str, variant: str, product: Product) -> list[str]:
             f"ใส่ได้ทั้ง{style_t} จับคู่เสื้อเชิ้ต นิตแวร์ หรือเสื้อยืดก็ได้",
         ]
         if variant == "social":
-            base[0] = "ในที่สุดก็เจอกางเกงที่ไม่รัดพุงเวลานั่ง — เอวสูงช่วยให้ขาดูยาว"
+            base[0] = f"ในที่สุดก็เจอกางเกงที่ไม่รัดพุงเวลานั่ง — {waist_t}ช่วยให้ขาดูยาว"
             base[1] = f"ผ้า{fabric}ทิ้งตัวสวย ใส่ทำงานทั้งวันก็ยังเรียบ"
         elif variant == "promo":
             base[0] = "โปรสัปดาห์นี้ จำนวนจำกัด S–XL เช็กตารางไซซ์ก่อนสั่ง"
@@ -1067,7 +1081,7 @@ def _women_bullets(language: str, variant: str, product: Product) -> list[str]:
         f"Easy to style for {style_t}: pair with shirts, knits, or tees.",
     ]
     if variant == "social":
-        base[0] = "Finally, a panty that does not dig into your stomach when you sit — the high waist gives a flattering fit."
+        base[0] = f"Finally, a panty that does not dig into your stomach when you sit — the {waist_t} gives a flattering fit."
         base[1] = f"The {fabric} drapes beautifully and still looks polished after a full day at the office."
     elif variant == "promo":
         base[0] = "Limited promo this week — S–XL stock is going fast. Check the size chart before checkout."
@@ -1076,7 +1090,12 @@ def _women_bullets(language: str, variant: str, product: Product) -> list[str]:
 
 def _women_description(language: str, variant: str, product: Product) -> str:
     """女裤描述：结构固定为 腰型/版型/面料/工艺/内裆/卖点/SKU。"""
-    waist = WAIST_TYPE.get(_value(product, "waist_type", "高腰"), {}).get(language, "高腰")
+    raw_waist = _value(product, "waist_type", "高腰")
+    waist_meta = WAIST_TYPE.get(raw_waist, WAIST_TYPE["高腰"])
+    # zh 在 WAIST_TYPE 里没有对应键，直接用识别出的中文腰型，避免回落成“高腰”。
+    waist = (
+        raw_waist if raw_waist in WAIST_TYPE else "高腰"
+    ) if language == "zh" else waist_meta.get(language, raw_waist)
     fit = FIT.get(_value(product, "fit", "直筒"), {}).get(language, "直筒")
     raw_fabric = _value(product, "fabric", "西装面料")
     fabric = FABRIC.get(raw_fabric, {}).get(language, raw_fabric)
@@ -1134,13 +1153,16 @@ def _women_description(language: str, variant: str, product: Product) -> str:
     return body
 
 
-def _women_keywords(language: str) -> list[str]:
-    """女裤关键词：品类/腰型/版型/场景，不出现 bra/cup/strap。"""
+def _women_keywords(language: str, product: Product | None = None) -> list[str]:
+    """女裤关键词：品类/腰型/版型/场景，不出现 bra/cup/strap；腰型取 product.waist_type。"""
+    raw_waist = _value(product, "waist_type", "高腰") if product is not None else "高腰"
+    waist_meta = WAIST_TYPE.get(raw_waist, WAIST_TYPE["高腰"])
+    waist_zh = raw_waist if raw_waist in WAIST_TYPE else "高腰"
     if language == "zh":
-        return ["高腰内裤", "无痕内裤", "通勤内裤", "舒适内裤", "透气内裤", "百搭内裤"]
+        return [f"{waist_zh}内裤", "无痕内裤", "通勤内裤", "舒适内裤", "透气内裤", "百搭内裤"]
     if language == "id":
         return [
-            "celana wanita high waist",
+            f"celana wanita {waist_meta['id']}",
             "celana straight leg",
             "celana kerja wanita",
             "celana jatuh indah",
@@ -1149,7 +1171,7 @@ def _women_keywords(language: str) -> list[str]:
         ]
     if language == "th":
         return [
-            "กางเกงสตรีเอวสูง",
+            f"กางเกงสตรี{waist_meta['th']}",
             "กางเกงทรงตรง",
             "กางเกงทำงานสตรี",
             "กางเกงทรงทิ้งตัว",
@@ -1157,7 +1179,7 @@ def _women_keywords(language: str) -> list[str]:
             "กางเกงใส่ได้ทุกวัน",
         ]
     return [
-        "high waist panty",
+        f"{waist_meta['en']} panty",
         "seamless brief",
         "women's underwear",
         "breathable panty",

@@ -134,6 +134,40 @@ def test_women_listing_uses_pants_terms_and_waist_hip_size_chart() -> None:
     assert "trousers" not in joined.lower()
 
 
+@pytest.mark.parametrize(
+    ("waist", "expected"),
+    [
+        ("中腰", {"zh": "中腰", "en": "mid waist", "id": "pinggang sedang", "th": "เอวกลาง"}),
+        ("低腰", {"zh": "低腰", "en": "low waist", "id": "pinggang rendah", "th": "เอวต่ำ"}),
+    ],
+)
+def test_women_template_waist_follows_waist_type(waist: str, expected: dict) -> None:
+    """P1：中腰/低腰款模板不得再写死高腰（标题/描述/卖点/关键词四种语言一致）。"""
+    product = _women_product()
+    product.attributes["items"]["waist_type"]["value"] = waist
+    for language in ("zh", "en", "id", "th"):
+        for variant in ("stable", "social", "promo"):
+            listing = build_listing(product, "tiktok", language, variant)
+            blob = " ".join(
+                [
+                    listing["title"],
+                    listing["description"],
+                    *listing["bullets"],
+                    *listing["keywords"],
+                ]
+            )
+            assert expected[language].lower() in blob.lower()
+            if language == "zh":
+                assert "高腰" not in blob
+            elif language == "en":
+                assert "high-waist" not in blob.lower()
+                assert "high waist" not in blob.lower()
+            elif language == "th":
+                assert "เอวสูง" not in blob
+            else:
+                assert "pinggang tinggi" not in blob.lower()
+
+
 def test_women_titles_avoid_pants_terms_and_other_is_neutral() -> None:
     """P2：英文标题不得写 Pants/Trousers；Other 不进标题/卖点/描述。
 

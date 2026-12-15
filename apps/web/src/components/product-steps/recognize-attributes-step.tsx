@@ -548,6 +548,10 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
   const [loading, setLoading] = useState(true);
   const [recognizing, setRecognizing] = useState(false);
   const [recognizeProgress, setRecognizeProgress] = useState(0);
+  // loadError 只描述“首次拉取产品失败”（此时没有 product，只能显示错误页）；
+  // error 专用于“已有 product 之后的识别/操作失败”，两者不能共用一个状态，
+  // 否则识别失败会被当成整页加载失败，把属性编辑区和重试入口一起替换掉（F-04）。
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attributeError, setAttributeError] = useState<string | null>(null);
   const [sizeChartError, setSizeChartError] = useState<string | null>(null);
@@ -564,11 +568,14 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     // cancelled 标志避免快速切换产品时旧请求覆盖新数据。
     getProduct(id)
       .then((data) => {
-        if (!cancelled) setProduct(data);
+        if (!cancelled) {
+          setProduct(data);
+          setLoadError(null);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "加载失败");
+          setLoadError(err instanceof Error ? err.message : "加载失败");
         }
       })
       .finally(() => {
@@ -673,7 +680,8 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
   }
 
   // 同步识别：设置进度、调用接口、用返回值替换 product，并让父页面刷新流程。
-  // 识别失败只影响本组件错误条，不会把用户踢出页面。
+  // 识别失败只写入 error 并在属性编辑区上方显示错误条 + “重试识别”按钮，
+  // 不会把用户踢出页面（loadError 与 error 已分离）。
   async function onRecognize() {
     if (!product || recognizing) return;
     try {
@@ -703,11 +711,13 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
     );
   }
 
-  if (error || !product) {
+  if (!product) {
     return (
       <div className="text-[#1f2a2a]">
         <div className="mx-auto max-w-6xl px-6 py-16">
-          <p className="text-sm text-[#9a6512]">{error ?? "没有找到这件样衣。"}</p>
+          <p className="text-sm text-[#9a6512]">
+            {loadError ?? "没有找到这件样衣。"}
+          </p>
           <Link
             className="mt-4 inline-block text-sm font-semibold text-[#0f6b5c]"
             href="/start"
@@ -765,9 +775,17 @@ const ProductView = forwardRef<RecognizeAttributesHandle, StepProps>(
         />
 
         {error ? (
-          <p className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
-            {error}
-          </p>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-xs text-[#9a6512]">
+            <span>{error}</span>
+            <button
+              className="rounded-md border border-[#e5c48c] bg-white px-2.5 py-1 text-[11px] font-medium text-[#9a6512] hover:border-[#c8912f] disabled:opacity-60"
+              disabled={recognizing}
+              onClick={onRecognize}
+              type="button"
+            >
+              {recognizing ? "识别中…" : "重试识别"}
+            </button>
+          </div>
         ) : null}
 
         {attributeError ? (

@@ -25,6 +25,8 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
+import { ProductAccessNotice } from "@/components/product-access-notice";
+import { useAuth } from "@/components/auth-provider";
 import { ProductStepBar } from "@/components/product-step-bar";
 import { SiteHeader } from "@/components/site-header";
 import ComplianceStep from "@/components/product-steps/compliance-step";
@@ -44,6 +46,7 @@ import {
   type Product,
   type ProductWorkflow,
 } from "@/lib/api";
+import { canUseProductWizard } from "@/lib/product-access";
 import {
   getSelectedGenerationId,
   setSelectedGenerationId as saveSelectedGenerationId,
@@ -64,6 +67,10 @@ function ProductWizard() {
   const id = params.id;
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user, loading: authLoading } = useAuth();
+  // 六步向导的角色白名单：admin/labeler/user（与后端内容编辑角色一致）；
+  // reviewer 只做标注复核/评测，直接展示说明而不发起任何业务请求。
+  const canUseWizard = canUseProductWizard(user?.role);
 
   const [product, setProduct] = useState<Product | null>(null);
   const [workflow, setWorkflow] = useState<ProductWorkflow | null>(null);
@@ -106,6 +113,9 @@ function ProductWizard() {
   // 而 refresh 被底部“重新加载”和步骤回调复用，失败时走 banner 而不是整页错误。
   // 依赖只有 id：切换样衣时重新拉全部数据。
   useEffect(() => {
+    // 登录态未恢复或角色不允许时，不预拉 product/workflow/generations：
+    // 旧实现挂载即 Promise.all，未登录直达或 reviewer 也能拿到业务读数据（F-02）。
+    if (authLoading || !user || !canUseWizard) return;
     let active = true;
     Promise.all([getProduct(id), getProductWorkflow(id), listGenerations(id)])
       .then(([nextProduct, nextWorkflow, nextGenerations]) => {
@@ -129,7 +139,7 @@ function ProductWizard() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, authLoading, user, canUseWizard]);
 
   const handleRefresh = useCallback(() => {
     refresh().catch((err: unknown) => {
@@ -221,6 +231,36 @@ function ProductWizard() {
     },
     [id, refresh, router],
   );
+
+  // 先做会话/角色门禁，再渲染业务 loading：三个状态互斥，避免登录页闪现或
+  // 未授权用户停在不结束的“正在加载样衣流程…”。
+  if (authLoading) {
+    return <WizardFallback />;
+  }
+
+  if (!user) {
+    const query = searchParams.toString();
+    const nextPath = `/products/${id}${query ? `?${query}` : ""}`;
+    return (
+      <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <ProductAccessNotice
+          message="请先登录后继续样衣流程。"
+          mode="login"
+          nextPath={nextPath}
+        />
+      </div>
+    );
+  }
+
+  if (!canUseWizard) {
+    return (
+      <div className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <ProductAccessNotice mode="reviewer" nextPath={`/products/${id}`} />
+      </div>
+    );
+  }
 
   if (loading) {
     return (

@@ -17,6 +17,7 @@ not just the service functions.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import zipfile
@@ -28,14 +29,23 @@ from uuid import uuid4
 import pytest
 from PIL import Image
 
+from app import routes
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import Annotation, Generation, Product, ProductImage
+from app.models import (
+    Annotation,
+    ComplianceManualReview,
+    Generation,
+    Product,
+    ProductImage,
+)
+from app.services import recognition
 from app.services.image_edit import (
     MODEL_SHOTS,
     MODEL_SHOTS_LOWER,
     ModelShotResult,
 )
+from app.services.recognition import _mock_result
 
 
 def _png(size: tuple[int, int] = (8, 8), color: str = "white") -> bytes:
@@ -100,7 +110,27 @@ def _create_women_panty(client, title: str = "低腰蕾丝女裤") -> str:
         },
     )
     assert response.status_code == 201, response.text
-    return response.json()["id"]
+    product_id = response.json()["id"]
+    # t115：AI 模特/多图编辑入口统一要求当前文案已确认且合规 100；
+    # 这里给纯模特测试补一版已确认的 shopee 文案（不触发 TikTok 平台规则）。
+    with SessionLocal() as db:
+        generation = Generation(
+            id=str(uuid4()),
+            product_id=product_id,
+            platform="shopee",
+            language="en",
+            variant="stable",
+            content={"title": title},
+            compliance_score=100,
+            content_confirmed_at=datetime.now(UTC),
+        )
+        db.add(generation)
+        db.flush()
+        product = db.get(Product, product_id)
+        assert product is not None
+        product.active_generation_id = generation.id
+        db.commit()
+    return product_id
 
 
 def _model_results(
@@ -2610,16 +2640,7 @@ def test_model_image_supports_women_panty_lower_body(
     client, auth, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client.headers.update(auth["admin"])
-    created = client.post(
-        "/api/v1/products",
-        json={
-            "sku": f"WP-{uuid4().hex[:8]}",
-            "title": "高腰直筒女裤",
-            "garment_type": "women_panty",
-        },
-    )
-    assert created.status_code == 201, created.text
-    product_id = created.json()["id"]
+    product_id = _create_women_panty(client, title="高腰直筒女裤")
     _add_upload_image(product_id, _png(color="white"))
     seen: dict[str, object] = {}
 
@@ -3240,3 +3261,288 @@ def test_manual_review_revoke_reject_non_tiktok_unchanged(client, auth) -> None:
         f"/api/v1/generations/{generation_id}/manual-reviews/TIKTOK-IMAGE-005/reject"
     )
     assert rejected.status_code == 409, rejected.text
+
+
+# ==================== t113 P0-1：上传规范化图 → 识别路径 / fail-closed ====================
+
+
+def _upload_normalized_product(client, color=(16, 32, 64)) -> dict:
+    """上传一张纯色图并创建商品，返回商品 JSON；image_url 指向 /media/normalized/。"""
+    upload = client.post(
+        "/api/v1/uploads",
+        files={"file": ("normalized.png", _png((32, 32), color), "image/png")},
+    )
+    assert upload.status_code == 200, upload.text
+    assert upload.json()["url"].startswith("/media/normalized/")
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"NRM-{uuid4().hex[:8]}",
+            "title": "识别路径测试",
+            "image_url": upload.json()["url"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _qwen_test_settings():
+    """用真实 storage_dir、但强制 qwen 模式，避免测试真连外网。"""
+    base = get_settings()
+    return type(
+        "QwenSettings",
+        (),
+        {
+            "vision_mode": "qwen",
+            "dashscope_api_key": "test-key",
+            "qwen_vl_base_url": "https://example.invalid",
+            "qwen_vl_model": "qwen3-vl-plus",
+            "vision_timeout_seconds": 2,
+            "storage_dir": base.storage_dir,
+        },
+    )()
+
+
+def test_upload_normalized_image_then_recognize_reads_normalized_pixels(
+    client, auth, monkeypatch
+) -> None:
+    """P0-1：识别必须读到 /media/normalized/<uuid>.jpg 的像素，而不是回退 mock。"""
+    client.headers.update(auth["admin"])
+    product = _upload_normalized_product(client)
+
+    captured: dict[str, str] = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {"items": _mock_result("/")["items"]}, ensure_ascii=False
+                            )
+                        }
+                    }
+                ]
+            }
+
+    def fake_post(url, headers, json, timeout):
+        captured["data_url"] = json["messages"][1]["content"][0]["image_url"]["url"]
+        return Response()
+
+    monkeypatch.setattr(recognition, "get_settings", lambda: _qwen_test_settings())
+    monkeypatch.setattr(recognition.httpx, "post", fake_post)
+    monkeypatch.setattr(routes, "run_auto_evidence_for_product", lambda *a, **k: None)
+
+    response = client.post(f"/api/v1/products/{product['id']}/recognize")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "recognized"
+    assert body["attributes"]["mock"] is False
+
+    data_url = captured["data_url"]
+    assert data_url.startswith("data:image/jpeg;base64,")
+    decoded = Image.open(
+        BytesIO(base64.b64decode(data_url.split(",", 1)[1]))
+    ).convert("RGB")
+    pixel = decoded.getpixel((decoded.width // 2, decoded.height // 2))
+    assert all(abs(pixel[i] - expected) <= 16 for i, expected in enumerate((16, 32, 64)))
+
+
+def test_recognize_qwen_failure_returns_502_and_keeps_status(client, auth, monkeypatch) -> None:
+    """P0-1：qwen 模式失败必须 502，不写 attributes、不把 draft 改成 recognized。"""
+    client.headers.update(auth["admin"])
+    product = _upload_normalized_product(client)
+
+    monkeypatch.setattr(recognition, "get_settings", lambda: _qwen_test_settings())
+
+    def fail_post(*args, **kwargs):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(recognition.httpx, "post", fail_post)
+    monkeypatch.setattr(routes, "run_auto_evidence_for_product", lambda *a, **k: None)
+
+    response = client.post(f"/api/v1/products/{product['id']}/recognize")
+    assert response.status_code == 502, response.text
+    assert "识别失败" in response.json()["detail"]
+
+    with SessionLocal() as db:
+        stored = db.get(Product, product["id"])
+        assert stored is not None
+        assert stored.status == "draft"
+        assert stored.attributes == {}
+
+
+def test_mock_recognition_cannot_be_confirmed_without_demo_switch(
+    client, auth, monkeypatch
+) -> None:
+    """mock 结果默认不可确认；只有显式 ALLOW_MOCK_CONFIRM 演示开关才放行。"""
+    client.headers.update(auth["admin"])
+    product = _upload_normalized_product(client)
+    monkeypatch.setattr(routes, "run_auto_evidence_for_product", lambda *a, **k: None)
+
+    recognized = client.post(f"/api/v1/products/{product['id']}/recognize")
+    assert recognized.status_code == 200, recognized.text
+    assert recognized.json()["attributes"]["mock"] is True
+
+    monkeypatch.setattr(
+        routes, "settings", routes.settings.model_copy(update={"allow_mock_confirm": False})
+    )
+    blocked = client.post(f"/api/v1/products/{product['id']}/confirm")
+    assert blocked.status_code == 409, blocked.text
+    assert "演示识别" in blocked.json()["detail"]
+
+    monkeypatch.setattr(
+        routes, "settings", routes.settings.model_copy(update={"allow_mock_confirm": True})
+    )
+    for key in recognized.json()["attributes"]["items"]:
+        patched = client.patch(
+            f"/api/v1/products/{product['id']}/attributes",
+            json={"key": key, "confirm": True},
+        )
+        assert patched.status_code == 200, patched.text
+    allowed = client.post(f"/api/v1/products/{product['id']}/confirm")
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["status"] == "confirmed"
+
+
+# ==================== t115：合规一致性 / 统一就绪闸门 ====================
+def test_content_edit_invalidates_compliance_and_manual_reviews(
+    client, auth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """改稿后旧分/旧 checks/旧人工确认全部失效；recheck=false 仍要重算。"""
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    with SessionLocal() as db:
+        db.add(
+            ComplianceManualReview(
+                id=str(uuid4()),
+                generation_id=generation_id,
+                rule_id="TIKTOK-ORIGIN-003",
+                fields=["product.origin_country"],
+                confirmed_by="Admin",
+                status="confirmed",
+                confirmed_at=datetime.now(UTC),
+            )
+        )
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        old_content = dict(generation.content)
+        db.commit()
+
+    def fake_assess(generation: Generation) -> dict:
+        return {
+            "generation_id": generation.id,
+            "score": 80,
+            "export_allowed": False,
+            "checks": [{"rule_id": "X", "level": "high", "message": "changed"}],
+        }
+
+    monkeypatch.setattr(routes, "assess_compliance", fake_assess)
+    response = client.patch(
+        f"/api/v1/generations/{generation_id}/content?recheck=false",
+        json={"content": {"title": "Changed title"}},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["content"]["title"] == "Changed title"
+    assert body["content_confirmed_at"] is None
+    assert body["compliance_score"] == 80
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        assert generation.compliance_checks == [
+            {"rule_id": "X", "level": "high", "message": "changed"}
+        ]
+        review = db.query(ComplianceManualReview).filter_by(
+            generation_id=generation_id
+        ).one()
+        assert review.status == "revoked"
+        assert review.revoked_by == "system:content-changed"
+        assert review.revoked_at is not None
+    # 旧确认失效后导出必须 409，且不再沿用旧 100 分。
+    blocked = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert blocked.status_code == 409, blocked.text
+    assert old_content != body["content"]
+
+
+def test_product_fact_change_stales_generation_and_blocks_export(
+    client, auth
+) -> None:
+    """改属性/尺码后旧文案 stale：导出与确认都 409，不允许旧文案配新尺码。"""
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id)
+
+    changed = client.patch(
+        f"/api/v1/products/{product_id}/attributes",
+        json={"key": "category", "value": "蕾丝文胸"},
+    )
+    assert changed.status_code == 200, changed.text
+
+    exported = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert exported.status_code == 409, exported.text
+    assert "失效" in exported.json()["detail"] or "stale" in exported.json()["detail"]
+
+    confirmed = client.post(f"/api/v1/generations/{generation_id}/confirm")
+    assert confirmed.status_code == 409, confirmed.text
+    assert "失效" in confirmed.json()["detail"] or "stale" in confirmed.json()["detail"]
+
+    # 尺码表也是商品事实：重新生成/确认前一样不能导出旧套图。
+    product_id2, generation_id2 = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id2)
+    resized = client.patch(
+        f"/api/v1/products/{product_id2}/size-chart",
+        json={
+            "rows": [
+                {"size": "M", "underbust": "73-77", "bust": "83-87"},
+            ]
+        },
+    )
+    assert resized.status_code == 200, resized.text
+    image_export = client.get(f"/api/v1/products/{product_id2}/images/export")
+    assert image_export.status_code == 409, image_export.text
+    assert "失效" in image_export.json()["detail"] or "stale" in image_export.json()["detail"]
+
+
+def test_confirm_generation_requires_compliance_100(client, auth) -> None:
+    """确认是最终签字，不能绕过第 4 步：96 分/未检查都 409。"""
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=96
+    )
+    response = client.post(f"/api/v1/generations/{generation_id}/confirm")
+    assert response.status_code == 409, response.text
+    assert "合规" in response.json()["detail"]
+
+
+def test_model_image_gate_blocks_failed_compliance_checks(
+    client, auth
+) -> None:
+    """模特图与套图/导出共用闸门：checks 有 warn 时 100 分也不能放行。"""
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.compliance_checks = [
+            {"rule_id": "TEST-RULE", "level": "warn", "message": "未通过"}
+        ]
+        db.commit()
+
+    response = client.post(
+        f"/api/v1/products/{product_id}/model-image/generate", json={}
+    )
+    assert response.status_code == 409, response.text
+    assert "合规" in response.json()["detail"]

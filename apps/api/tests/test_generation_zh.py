@@ -192,3 +192,106 @@ def test_unconfirmed_old_zh_is_replaced(client, auth) -> None:
     assert second_old not in ids
     assert len(rows) == 1
     assert rows[0].content_confirmed_at is None
+
+
+# 保护“外文引用中文原稿”：中文原稿生成结果要作为 zh_content 传给外文 build_listing，
+# 否则提示词里的中文基准就是空的，术语/卖点无法同源。
+def test_foreign_generation_passes_zh_content_to_build_listing(
+    client, auth, monkeypatch
+) -> None:
+    from app import routes
+
+    seen: list[tuple[str, dict | None]] = []
+    real_build = routes.build_listing
+
+    def spy(product, platform, language, variant, **kwargs):
+        seen.append((language, kwargs.get("zh_content")))
+        return real_build(product, platform, language, variant, **kwargs)
+
+    monkeypatch.setattr(routes, "build_listing", spy)
+    product_id = _seed_product()
+    response = client.post(
+        f"/api/v1/products/{product_id}/generate",
+        json={"platform": "tiktok", "language": "en", "variant": "stable"},
+        headers=auth["admin"],
+    )
+    assert response.status_code == 201, response.text
+    zh_row = _zh_rows(product_id, "tiktok")[0]
+    en_call = next(item for item in seen if item[0] == "en")
+    assert isinstance(en_call[1], dict)
+    assert en_call[1].get("title") == zh_row.content.get("title")
+
+
+# 保护中文原稿复用：同一商品事实下已有非降级中文稿时，重复生成外语不再重跑中文，
+# 省掉一次 LLM 调用；force=True 才强制重建。
+def test_repeated_foreign_generation_reuses_fresh_zh(client, auth, monkeypatch) -> None:
+    from app import routes
+
+    calls = {"zh": 0, "en": 0}
+    real_build = routes.build_listing
+
+    def spy(product, platform, language, variant, **kwargs):
+        content = real_build(product, platform, language, variant, **kwargs)
+        if language == "zh":
+            # 模拟真实 LLM 成功（template 模式的内容 mock=True 本应不复用）。
+            content["mock"] = False
+            calls["zh"] += 1
+        elif language == "en":
+            calls["en"] += 1
+        return content
+
+    monkeypatch.setattr(routes, "build_listing", spy)
+    product_id = _seed_product()
+    payload = {"platform": "tiktok", "language": "en", "variant": "stable"}
+    for _ in range(2):
+        response = client.post(
+            f"/api/v1/products/{product_id}/generate",
+            json=payload,
+            headers=auth["admin"],
+        )
+        assert response.status_code == 201, response.text
+    assert calls == {"zh": 1, "en": 2}
+    assert len(_zh_rows(product_id, "tiktok")) == 1
+
+
+# 保护 mock 属性兜底：演示识别属性在 ALLOW_MOCK_CONFIRM=false 时，生成入口 409；
+# 演示模式显式开启开关后放行，避免把 mock 数据当成真实商品生成/导出。
+def test_mock_attributes_block_generation_unless_explicitly_allowed(
+    client, auth, monkeypatch
+) -> None:
+    import app.services.workflow as workflow
+
+    with SessionLocal() as db:
+        attributes = _attributes()
+        attributes["mock"] = True
+        product = Product(
+            id=str(uuid4()),
+            sku=f"MOCK-{uuid4().hex[:8]}",
+            title="演示识别样衣",
+            status="confirmed",
+            attributes=attributes,
+        )
+        db.add(product)
+        db.commit()
+        product_id = product.id
+
+    monkeypatch.setattr(
+        workflow, "get_settings", lambda: type("S", (), {"allow_mock_confirm": False})()
+    )
+    blocked = client.post(
+        f"/api/v1/products/{product_id}/generate",
+        json={"platform": "tiktok", "language": "en", "variant": "stable"},
+        headers=auth["admin"],
+    )
+    assert blocked.status_code == 409
+    assert "mock" in blocked.json()["detail"]
+
+    monkeypatch.setattr(
+        workflow, "get_settings", lambda: type("S", (), {"allow_mock_confirm": True})()
+    )
+    allowed = client.post(
+        f"/api/v1/products/{product_id}/generate",
+        json={"platform": "tiktok", "language": "en", "variant": "stable"},
+        headers=auth["admin"],
+    )
+    assert allowed.status_code == 201, allowed.text

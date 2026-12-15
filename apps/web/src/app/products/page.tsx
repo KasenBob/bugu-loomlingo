@@ -17,6 +17,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
+import { ProductAccessNotice } from "@/components/product-access-notice";
 import { useAuth } from "@/components/auth-provider";
 import { SiteHeader } from "@/components/site-header";
 import {
@@ -26,6 +27,7 @@ import {
   marketRegionLabel,
   type Product,
 } from "@/lib/api";
+import { canUseProductWizard } from "@/lib/product-access";
 
 type Filter = "all" | "draft" | "recognized" | "confirmed" | "annotated";
 
@@ -61,11 +63,11 @@ function formatDate(value: string) {
  */
 export default function ProductsPage() {
   const { user, loading: authLoading } = useAuth();
-  // 新建权限白名单：admin / labeler / user。
-  // 旧写法 `user?.role !== "reviewer"` 在 user=null 时也会得到 true，
-  // 导致未登录访客看到“新建样衣”（t65 P1-1）。
-  const canCreate =
-    user?.role === "admin" || user?.role === "labeler" || user?.role === "user";
+  // 商品列表/向导的角色准入与新建权限共用白名单：admin / labeler / user。
+  // 未登录（null）与 reviewer 都为 false；旧写法 `user?.role !== "reviewer"`
+  // 会把 null 当成允许，导致未登录访客看到入口（t65 P1-1）。
+  const canUseWizard = canUseProductWizard(user?.role);
+  const canCreate = canUseWizard;
   const [products, setProducts] = useState<Product[] | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -73,11 +75,10 @@ export default function ProductsPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    // 登录态还在恢复时不要发请求；未登录直接收敛为空列表，
-    // 避免把内部样衣数据拉给访客或触发无意义的 401。
-    // 未登录直接返回：下面有专门的登录提示分支负责渲染，
+    // 登录态还在恢复时不要发请求；未登录或角色不允许（reviewer）都直接返回，
+    // 避免把内部样衣数据拉给访客/复核员，或触发无意义的 401。
     // 不要在这里同步 setState（会触发 react-hooks/set-state-in-effect）。
-    if (authLoading || !user) return;
+    if (authLoading || !user || !canUseWizard) return;
     // reloadKey 是“手动重试”的触发器：点击重试时只 +1，effect 依赖变化后重新请求。
     // 这比在点击回调里直接发请求更好测，也避免请求逻辑散落两处。
     // active 防止登出/切换账号后，旧请求的响应覆盖新状态。
@@ -96,7 +97,7 @@ export default function ProductsPage() {
     return () => {
       active = false;
     };
-  }, [reloadKey, authLoading, user]);
+  }, [reloadKey, authLoading, user, canUseWizard]);
 
   // 列表展示 = 排序 + 状态筛选 + 关键字（标题/款号，忽略大小写）。
   // 全部在客户端完成：数据量小、交互即时；数据量大时应改为后端分页/搜索。
@@ -146,28 +147,21 @@ export default function ProductsPage() {
     return (
       <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
         <SiteHeader />
-        <section className="mx-auto max-w-7xl px-5 py-16">
-          <div className="mx-auto max-w-md rounded-xl border border-[#e1e9e6] bg-white px-6 py-12 text-center">
-            <h1 className="text-xl font-semibold tracking-tight">样衣任务</h1>
-            <p className="mt-2 text-sm text-[#5b6b6b]">
-              请先登录后查看样衣任务列表。
-            </p>
-            <div className="mt-6 flex justify-center gap-3">
-              <Link
-                className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-                href="/login?next=%2Fproducts"
-              >
-                登录
-              </Link>
-              <Link
-                className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-sm font-medium text-[#0f6b5c] hover:border-[#0f6b5c]"
-                href="/register"
-              >
-                注册
-              </Link>
-            </div>
-          </div>
-        </section>
+        <ProductAccessNotice
+          message="请先登录后查看样衣任务列表。"
+          mode="login"
+          nextPath="/products"
+        />
+      </main>
+    );
+  }
+
+  // 复核员只做标注复核/评测，不进入样衣列表与向导；与六步页面保持同一守卫。
+  if (!canUseWizard) {
+    return (
+      <main className="min-h-screen bg-[#f4f7f6] text-[#1f2a2a]">
+        <SiteHeader />
+        <ProductAccessNotice mode="reviewer" nextPath="/products" />
       </main>
     );
   }

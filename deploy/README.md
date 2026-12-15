@@ -343,6 +343,7 @@ journalctl -u bugu-web -n 50 --no-pager
 
 ```bash
 APP_ENV=production
+AUTH_SECRET_KEY=<至少 32 字节随机串，不能使用开发占位值>
 DATABASE_URL=postgresql+psycopg://bugu:CHANGE_ME@127.0.0.1:5432/bugu
 STORAGE_DIR=/opt/bugu/shared/data/uploads
 DASHSCOPE_API_KEY=sk-xxx
@@ -362,6 +363,7 @@ chmod 600 /opt/bugu/shared/.env
 
 > `NEXT_PUBLIC_*` 会在构建时写死，里面不能放密钥。所有 AI Key 只给 FastAPI 用。
 > `ADMIN_USERNAME` / `ADMIN_PASSWORD` 只在空库首次初始化时创建管理员；已有库改这里不会改密码。
+> `APP_ENV=production` 时，若 `AUTH_SECRET_KEY` 是开发占位值或 `ADMIN_PASSWORD=admin12345`，后端启动会直接失败（fail-closed）；请用随机密钥和强密码。
 > `pull-release.sh` 会用这两个值做真实登录验收，缺失会直接失败（不会带着空库上线）。
 
 ---

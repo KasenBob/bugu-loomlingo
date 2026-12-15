@@ -50,6 +50,7 @@ os.environ["AUTH_SECRET_KEY"] = "test-secret-key-for-api-integration-tests"
 os.environ["STORAGE_DIR"] = str(_STORAGE_DIR)
 os.environ["CONTENT_MODE"] = "template"
 os.environ["VISION_MODE"] = "mock"
+os.environ["ALLOW_MOCK_CONFIRM"] = "true"
 os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["DASHSCOPE_API_KEY"] = ""
 os.environ["REDIS_URL"] = "redis://127.0.0.1:6379/15"

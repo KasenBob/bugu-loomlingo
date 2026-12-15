@@ -418,6 +418,12 @@ def test_men_panty_six_step_api_chain(client, auth, monkeypatch) -> None:
     assert sized.json()["attributes"]["size_chart"] == [
         {"size": "M", "waist": "76–80", "hip": "94–98"}
     ]
+    # t115：确认文案前先过 100 分合规，男裤也要写真实纤维成分。
+    fabric = client.patch(
+        f"/api/v1/products/{product_id}/attributes",
+        json={"key": "fabric", "value": "92% Polyester / 8% Spandex"},
+    )
+    assert fabric.status_code == 200, fabric.text
 
     confirmed = client.post(f"/api/v1/products/{product_id}/confirm")
     assert confirmed.status_code == 200, confirmed.text
@@ -435,6 +441,11 @@ def test_men_panty_six_step_api_chain(client, auth, monkeypatch) -> None:
     assert "men's boxer briefs" in content["title"].lower()
     assert not any(term in text for term in (" bra", "women", "panty", "underbust", "\"bust\""))
 
+    # t115：确认前必须有 100 分合规结论；生成时的 comp 展示分（stable=96）
+    # 不能直接当通过，先走第 4 步服务端合规检查。
+    checked = client.post(f"/api/v1/generations/{generation['id']}/compliance")
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["score"] == 100, checked.text
     content_confirmed = client.post(f"/api/v1/generations/{generation['id']}/confirm")
     assert content_confirmed.status_code == 200, content_confirmed.text
 

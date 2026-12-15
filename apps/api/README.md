@@ -17,7 +17,7 @@ Mock 识别与模板文案，离线也能跑通六步流程。
 | `app/auth.py` | 密码哈希、JWT 签发/解析、`get_current_user` / `require_roles` | 401 与 403 的分界 |
 | `app/auth_routes.py` | 注册、登录、登出、当前用户、管理员用户 CRUD | HttpOnly Cookie、管理员自我保护 |
 | `app/routes.py` | 业务路由总入口：校验 + 调 services + 落库 | 按文件内分组 banner 读，不要从头到尾平铺 |
-| `app/services/recognition.py` | 第 1 步：Qwen-VL / Mock 识别 8 属性 | 失败如何回退、`fallback_reason` |
+| `app/services/recognition.py` | 第 1 步：Qwen-VL / Mock 识别 8 属性 | qwen 失败返回 502、mock 显式模式与 `mock` 门禁 |
 | `app/services/content.py` | 第 3 步：模板优先 + DeepSeek 增强的 listing | 平台/语言/版本、RAG 注入 |
 | `app/services/llm.py` | OpenAI 兼容客户端（DeepSeek） | 无 Key/超时如何回退 |
 | `app/services/compliance_llm.py` | 第 4 步：LLM 语义合规 + 规则兜底 | 三层回退、医疗/绝对化硬拦截 |
@@ -64,7 +64,10 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 | `DATABASE_URL` | `postgresql+psycopg://bugu:bugu_dev@127.0.0.1:5432/bugu` | 业务库 |
 | `REDIS_URL` | `redis://127.0.0.1:6379/0` | 缓存/限流；测试用 db 15 |
 | `STORAGE_DIR` | `./data/uploads` | 上传与生成图片目录 |
-| `AUTH_SECRET_KEY` | 开发占位值 | 生产必须覆盖，否则 JWT 可被伪造 |
+| `APP_ENV` | `development` | `production` 时强制校验并覆盖默认密钥 |
+| `AUTH_SECRET_KEY` | 开发占位值 | 生产必须覆盖；`APP_ENV=production` 使用默认值时启动直接报错 |
+| `ADMIN_PASSWORD` | `admin12345` | 生产必须覆盖；`APP_ENV=production` 使用默认值时启动直接报错 |
+| `ALLOWED_IMAGE_HOSTS` | 空 | 远程图片 URL 白名单（逗号分隔 host）；默认禁用远程 URL |
 | `VISION_MODE` | `mock` | `mock` 离线；`qwen` 调 DashScope |
 | `CONTENT_MODE` | `auto` | `auto`/`deepseek`/`template` |
 | `DASHSCOPE_API_KEY` / `DEEPSEEK_API_KEY` | 空 | 为空自动回退 Mock/模板 |
@@ -72,6 +75,12 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 首次启动会自动建表并创建管理员（默认 `admin` / `admin12345`，用 `ADMIN_USERNAME` /
 `ADMIN_PASSWORD` 覆盖）。开发环境数据库没起来时启动不会崩，`/health` 报 `degraded`；
 生产环境建表失败会让进程直接退出，避免“假健康”。
+
+> **生产 fail-closed**：`APP_ENV=production` 时必须显式设置非默认的 `AUTH_SECRET_KEY` 与
+> `ADMIN_PASSWORD`，否则 `Settings` 校验直接失败、uvicorn/导入 `app.main` 启动报错；
+> 默认值只用于课堂/开发离线启动。远程图片默认禁用，识别/视觉/自动取证只读取本站
+> `storage_dir` 下、经 containment 校验的 `/media/...` 文件；确需远程 URL 时用
+> `ALLOWED_IMAGE_HOSTS` 精确配置 host（逗号分隔）。
 
 ## 3. 测试
 

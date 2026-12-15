@@ -6,8 +6,8 @@
  * 位置：未登录用户从各页面“去登录”跳转而来，支持 ?next= 回跳。
  * 输入：username、password 表单；?next= 目标路径。
  * 输出：登录成功后写 token 并整页跳转（普通用户去 /my，其余去 next 或 /）。
- * 依赖：useAuth().login、Next Link。
- * 阅读顺序：先看 safeNextPath 的安全校验，再看“已登录自动跳走”的 effect，
+ * 依赖：useAuth().login、lib/navigation.ts 的 safeNextPath、lib/api.ts 的 getToken、Next Link。
+ * 阅读顺序：先看 lib/navigation.ts 的 safeNextPath 安全校验，再看“已登录自动跳走”的 effect，
  *           最后看 handleSubmit 的错误处理。
  *
  * 坑：登录用 window.location.replace 而不是 router.push：
@@ -19,20 +19,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { getToken } from "@/lib/api";
+import { safeNextPath } from "@/lib/navigation";
 
-// 防开放重定向：只接受站内路径（以单个 "/" 开头），
-// 且拒绝 "//evil.com" —— 浏览器会把它当成协议相对 URL 跳到外站。
-// 学生常见错误：只判断 startsWith("/")，结果 // 开头也能通过。
-function safeNextPath() {
+// 从当前地址栏读取并校验 next；校验规则统一收口在 lib/navigation.ts，
+// 页面只负责传 origin，避免各处复制一份不完整的 startsWith("/") 判断。
+function readSafeNext(): string {
   const raw = new URLSearchParams(window.location.search).get("next");
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
-  // 拒绝指回登录/注册页的 next：已登录时 effect 会自动跳转，
-  // 若 next 仍是 /login 或 /register，就会在两者之间来回 replace。
-  const path = raw.split(/[?#]/)[0];
-  if (path === "/login" || path.startsWith("/login/") || path === "/register" || path.startsWith("/register/")) {
-    return "/";
-  }
-  return raw;
+  return safeNextPath(raw, window.location.origin);
 }
 
 /**
@@ -48,11 +42,13 @@ export default function LoginPage() {
 
   // 已登录用户访问 /login 时直接送去目标页，避免重复登录。
   // 必须等 loading=false，否则刷新瞬间 user 还是 null，会误判为未登录。
+  // 同时要求 localStorage 里确实有 token：如果 401 已清 token 但 user 状态因竞态没清干净，
+  // 这里不能把用户自动跳回原页，否则会看不到登录表单（F-01 的另一道保险）。
   useEffect(() => {
-    if (!loading && user) {
+    if (!loading && user && getToken()) {
       // 与 handleSubmit 保持一致：普通用户一律回 /my，
       // 不能因为 URL 带了 ?next=/products 就把普通用户送进内部页面。
-      window.location.replace(user.role === "user" ? "/my" : safeNextPath());
+      window.location.replace(user.role === "user" ? "/my" : readSafeNext());
     }
   }, [loading, user]);
 
@@ -66,7 +62,7 @@ export default function LoginPage() {
     try {
       const signedIn = await login(username.trim(), password);
       window.location.replace(
-        signedIn.role === "user" ? "/my" : safeNextPath(),
+        signedIn.role === "user" ? "/my" : readSafeNext(),
       );
     // ApiError.message 已经是后端 detail 的中文文案（见 lib/api.ts detailMessage），
     // 直接展示即可；不要在这里拼接 HTTP 状态码，否则用户会看到双重错误信息。

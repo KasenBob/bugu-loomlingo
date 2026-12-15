@@ -31,13 +31,13 @@ import io
 import json
 import logging
 import time
-from pathlib import Path
 from typing import Any
 
 import httpx
 from PIL import Image
 
 from app.config import get_settings
+from app.services.media import is_remote_image_allowed, resolve_media_path
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +112,8 @@ def _build_prompt() -> str:
 8. 只输出 JSON。"""
 
 
-# 图片转 data URL：http 直接下载（30s 超时），本地路径先按原样读、
-# 读不到再回退 storage_dir/文件名——原型脚本要用 assets/ 下的样衣图，
-# 线上则继续沿用 storage_dir 约定，两种都能跑。
+# 图片转 data URL：http 直接下载（30s 超时），本地路径统一走
+# media.resolve_media_path——/media/normalized/<uuid>.jpg 与 assets/ 相对路径都能解析。
 # 透明 PNG 铺白底再转 JPEG：否则透明通道会变黑，模型会把黑边当深色装饰。
 def _image_to_data_url(image_url: str | None) -> str:
     """
@@ -130,6 +129,10 @@ def _image_to_data_url(image_url: str | None) -> str:
         raise VisualDetailError("商品没有图片，无法识别正面/背面细节")
 
     if image_url.startswith(("http://", "https://")):
+        if not is_remote_image_allowed(image_url):
+            raise VisualDetailError(
+                "远程图片地址未授权：请先上传到本站；如需放行请在 ALLOWED_IMAGE_HOSTS 配置白名单"
+            )
         try:
             response = httpx.get(image_url, timeout=30)
             response.raise_for_status()
@@ -137,12 +140,9 @@ def _image_to_data_url(image_url: str | None) -> str:
         except Exception as exc:  # 统一转成可回退的中文错误
             raise VisualDetailError(f"图片下载失败：{exc}") from exc
     else:
-        settings = get_settings()
-        candidate = Path(image_url)
-        if not candidate.exists():
-            candidate = Path(settings.storage_dir) / Path(image_url).name
-        if not candidate.exists():
-            raise VisualDetailError(f"图片不存在：{candidate}")
+        candidate = resolve_media_path(image_url)
+        if candidate is None:
+            raise VisualDetailError(f"图片不存在：{image_url}")
         raw = candidate.read_bytes()
 
     try:

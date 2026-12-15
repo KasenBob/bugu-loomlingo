@@ -243,8 +243,8 @@ def test_image_dimensions_are_read_from_product_images() -> None:
     assert "image.width" not in report["rules_skipped_details"][0]["missing_fields"]
 
 
-def test_no_video_list_is_pass_not_skipped() -> None:
-    """t81：没有视频时 video.list 为空，相关视频规则应 pass，不能伪造 skipped。"""
+def test_explicit_empty_video_list_is_pass() -> None:
+    """t118：卖家明确没有视频（videos=[]）时 IMAGE-004 仍 pass。"""
     empty = _generation(region="TH")
     empty.content["videos"] = []
     empty_report = evaluate_platform_rules(empty)
@@ -252,16 +252,34 @@ def test_no_video_list_is_pass_not_skipped() -> None:
     assert video["level"] == "pass"
     assert "TIKTOK-IMAGE-004" not in empty_report["rules_skipped"]
 
+
+def test_missing_video_source_is_skipped_not_pass() -> None:
+    """t118：没有采集视频数据源时不能伪装成“明确无视频”，规则应进入人工复核。"""
     missing = evaluate_platform_rules(_generation(region="TH"))
-    assert "TIKTOK-IMAGE-004" not in missing["rules_skipped"]
-    assert _check(missing, "TIKTOK-IMAGE-004")["level"] == "pass"
+    assert "TIKTOK-IMAGE-004" in missing["rules_skipped"]
+    detail = next(
+        item for item in missing["rules_skipped_details"] if item["rule_id"] == "TIKTOK-IMAGE-004"
+    )
+    assert detail["reason"] == "missing_data"
+    video_fields = {"video.list", "video.count", "video.size_bytes"}
+    assert video_fields <= set(detail["missing_fields"])
+    assert video_fields <= set(detail["manual_fields"])
+    assert "不是通过" in detail["detail"]
+
+    # 单条重查也使用同一口径：缺视频数据源是 skipped，不是 pass。
+    single = evaluate_platform_rule(_generation(region="TH"), "TIKTOK-IMAGE-004")
+    assert single is not None
+    assert single["skipped"] is True
+    assert video_fields <= set(single["missing_fields"])
 
 
 def test_origin_certification_rule_only_applies_to_regulated_categories() -> None:
     """t81：普通服装缺认证不应 high；受管制品类缺认证才判 high。"""
-    ordinary = evaluate_platform_rules(_generation(region="ID"))
-    origin = _check(ordinary, "TIKTOK-ORIGIN-003")
-    assert origin["level"] == "pass"
+    for garment_type in ("bra", "women_panty", "men_panty"):
+        ordinary = _generation(region="ID")
+        ordinary.product.garment_type = garment_type
+        origin = _check(evaluate_platform_rules(ordinary), "TIKTOK-ORIGIN-003")
+        assert origin["level"] == "pass"
 
     managed = _generation(region="ID")
     managed.product.garment_type = "food_and_beverages"
@@ -272,6 +290,71 @@ def test_origin_certification_rule_only_applies_to_regulated_categories() -> Non
     certified.product.garment_type = "food_and_beverages"
     certified.product.certifications = "BPOM 认证"
     assert _check(evaluate_platform_rules(certified), "TIKTOK-ORIGIN-003")["level"] == "pass"
+
+
+def test_origin_certification_rejects_invalid_documents() -> None:
+    """受管制品类：过期、占位或状态无效的证书不能作为放行证据。"""
+    expired = _generation(region="ID")
+    expired.product.garment_type = "food_and_beverages"
+    expired.product.certifications = [
+        {"cert_type": "BPOM", "cert_no": "BPOM-1", "expires_on": "2000-01-01"}
+    ]
+    assert _check(evaluate_platform_rules(expired), "TIKTOK-ORIGIN-003")["level"] == "high"
+
+    placeholder = _generation(region="ID")
+    placeholder.product.garment_type = "food_and_beverages"
+    placeholder.product.certifications = ["BPOM 认证已过期"]
+    assert _check(evaluate_platform_rules(placeholder), "TIKTOK-ORIGIN-003")["level"] == "high"
+
+    revoked = _generation(region="ID")
+    revoked.product.garment_type = "food_and_beverages"
+    revoked.product.certifications = [
+        {"cert_type": "BPOM", "cert_no": "BPOM-2", "status": "revoked"}
+    ]
+    assert _check(evaluate_platform_rules(revoked), "TIKTOK-ORIGIN-003")["level"] == "high"
+
+    # 只有证书类型、没有编号/凭证的空壳文档不算有效证据。
+    empty_document = _generation(region="ID")
+    empty_document.product.garment_type = "food_and_beverages"
+    empty_document.product.certifications = [{"cert_type": "BPOM", "status": "valid"}]
+    assert _check(evaluate_platform_rules(empty_document), "TIKTOK-ORIGIN-003")["level"] == "high"
+
+
+def test_origin_certification_accepts_valid_structured_document() -> None:
+    """受管制品类：证书在有效期内且覆盖要求 token（BPOM / SPP-IRT）时 pass。"""
+    valid = _generation(region="ID")
+    valid.product.garment_type = "food_and_beverages"
+    valid.product.certifications = [
+        {
+            "cert_type": "BPOM",
+            "cert_no": "BPOM-123",
+            "expires_on": "2099-12-31",
+            "status": "valid",
+        }
+    ]
+    assert _check(evaluate_platform_rules(valid), "TIKTOK-ORIGIN-003")["level"] == "pass"
+
+    # PIRT 是 SPP-IRT 的常见简称，不应把合规卖家误判成无证。
+    valid.product.certifications = [
+        {"cert_type": "PIRT", "cert_no": "PIRT-1", "expires_on": "2099-12-31"}
+    ]
+    assert _check(evaluate_platform_rules(valid), "TIKTOK-ORIGIN-003")["level"] == "pass"
+
+
+def test_origin_claim_requires_valid_supporting_evidence() -> None:
+    """普通品类无证书不误报；但出现 BPOM/HALAL 等宣称时必须提供有效证据。"""
+    claimed = _generation(region="ID", title="BPOM certified seamless brief")
+    assert _check(evaluate_platform_rules(claimed), "TIKTOK-ORIGIN-003")["level"] == "high"
+
+    # 无关证书不能给 BPOM 宣称背书。
+    claimed.product.certifications = ["GOTS 认证"]
+    assert _check(evaluate_platform_rules(claimed), "TIKTOK-ORIGIN-003")["level"] == "high"
+
+    # 有效期内的 BPOM 证书可以覆盖该宣称。
+    claimed.product.certifications = [
+        {"cert_type": "BPOM", "cert_no": "BPOM-9", "expires_on": "2099-01-01"}
+    ]
+    assert _check(evaluate_platform_rules(claimed), "TIKTOK-ORIGIN-003")["level"] == "pass"
 
 
 def test_promo_reference_data_not_required_without_promo() -> None:

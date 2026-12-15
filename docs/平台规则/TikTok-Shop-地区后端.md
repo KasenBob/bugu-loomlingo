@@ -1,8 +1,8 @@
 # TikTok Shop 地区参数化与 skipped 数据源后端接入（t76）
 
 > 范围：只做地区过滤、数据源落库与 skipped 解释；平台层仍是 advisory，**不切导出硬闸门**（留给 t79）。
-> 规则源：`docs/平台规则/tiktok.rules.json`（t75 契约，schema 1.1.0，27 条 active + 3 条 supplementary，含 `regions_applicable` / `data_requirements` / `requires_data` / `missing_data_semantics` / `empty_data_semantics`）。
-> 版本：`rules_version = tiktok-1.1.0-2026-12-14`（由规则文件 `schema_version + last_verified` 生成；t75 的 1.1.0 已包含地区与数据源契约，本次不修改 JSON 计数）。
+> 规则源：`docs/平台规则/tiktok.rules.json`（当前 t118 为 schema 1.4.0，27 条 active + 3 条 supplementary + 1 条 retired，含 `regions_applicable` / 44 个 `data_requirements` / `requires_data` / `missing_data_semantics` / `empty_data_semantics`）。
+> 版本：`rules_version = tiktok-1.4.0-2026-12-14`（由规则文件 `schema_version + last_verified` 生成；下文为 t76 原始接入记录，t118 已补视频 missing 语义与 ORIGIN-003 证书校验）。
 
 ## 1. 数据模型与迁移
 
@@ -63,7 +63,7 @@
 `ComplianceOut` 新增：
 
 - `market_region`：本次判定的目标市场（GLOBAL/ID/TH/MY/VN/PH/US）。
-- `rules_version`：TikTok 为 `tiktok-1.1.0-2026-12-14`；非 TikTok 为 `generic-<engine>`，不再用 `0.3.1-llm` 冒充平台版本。
+- `rules_version`：TikTok 为 `tiktok-1.4.0-2026-12-14`；非 TikTok 为 `generic-<engine>`，不再用 `0.3.1-llm` 冒充平台版本。
 - `rules_applied` / `rules_skipped` / `rules_skipped_details` / `rules_not_applicable`。
 - 既有 `platform` / `rule_sources` / `platform_checks` / `platform_score` 保留。
 

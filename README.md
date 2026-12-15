@@ -64,7 +64,7 @@ pnpm dev
 | GET | `/api/v1/products/{id}` | 任务详情 |
 | GET | `/api/v1/products/{id}/workflow` | 六步流程状态：当前步、锁定步、阻塞原因、最新 generation/合规分/图片数 |
 | DELETE | `/api/v1/products/{id}` | 删除样衣、标注、生成记录与图片（仅 admin） |
-| POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=mock/qwen`，Qwen 失败自动回退） |
+| POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=qwen` 失败返回 502；`mock` 为显式演示模式） |
 | POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版；非中文时同步刷新中文原版（DeepSeek 优先，失败回退模板） |
 | GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
 | POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查：LLM 语义判定 + 规则兜底，返回分数/风险/修正建议 |
@@ -128,7 +128,7 @@ pnpm dev
 
 ## 模型配置
 
-- 识别：`VISION_MODE=qwen` + `DASHSCOPE_API_KEY` + `QWEN_VL_MODEL`；失败自动回退 Mock，并在产品页显示 `fallback_reason`。
+- 识别：`VISION_MODE=qwen` + `DASHSCOPE_API_KEY` + `QWEN_VL_MODEL`；真实失败返回 502，不清空旧属性、不改商品状态。仅 `VISION_MODE=mock` 显式演示模式返回 mock=true 的演示结果，且默认不可确认（需 `ALLOW_MOCK_CONFIRM=true`）。
   - 按量付费：`qwen3-vl-plus` + `https://dashscope.aliyuncs.com/compatible-mode/v1`。
   - Token Plan（`sk-sp-` Key）：`qwen3.7-plus` + `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`；代码会关闭 Qwen3 的 thinking，实测约 7–8 秒。
 - 文案：`CONTENT_MODE=deepseek` + `DEEPSEEK_API_KEY` + `DEEPSEEK_MODEL`；默认官方 `https://api.deepseek.com` / `deepseek-chat`。
@@ -171,6 +171,7 @@ pnpm dev
 - 普通用户开放自助注册（`/register`），注册后可上传样衣，并在自己的样衣上走完整六步流程，生成文案、检查合规、生成套图并导出素材；不能进入标注/复核。
 - 管理员在 `/admin/users` 建账号、改角色、停用、重置密码。
 - 首次启动自动创建管理员，默认 `admin` / `admin12345`（在 `.env` 用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 覆盖）。
+- **生产必须改默认值**：`APP_ENV=production` 时，若 `AUTH_SECRET_KEY` 仍是开发占位值或 `ADMIN_PASSWORD=admin12345`，后端启动会直接报错（不会带着默认密钥上线）。远程图片默认禁用，只读取本站 `STORAGE_DIR` 下的 `/media/...` 图片；需要放行外部图片时在 `.env` 配 `ALLOWED_IMAGE_HOSTS=host1,host2`。
 - 登录页 `/login`；登录后 token 存 localStorage，同时后端写 HttpOnly cookie。
 - 权限规则：
   - 标注员：看未标注 + 自己的任务；只能保存/提交自己的标注。
@@ -215,7 +216,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
 4. 返回里看两个字段：
 
 - `attributes.mock=false`、`attributes.model=qwen3-vl-plus`：调用成功
-- `attributes.mock=true`、`attributes.fallback_reason=...`：调用失败，已自动回退 Mock
+- `attributes.mock=true`、`attributes.model=mock-v0`：显式 `VISION_MODE=mock` 演示结果，默认不可确认（需 `ALLOW_MOCK_CONFIRM=true`）
+- HTTP 502 `识别失败：...`：`VISION_MODE=qwen` 真实调用失败；商品状态和旧属性保持不变
 
 实现细节：
 

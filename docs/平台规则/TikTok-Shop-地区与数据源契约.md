@@ -1,21 +1,21 @@
 # TikTok Shop 地区矩阵与 skipped 数据源契约
 
-- 版本：1.1.0（对应 `tiktok.rules.json` schema_version 1.1.0）
+- 版本：1.4.0（对应 `tiktok.rules.json` schema_version 1.4.0）
 - 平台：TikTok Shop；重点地区：ID / TH / MY / VN / PH；US 仅作参照
 - 最近核实：2026-12-14
 - 适用规则：[tiktok.rules.json](./tiktok.rules.json)（与 `apps/api/app/data/platform_rules/tiktok.rules.json` 同步）
 - 相关文档：[TikTok-Shop-规则表.md](./TikTok-Shop-规则表.md)、[TikTok-Shop-调研报告.md](./TikTok-Shop-调研报告.md)、[TikTok-Shop-后端接入.md](./TikTok-Shop-后端接入.md)
-- 说明：本文件是“规则表 + 数据契约”的前置定义，**不改业务代码**；后端接入前请按第 6 节列出的缺口改造。
+- 说明：本文件是“规则表 + 数据契约”的前置定义；后端当前实现状态见第 6 节，规则与实现一致性见 `docs/修复-P1-规则.md`。
 
 ## 1. 结论摘要
 
-- 规则文件 `schema_version=1.1.0`：**27 条 active rules + 1 条 retired rule + 3 条 supplemental_checks**，覆盖现有 8 类；另有 **40 个 data_requirements**、**21 个来源**。
+- 规则文件 `schema_version=1.4.0`：**27 条 active rules + 1 条 retired rule + 3 条 supplemental_checks**，覆盖现有 8 类；另有 **44 个 data_requirements**、**21 个来源**。
 - 五国通用商品指南（S02/S12/S18/S20/S21）口径一致：图片 ≥600×600、主图纯色背景（白色推荐）、商品占画面 ≥60%、彩色、高清不模糊/像素化、未被贴纸/水印遮挡、最多 9 张方图、最多 1 个视频。
 - 原 t69 的 6 项待确认已处理：PC-001、PC-003、PC-004 已解决；PC-002、PC-005、PC-006 保留 pending；新增 PC-007（五国视频大小口径冲突）、PC-008（PH 通用指南未显示 Updated at）。
 - **视频大小冲突未硬写为官方确认值**：五国通用指南写 5MB，ID/MY/PH/TH 商品标题页写 100MB，MY Add & Manage 另写 20MB。规则 `TIKTOK-IMAGE-004` 采用最保守的 **5MB**（warn），并在 `PC-002/PC-007` 保留 pending；不得把 5MB 宣称为唯一官方上限。
 - 旧 TH 2022 页（S13，800×800、纯白背景）被 S18（2026-12-09）和 S19（2026-12-10）取代：`TIKTOK-IMAGE-002` 移入 `retired_rules`，TH 图片规则走 `TIKTOK-IMAGE-001`（600×600）。
 - 每条 active rule / supplemental_check 已带 `requires_data`、`missing_data_semantics`、`missing_data_note`；可选空值场景（无视频、无品牌、无宣称等）在 `empty_data_semantics` 说明，原则是**缺字段不得伪造 pass**。
-- 已知后端缺口（`apps/api/app/services/platform_rules.py`）：当前按全量规则执行，不读取 `regions_applicable`、`requires_data`、`missing_data_semantics`；批量评估遇到 `None` 时记入 `rules_skipped`，但单条 `evaluate_platform_rule` 遇到 `None` 会返回 `pass + 需人工复核`，与“skipped”契约需在接入时统一。
+- 后端实现状态（`apps/api/app/services/platform_rules.py`，2026-12-15 t118）：已按 `regions_applicable` 过滤，地区不适用规则记入 `rules_not_applicable`；已读取 `requires_data`、`missing_data_semantics`/`empty_data_semantics`，缺数据规则进入 `rules_skipped` 并附 `rules_skipped_details`，单条 `evaluate_platform_rule` 也明确返回 `skipped=True`；视频“数据源缺失”与“显式 `videos=[]`”已分开；ORIGIN-003 已实现证书有效性、必需 token、claim_pattern 与证据校验。
 
 ## 2. 区域矩阵
 
@@ -72,7 +72,7 @@
   2. 未命中且任一 required 字段缺失：条件式规则触发条件不成立（无宣称/无品牌/无视频等）按 `empty_data_semantics` 返回 `pass`；否则按 `missing_data_semantics` 返回 `skipped` 或 `hit`。
   3. 全部 required 字段可用且未命中才允许 `pass`。
   4. 多个 required 字段状态不同：`hit > skipped > pass`（条件式规则按第 2 条）。
-- 现有后端（`platform_rules.py`）尚未读取 `requires_data`/`missing_data_semantics`；接入前请把它作为“规则文件顶层契约”，不要只用旧 evaluator 的 `None=skipped` 推断通过。
+- 现有后端（`platform_rules.py`）已读取 `requires_data`/`missing_data_semantics`，并保留该契约作为规则文件顶层口径；缺字段不得推断为通过，单条与批量评估使用同一语义。
 
 ### 3.2 数据字段落点与来源
 
@@ -108,7 +108,7 @@
 | `pricing.historical_price` | missing | new_table / create_table | 价格变更历史表（product_price_history：product_id, region, price, recorded_at） | 价格字段未接入为 missing；无价格数据时 PROMO-002/003 skipped，不得把缺失当价格合规。 | — |
 | `pricing.activity_record` | missing | new_table / create_table | 促销活动表（product_promotions：product_id, region, activity_id, start_at, end_at, price） | 价格字段未接入为 missing；无价格数据时 PROMO-002/003 skipped，不得把缺失当价格合规。 | — |
 | `pricing.market_reference` | missing | new_table / create_table | 市场价采集/平台参考价接口；需注明采集时间和地区 | 价格字段未接入为 missing；无价格数据时 PROMO-002/003 skipped，不得把缺失当价格合规。 | — |
-| `certifications` | missing | new_table / create_table | 卖家上传证书、Seller Center 资格中心同步或商品属性导入 | 无证书数据：要求证书的品类规则按 hit/人工处理；宣称证据规则在无宣称时 pass、有宣称时 skipped。 | — |
+| `certifications` | missing | new_table / create_table | 卖家上传证书、Seller Center 资格中心同步或商品属性导入 | 无证书数据：受管制品类 ORIGIN-003 按 hit/high；普通品类无宣称 pass；有 BPOM/HALAL 等宣称但无有效证据 high；证书须在有效期内且匹配 token。 | — |
 | `qualifications` | missing | new_table / create_table | 卖家上传/资格中心同步；evidence_type=qualification | 无数据：有资质宣称时 skipped，不判虚假；无宣称时 pass。 | — |
 | `test_reports` | missing | new_table / create_table | 卖家上传；evidence_type=test_report | 无数据：有性能/材质宣称时 skipped，不判虚假。 | — |
 | `award_documents` | missing | new_table / create_table | 卖家上传；evidence_type=award | 无数据：有获奖宣称时 skipped，不判虚假。 | — |
@@ -125,7 +125,7 @@
 - **Product / Product.attributes（现有）**：`product.garment_type`、`product.attributes`、`product.attributes.material`、`product.attributes.origin_country`、`product.attributes.imported_goods`；`attributes` 为 JSONB，按 `items` 读取。
 - **ProductImage（现有，需补列）**：`image.list` 由 ProductImage 行提供（无 ProductImage 时临时回退 `Product.image_url`）；`image.width`、`image.height` 需在上传/生成落盘时读取图片头并回填，历史图片需回填任务。
 - **新表（缺失）**：`skus.sizes`、`image.ocr_text`、`image.visual_analysis`、`video.*`、`pricing.*`、`certifications`、`qualifications`、`test_reports`、`award_documents`、`authorization_documents`、`brand.*`、`store.*`。建议最小表/列设计见各 `source` 列；`video.count` 由 `product_videos` 行数派生，`image.width/height` 只做加列，不新建表。
-- **当前模型事实**：`Product` 有 `id/sku/title/image_url/status/attributes/garment_type/owner_id/active_generation_id`；`Generation` 的 `content` 是 JSONB；`ProductImage` 有 `image_url/filename/kind/source/sort_order`，**没有宽高/OCR/视频/价格字段**；项目目前没有 video、price、certifications、brand、store 表。本契约不要求本轮建表，仅定义字段名与来源。
+- **当前模型事实**：`Product` 有 `id/sku/title/image_url/status/attributes/garment_type/market_region/dataset_type/owner_id/active_generation_id`，以及 `brand`/品牌授权、`price`/`sale_price`/`shipping_fee`/`tax`/`currency`、`certifications`、`ocr_text`、`visual_analysis`、`origin_country`/`imported_goods`、`price_history`/`market_reference_price`/`activity_record` 与卖家联系字段（可空，缺数据不伪造合规）；`Generation.content` 是 JSONB，可保存 `videos` 等投影；`ProductImage` 有 `image_url/filename/kind/source/sort_order/width_px/height_px/video_meta`（`width`/`height` 为别名；`video_meta` 为空表示未采集视频，不代表明确无视频）。项目仍没有独立 video/price/certifications/brand/store 表，相关字段当前落在 Product/ProductImage/JSONB 过渡列。
 
 ## 4. 每条规则的 skipped / pass 语义（`requires_data` + 缺字段处理）
 
@@ -177,17 +177,18 @@
 - `regions_applicable` 更新：`CLAIM_EFFICACY-001`、`ABSOLUTE-001/002`、`PROMO-001/002/003`、`IP-001/002/003` 扩展到 ID/MY/PH/TH/VN；`IMAGE-001/003/004/005/006/007/008` 为五国；`TIKTOK-IMAGE-002` 移入 `retired_rules`（`superseded_by=TIKTOK-IMAGE-001`）。
 - 视频规则 `TIKTOK-IMAGE-004` 主来源改挂 S18 通用指南（5MB句），`max_size_mb_by_region` 五国均 5MB；`message/suggestion` 写明冲突与 pending，不再写“MY 先按 20MB”。
 - 新增来源 S18（TH 通用指南，2026-12-09）、S19（TH 标题页，2026-12-10）、S20（MY 通用指南，2026-03-16）、S21（PH 通用指南，日期未显示）；`sources[].effective_date` 对 S21 为 `null` 且 `date_status=not_displayed`。
-- `counts`：`active_rules=27, retired_rules=1, supplemental_checks=3, pending_confirmations=8 (open=5, resolved=3), sources=21, data_requirements=40`。
+- `counts`：`active_rules=27, retired_rules=1, supplemental_checks=3, pending_confirmations=8 (open=5, resolved=3), sources=21, data_requirements=44`。
 - 两份规则 JSON 内容完全一致：`docs/平台规则/tiktok.rules.json` 与 `apps/api/app/data/platform_rules/tiktok.rules.json`。
 
-## 6. 后端接入需要改造的缺口（只列契约，不改代码）
+## 6. 后端接入状态与剩余缺口（t118 更新）
 
-1. **按地区过滤**：`evaluate_platform_rules()` 当前遍历 `rules + supplemental_checks` 全量，没有读取 `regions_applicable`；接入时以商品 `region` 过滤（规则有 `regions_applicable` 才可执行），并记录因地区不适用而未执行的规则。
-2. **缺数据不伪造 pass**：批量评估的 `result is None` 已进入 `rules_skipped`；但 `evaluate_platform_rule()` 在 `result is None` 时返回 `pass + 需人工复核`（`platform_rules.py:557` 起）。接入 `missing_data_semantics` 后，应区分 `skipped` 与 `pass`，至少单条重查也应返回跳过/人工复核语义，不能把缺字段显示成 pass。
-3. **实现数据准入**：读取 `requires_data` 前先校验各 data_id 是否已采集；`image.width/height` 需 PIL/Sharp 读图片头并写回 ProductImage；OCR/视觉分析需新管线与模型版本；视频/价格/证书/品牌授权/店铺字段需按第 3 节建表或同步。
-4. **地区矩阵**：`TIKTOK-IMAGE-004` 的 `max_size_mb_by_region` 已全部为 5（保守值），但这是 pending 冲突值；后端日志/UI 应标“口径待确认”，不要展示为平台最终答案。`S21` 的 `effective_date=null` 仅用于来源记录；规则的 `effective_date` 仍取原主来源日期，保证现有测试的日期非空约束不被破坏。
-5. **补充检查**：`TIKTOK-TITLE-FORMAT-001/002`、`TIKTOK-DESC-FORMAT-001` 仍在 `supplemental_checks`，不参与 8 类评分；原有测试要求 `TIKTOK-TITLE-FORMAT-002` 的 source_url 指向 partner.tiktokshop.com，本轮未改动。
-6. **confidence 取值**：规则只写 `official`/`interpreted`；补充检查按既有测试允许 `supplemental`。未确认事项只在 `pending_confirmations` 中出现，不能写 `confidence=pending`。
+1. **按地区过滤（已实现）**：`evaluate_platform_rules()` 先按 `regions_applicable` 判断，地区不适用规则记入 `rules_not_applicable`；GLOBAL 仍评估全量 advisory 规则。
+2. **缺数据不伪造 pass（已实现）**：缺字段按 `missing_data_semantics` 进入 `rules_skipped`（附 `rules_skipped_details`）；单条 `evaluate_platform_rule()` 也返回 `skipped=True`。明确空值（如 `videos=[]`）走 `empty_data_semantics`；数据源缺失（`videos` 未提供）不得当作空值 pass。
+3. **数据准入（已实现主要字段，仍有采集缺口）**：已读取 `requires_data`；`image.width/height` 由 ProductImage `width_px/height_px` 落库；视频可从 `Generation.content.videos` 或 `ProductImage.video_meta` 读取，但业务尚未写入视频元数据，缺失时进入 skipped/manual；OCR/视觉分析走自动证据与人工复核规则；价格/证书/品牌授权/店铺字段已落 Product 过渡列。独立 video/price/certifications/brand/store 表仍可后续迁移。
+4. **ORIGIN-003（已实现）**：受管制品类校验 BPOM/SPP-IRT/PSAT/product_registration_number 等必需 token、证书有效期/状态与 required_by_category；普通三品类无宣称不误报，但出现 BPOM/HALAL 等认证宣称且无有效证据按 high。
+5. **地区矩阵（仍为 pending 口径）**：`TIKTOK-IMAGE-004` 的 `max_size_mb_by_region` 已全部为 5（保守值），但这是 pending 冲突值；后端日志/UI 应标“口径待确认”，不要展示为平台最终答案。`S21` 的 `effective_date=null` 仅用于来源记录；规则的 `effective_date` 仍取原主来源日期，保证现有测试的日期非空约束不被破坏。
+6. **补充检查**：`TIKTOK-TITLE-FORMAT-001/002`、`TIKTOK-DESC-FORMAT-001` 仍在 `supplemental_checks`，不参与 8 类评分；原有测试要求 `TIKTOK-TITLE-FORMAT-002` 的 source_url 指向 partner.tiktokshop.com，本轮未改动。
+7. **confidence 取值**：规则只写 `official`/`interpreted`；补充检查按既有测试允许 `supplemental`。未确认事项只在 `pending_confirmations` 中出现，不能写 `confidence=pending`。
 
 ## 7. 仍可能 skipped 的规则（不得伪造 pass）
 
@@ -249,5 +250,5 @@
 - [x] 区域矩阵覆盖 ID/TH/MY/VN/PH（US 参照），逐条规则已更新 `regions_applicable`，并保留 `source_url`、`effective_date`、`last_verified`、`region`、`confidence`。
 - [x] t69 的 6 项待确认逐项处理：3 项 resolved、3 项保留 pending；新增 PC-007/PC-008，未把未确认项标 official。
 - [x] 定义 `requires_data` / `missing_data_semantics` / `empty_data_semantics`，明确缺字段 skipped/pass 语义、字段落点与来源；当前模型未有的字段列入新表/加列建议。
-- [x] JSON 采用 27 active + 1 retired + 3 supplemental，含 40 data_requirements、21 sources；两份规则文件同步。
-- [x] 未改后端/前端业务代码；仅改 `docs/平台规则/` 与 `apps/api/app/data/platform_rules/tiktok.rules.json`（规则数据副本，不是业务逻辑）。
+- [x] JSON 采用 27 active + 1 retired + 3 supplemental，含 44 data_requirements、21 sources；两份规则文件同步。
+- [x] t118 已更新平台规则实现、测试、规则 JSON counts 与本契约/规则表；历史 t75 仅改 `docs/平台规则/` 与规则副本的记录保留在对应交付说明中。

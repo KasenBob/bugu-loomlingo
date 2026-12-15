@@ -3,7 +3,7 @@
 - 平台：TikTok Shop（仅此平台）
 - 范围：印度尼西亚（ID）、泰国（TH）、马来西亚（MY）、越南（VN）、菲律宾（PH）；辅以美国站（US）官方页面作参照
 - 生成日期：2026-12-14　｜　最近核实：2026-12-14（t69 初版；t75 地区矩阵与数据源契约更新：2026-12-14）
-- 机器可读版本：[tiktok.rules.json](./tiktok.rules.json)（27 条生效主规则 + 1 条退役规则 + 3 条未入 8 类的补充检查；schema 1.1.0）
+- 机器可读版本：[tiktok.rules.json](./tiktok.rules.json)（27 条生效主规则 + 1 条退役规则 + 3 条未入 8 类的补充检查；schema 1.4.0）
 - 地区与数据源契约：[TikTok-Shop-地区与数据源契约.md](./TikTok-Shop-地区与数据源契约.md)
 - 调研报告：[TikTok-Shop-调研报告.md](./TikTok-Shop-调研报告.md)
 
@@ -32,7 +32,7 @@
 | `region_notes` | 地区差异说明 |
 | `confidence` | `official`（要求/口径直接来自官方）、`interpreted`（官方要求明确，但正则/阈值/格式或跨站归纳为工程化补充，需复核）或 `supplemental`（补充检查） |
 | `requires_data` | 该规则依赖的数据字段清单（`data_id`），缺字段时跳过，不伪造 pass |
-| `missing_data_semantics` | 缺字段时每个 `data_id` 的语义：`skipped`（数据缺失，规则不评估）或 `pass`（如“无视频”时视频规则 pass） |
+| `missing_data_semantics` | 缺字段时每个 `data_id` 的语义：`skipped`（数据缺失，规则不评估）或 `pass`（仅在规则明确声明时）；“明确无视频”走 `empty_data_semantics`（`videos=[]`），数据源未采集仍是 skipped |
 | `empty_data_semantics` | （可选，条件式规则填写）字段明确为空时语义：`skipped` / `pass` / `hit` / `pending`，逐字段列出；未填写按 `missing_data_policy` 处理 |
 
 > 规则数据依赖、缺失/空值语义与字段落点见[地区与数据源契约](./TikTok-Shop-地区与数据源契约.md)。
@@ -223,7 +223,7 @@
 3. 将 `level` 映射到现有评分：`warn` 扣 6 分、`high` 扣 15 分（与 `apps/api/app/services/compliance.py` 的现有 `PENALTY` 一致）；本表不新增超出 warn/high 的等级。
 4. `confidence=interpreted` 的规则建议在 UI/日志中标记“规则口径需复核”，不要直接对外宣称“TikTok 官方规定”；`pending_confirmations` 中的条目在解决前不要升级为 official。
 5. 机器规则不替代人工审核：材质宣称、品牌授权、证书、AIGC 图片真实性等需要证据/人工核验的判断应以 `require_evidence`/`require_authorization` 字段输出“待人工确认”，不要直接判定违规。
-6. 数据缺失/空值语义：先按 `requires_data` 列出依赖字段，再按 `missing_data_semantics`/`empty_data_semantics` 处理；缺字段一律 `skipped`，不得伪造 `pass`。当前后端 `platform_rules.py` 尚未按 `regions_applicable` 过滤、`evaluate_platform_rule` 对缺少数据返回 `pass`，接入前需按契约改造。
+6. 数据缺失/空值语义：先按 `requires_data` 列出依赖字段，再按 `missing_data_semantics`/`empty_data_semantics` 处理；缺字段一律 `skipped`，不得伪造 `pass`。当前后端 `platform_rules.py`（t118）已按 `regions_applicable` 过滤并读取 `requires_data`/`missing_data_semantics`：缺数据进入 `rules_skipped`/`rules_skipped_details`，单条重查返回 `skipped=True`；`videos=[]` 明确无视频按 `empty_data_semantics` pass，视频数据源缺失仍 skipped/manual；ORIGIN-003 已实现证书有效性、必需 token 与认证宣称证据校验。
 7. 完整字段落点与 skipped 契约见[地区与数据源契约](./TikTok-Shop-地区与数据源契约.md)。
 
 ## 9. 自检
@@ -231,6 +231,6 @@
 - 规则数：27 条生效（COMPOSITION 3、SIZE_CHART 3、ORIGIN 3、IMAGE 7、CLAIM_EFFICACY 3、ABSOLUTE 2、PROMO 3、IP 3）+ 1 条退役（TIKTOK-IMAGE-002）；另有 3 条补充检查（TITLE-FORMAT-001/002、DESC-FORMAT-001）。
 - 每条规则均有 rule_id、platform=tiktok、category（8 类之一）、condition、level（warn/high）、message、suggestion、source_url、source_title、effective_date、last_verified、region、confidence；`tiktok.rules.json` 已通过 `json.load` 校验，正则表达式均可编译，所有规则 URL 均在来源清单中。
 - 无法确认的地区/时效差异全部列入第 5 节与 JSON `pending_confirmations`，未标 official；`requires_data`、`missing_data_semantics` 已逐规则写入 JSON，`empty_data_semantics` 由条件式规则按需填写。
-- 收集到 40 个 `data_requirements` 字段（Product/ProductImage/Generation.content/新表/未落点分类），详见地区与数据源契约。
-- 已通过 `python3 -m json.tool`、规则字段/数据引用校验与 `pytest tests/test_platform_rules.py`（6 passed）；未修改业务代码。
-- 未修改任何业务代码；改动仅限 `docs/平台规则/`。
+- 收集到 44 个 `data_requirements` 字段（Product/ProductImage/Generation.content/新表/未落点分类），`counts.data_requirements=44`，详见地区与数据源契约。
+- 已通过 `python3 -m json.tool`、规则字段/数据引用校验与 `pytest tests/test_platform_rules.py`（t118 更新后全部通过）。
+- 业务代码、测试和规则 JSON 已按 t118 更新：`apps/api/app/services/platform_rules.py`、`apps/api/tests/test_platform_rules.py`、两份 `tiktok.rules.json` 同步及 `docs/平台规则/`；详见 `docs/修复-P1-规则.md`。

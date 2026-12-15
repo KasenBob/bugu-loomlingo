@@ -15,6 +15,7 @@ from __future__ import annotations
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models import Generation, Product, ProductImage
 from app.schemas import ProductWorkflowOut, WorkflowStepOut
 
@@ -70,6 +71,26 @@ def has_recognized_attributes(product: Product) -> bool:
     return isinstance(attributes, dict) and bool(attributes.get("items"))
 
 
+def mock_attributes_error(product: Product) -> str | None:
+    """演示识别（attributes.mock=true）的兜底拦截说明；None 表示允许继续。
+
+    确认接口已有 t113 的 409 门禁；但历史数据或脚本可能绕过确认，
+    生成/导出闸门也要再查一遍，否则 mock 属性会被拿去生成并导出看似真实的文案。
+    与确认接口共用 settings.allow_mock_confirm：离线演示需显式开启才放行。
+    """
+    attrs = product.attributes or {}
+    if (
+        isinstance(attrs, dict)
+        and attrs.get("mock") is True
+        and not get_settings().allow_mock_confirm
+    ):
+        return (
+            "当前属性来自演示识别（mock），不能生成或导出内容，请重新识别；"
+            "演示模式需显式开启 ALLOW_MOCK_CONFIRM"
+        )
+    return None
+
+
 # 第 3 步的 409 前置校验：先要求识别完成，再要求属性确认。
 # 返回可读中文原因而不是布尔值，路由层直接把它塞进 HTTPException。
 def generation_ready_error(product: Product) -> str | None:
@@ -83,6 +104,9 @@ def generation_ready_error(product: Product) -> str | None:
     """
     if not has_recognized_attributes(product):
         return "请先完成识别，确认全部属性后再生成内容"
+    mock_reason = mock_attributes_error(product)
+    if mock_reason:
+        return mock_reason
     if product.status not in CONFIRMED_STATUSES:
         return "请先确认全部属性，再生成内容"
     return None

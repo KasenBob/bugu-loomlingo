@@ -1,17 +1,26 @@
 """中文导读
 --------
-识别链路的三段纯函数：模型输出解析（容忍 markdown 围栏）、属性归一化（补齐/夹取/过滤）、
-Mock 兜底（无 Key 时仍给 8 属性）。不访问网络、不建库。
+识别链路纯函数与门禁：模型输出解析（容忍 markdown 围栏）、属性归一化（补齐/夹取/过滤）、
+演示 mock 结果、本地 /media/normalized 路径解析、qwen 失败不回落 mock。不建库。
 """
 
+import base64
+import io
 import json
+from types import SimpleNamespace
 
-from app.services import recognition
+import pytest
+from PIL import Image
+
+from app.services import media, recognition
 from app.services.recognition import (
     FIELD_KEYS,
+    RecognitionError,
+    _image_to_data_url,
     _mock_result,
     _normalize_items,
     _parse_json,
+    recognize,
     recognize_with_qwen,
 )
 
@@ -93,3 +102,51 @@ def test_mock_result_keeps_eight_attributes():
     assert result["model"] == "mock-v0"
     assert len(result["items"]) == 8
     assert result["overall_confidence"] > 0
+
+
+# P0-1：上传返回 /media/normalized/<uuid>.jpg，识别必须按 /media/ 完整路径解析，
+# 不能只取 basename 去 storage 根目录找；这里同时断言像素确实来自磁盘文件。
+def test_image_to_data_url_resolves_normalized_media_path(tmp_path, monkeypatch):
+    folder = tmp_path / "normalized"
+    folder.mkdir()
+    source = folder / "norm.jpg"
+    Image.new("RGB", (32, 32), (16, 32, 64)).save(source, format="JPEG", quality=95)
+    monkeypatch.setattr(
+        media, "get_settings", lambda: SimpleNamespace(storage_dir=str(tmp_path))
+    )
+
+    data_url = _image_to_data_url("/media/normalized/norm.jpg")
+
+    assert data_url.startswith("data:image/jpeg;base64,")
+    decoded = Image.open(io.BytesIO(base64.b64decode(data_url.split(",", 1)[1]))).convert("RGB")
+    pixel = decoded.getpixel((16, 16))
+    assert all(abs(pixel[i] - expected) <= 8 for i, expected in enumerate((16, 32, 64)))
+
+
+# qwen 模式下模型失败必须抛错给路由转 502，禁止静默返回 mock 的 200。
+def test_recognize_qwen_failure_raises_instead_of_mock(monkeypatch):
+    class Settings:
+        vision_mode = "qwen"
+        dashscope_api_key = "test-key"
+        qwen_vl_base_url = "https://example.invalid"
+        qwen_vl_model = "qwen3-vl-plus"
+        vision_timeout_seconds = 1
+
+    monkeypatch.setattr(recognition, "get_settings", lambda: Settings())
+    monkeypatch.setattr(
+        recognition, "recognize_with_qwen", lambda *_: (_ for _ in ()).throw(RecognitionError("model down"))
+    )
+
+    with pytest.raises(RecognitionError, match="model down"):
+        recognize("/media/normalized/missing.jpg")
+
+
+# 只有显式 mock 模式才允许返回演示数据，并保留 mock=true。
+def test_recognize_mock_mode_is_explicit(monkeypatch):
+    class Settings:
+        vision_mode = "mock"
+
+    monkeypatch.setattr(recognition, "get_settings", lambda: Settings())
+    result = recognize("/media/normalized/whatever.jpg", "women_panty")
+    assert result["mock"] is True
+    assert result["model"] == "mock-v0"

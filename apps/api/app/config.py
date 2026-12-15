@@ -10,7 +10,11 @@
     `image_*` 影响第 6 步套图。"""
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_AUTH_SECRET_KEY = "dev-only-change-this-secret-please-32bytes"
+DEFAULT_ADMIN_PASSWORD = "admin12345"
 
 
 class Settings(BaseSettings):
@@ -29,6 +33,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://bugu:bugu_dev@127.0.0.1:5432/bugu"
     redis_url: str = "redis://127.0.0.1:6379/0"
     storage_dir: str = "./data/uploads"
+    # 远程图片 URL 白名单（逗号分隔 host）；为空 = 禁用远程 URL，只允许上传到本站的 /media 图。
+    allowed_image_hosts: str = ""
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -45,11 +51,11 @@ class Settings(BaseSettings):
 
     # ---- 认证：JWT 密钥、有效期、Cookie 名、首个管理员 ----
     # 默认密码只用于演示，部署前必须在 .env 覆盖（README 有说明）。
-    auth_secret_key: str = "dev-only-change-this-secret-please-32bytes"
+    auth_secret_key: str = DEFAULT_AUTH_SECRET_KEY
     auth_token_expire_minutes: int = 480
     auth_cookie_name: str = "bugu_session"
     admin_username: str = "admin"
-    admin_password: str = "admin12345"
+    admin_password: str = DEFAULT_ADMIN_PASSWORD
     admin_display_name: str = "指导教师"
 
     # ---- 视觉识别：mock 不联网，qwen 走 DashScope 兼容接口 ----
@@ -58,6 +64,9 @@ class Settings(BaseSettings):
     qwen_vl_model: str = "qwen3-vl-plus"
     qwen_vl_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     vision_timeout_seconds: int = 60
+    # 显式演示开关：只有为 true 时才允许确认 attributes.mock=true 的识别结果。
+    # 生产默认 false；离线演示如需走完整六步，在 .env 写 ALLOW_MOCK_CONFIRM=true。
+    allow_mock_confirm: bool = False
 
     # ---- 图像编辑：AI 模特图/保真合成，保留商品主体；超时给到 120s ----
     # image_api_base 为空时由 services/image_edit.py 决定回退行为。
@@ -71,6 +80,32 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _production_secrets_must_be_overridden(self) -> "Settings":
+        """生产环境禁止使用默认/空 JWT 密钥与管理员密码（fail-closed）。
+
+        开发/测试保留默认值，方便课堂离线启动；APP_ENV=production 时在
+        Settings 构造阶段直接抛错，让导入 app / uvicorn 启动失败，而不是
+        带着默认密钥对外提供服务。
+        """
+        if self.app_env.strip().lower() != "production":
+            return self
+        if (
+            not self.auth_secret_key.strip()
+            or self.auth_secret_key == DEFAULT_AUTH_SECRET_KEY
+        ):
+            raise ValueError(
+                "APP_ENV=production 时必须设置非默认的 AUTH_SECRET_KEY（不能使用开发占位值）"
+            )
+        if (
+            not self.admin_password.strip()
+            or self.admin_password == DEFAULT_ADMIN_PASSWORD
+        ):
+            raise ValueError(
+                "APP_ENV=production 时必须设置非默认的 ADMIN_PASSWORD（不能使用 admin12345）"
+            )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

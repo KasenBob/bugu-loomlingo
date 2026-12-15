@@ -1,5 +1,7 @@
 # TikTok Shop 地区过滤与 skipped 数据源验收报告（t78）
 
+> 历史快照（t78，2026-12-14）：当时规则 schema 1.1.0 / 40 个 data_requirements；当前 t118 已更新为 schema 1.4.0 / 44 个 data_requirements（见 `docs/修复-P1-规则.md`），本文中的 1.1.0 版本号为历史验收记录。
+
 - 验收日期：2026-12-14
 - 验收对象：当前工作区（t76 后端 + t77 前端，均未 commit）
 - 规则源：`apps/api/app/data/platform_rules/tiktok.rules.json`（schema 1.1.0，27 active + 3 supplemental + 1 retired）

@@ -70,6 +70,8 @@ active_generation_id：用户显式选中的当前版本；套图、确认、导
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -190,17 +192,19 @@ from app.services.image_normalize import normalize_square
 from app.services.image_set import build_image_set
 from app.services.llm import CopyGenerationError, suggest_compliance_fix, translate_text
 from app.services.long_image import build_ordered_long_image
+from app.services.media import resolve_media_path
 from app.services.model_edit import ModelEditError, edit_model_image
 from app.services.platform_rules import (
     evaluate_platform_rules,
     is_platform_rule,
     platform_rule_ids,
 )
-from app.services.recognition import recognize
+from app.services.recognition import RecognitionError, recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
 from app.services.workflow import (
     build_product_workflow,
     generation_ready_error,
+    mock_attributes_error,
     resolve_active_generation,
 )
 
@@ -305,6 +309,273 @@ def _assert_generation_access(
         raise HTTPException(status_code=404, detail="生成记录不存在")
 
 
+# ==================== 生成文案就绪闸门（t115） ====================
+STALE_FACTS_HASH = "stale"
+
+
+def _product_facts_hash(product: Product) -> str:
+    """商品事实指纹：标题 + 品类 + attributes（含尺码/面料/洗护）。
+
+    只纳入会进入文案/尺码表/导出的事实，不纳入卖家联系方式/价格等
+    可由平台规则单独重判的字段；这些字段的变化走规则重检，不等同于
+    “文案里的尺码与商品不一致”。
+    """
+    facts = {
+        "title": product.title or "",
+        "garment_type": getattr(product, "garment_type", "bra") or "bra",
+        "attributes": product.attributes or {},
+    }
+    encoded = json.dumps(facts, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _revoke_manual_reviews(generation: Generation, reason: str) -> None:
+    """内容/商品事实变化后，旧的人工复核确认立即作废（保留审计字段）。"""
+    reviews = (
+        generation.manual_reviews
+        if generation.manual_reviews is not None
+        else []
+    )
+    for review in reviews:
+        if review.status == "confirmed":
+            review.status = "revoked"
+            review.revoked_by = "system:content-changed"
+            review.revoked_at = datetime.now(UTC)
+            review.review_note = reason
+
+
+def _invalidate_generation_content(generation: Generation) -> None:
+    """改稿：旧确认、旧合规分/明细、旧人工复核全部失效。
+
+    不在这里重算；调用方会在同一事务里重新 assess，避免出现
+    “旧分仍可被确认/导出”的中间态。
+    """
+    generation.content_confirmed_at = None
+    generation.compliance_score = None
+    generation.compliance_checks = None
+    _revoke_manual_reviews(generation, "文案已修改，原人工复核确认失效，请重新确认")
+
+
+def _mark_generations_stale(db: Session, product: Product, reason: str) -> None:
+    """商品事实（属性/尺码/标题/品类）变化后，让该商品所有旧文案失效。"""
+    generations = (
+        db.query(Generation).filter(Generation.product_id == product.id).all()
+    )
+    for generation in generations:
+        generation.content_confirmed_at = None
+        generation.compliance_score = None
+        generation.compliance_checks = None
+        generation.facts_hash = STALE_FACTS_HASH
+        _revoke_manual_reviews(generation, reason)
+
+
+def _platform_gate_error(platform_report: dict) -> str | None:
+    """TikTok 平台闸门的统一错误文案；None 表示可放行。"""
+    if platform_report.get("market_region_required"):
+        return (
+            platform_report.get("platform_error")
+            or "TikTok 必须选择目标市场（market_region）后再导出"
+        )
+    if (
+        platform_report.get("manual_review_required")
+        and not platform_report.get("manual_review_confirmed", True)
+        and platform_report.get("platform_export_allowed")
+    ):
+        pending = list(platform_report.get("manual_review_pending_rule_ids") or [])
+        details = {
+            item["rule_id"]: item
+            for item in platform_report.get("rules_skipped_details", [])
+            if item.get("rule_id") in set(pending)
+        }
+        reasons: list[str] = []
+        for rule_id in pending[:8]:
+            detail = details.get(rule_id, {})
+            fields = detail.get("missing_fields") or detail.get("manual_fields") or []
+            field_text = "、".join(fields) if fields else "（未记录字段）"
+            reasons.append(f"{rule_id}（字段：{field_text}）")
+        if not reasons:
+            reasons.append("存在未确认的人工复核规则")
+        return "TikTok 人工复核项未全部确认，禁止导出：" + "；".join(reasons)
+    if not platform_report.get("platform_export_allowed"):
+        failed = [
+            item
+            for item in platform_report.get("platform_checks", [])
+            if item["level"] in {"warn", "high"}
+        ]
+        blocking_ids = set(platform_report.get("platform_blocking_skipped") or [])
+        blocking = [
+            item
+            for item in platform_report.get("rules_skipped_details", [])
+            if item["rule_id"] in blocking_ids
+        ]
+        reasons: list[str] = []
+        if platform_report.get("platform_fallback"):
+            reasons.append("TikTok 平台规则数据未加载，无法完成平台合规检查")
+        for item in failed[:8]:
+            reasons.append(f"{item['rule_id']}（{item['level']}）：{item['message']}")
+        for item in blocking[:8]:
+            missing = "、".join(item.get("missing_fields") or [])
+            extra = f"；缺 {missing}" if missing else ""
+            reasons.append(f"{item['rule_id']}：{item['detail']}{extra}")
+        if not reasons:
+            reasons.append("平台规则未全部通过")
+        return "TikTok 平台合规未通过，禁止导出：" + "；".join(reasons)
+    return None
+
+
+def _build_platform_report(
+    db: Session, generation: Generation, content: dict
+) -> dict:
+    """计算 TikTok 平台报告，并以数据库中的 manual_reviews 为唯一事实来源。
+
+    evaluate_platform_rules 只负责规则；人工确认状态在这里用 ORM 记录覆盖，
+    避免测试/插件返回缓存报告或客户端字段导致“未确认被当成通过”。
+    """
+    product = generation.product
+    snapshot = Generation(
+        id=generation.id,
+        product_id=generation.product_id,
+        platform=generation.platform,
+        language=generation.language,
+        variant=generation.variant,
+        market_region=(
+            generation.market_region
+            or getattr(product, "market_region", None)
+            or "GLOBAL"
+        ),
+        content=content,
+        compliance_score=generation.compliance_score,
+        cost_cny=generation.cost_cny,
+        latency_ms=generation.latency_ms,
+        created_at=generation.created_at,
+    )
+    snapshot.product = product
+    reviews = (
+        db.query(ComplianceManualReview)
+        .filter(ComplianceManualReview.generation_id == generation.id)
+        .all()
+    )
+    snapshot.manual_reviews = reviews
+    platform_report = evaluate_platform_rules(snapshot)
+    required_manual_ids = list(platform_report.get("manual_review_rule_ids") or [])
+    confirmed_ids = {
+        review.rule_id
+        for review in reviews
+        if review.status == "confirmed"
+    }
+    platform_report["manual_review_confirmed"] = not required_manual_ids or set(
+        required_manual_ids
+    ) <= confirmed_ids
+    platform_report["manual_review_pending_rule_ids"] = [
+        rule_id for rule_id in required_manual_ids if rule_id not in confirmed_ids
+    ]
+    platform_report["manual_reviews"] = [
+        {
+            "id": review.id,
+            "generation_id": review.generation_id,
+            "rule_id": review.rule_id,
+            "fields": list(review.fields or []),
+            "note": review.note,
+            "confirmed_by": review.confirmed_by,
+            "confirmed_by_id": review.confirmed_by_id,
+            "confirmed_at": (
+                review.confirmed_at.isoformat() if review.confirmed_at else None
+            ),
+            "status": review.status,
+            "revoked_by": review.revoked_by,
+            "revoked_at": (
+                review.revoked_at.isoformat() if review.revoked_at else None
+            ),
+            "review_note": review.review_note,
+        }
+        for review in reviews
+        if review.status == "confirmed"
+    ]
+    return platform_report
+
+
+def require_generation_ready(
+    db: Session,
+    product: Product,
+    generation: Generation | None = None,
+    *,
+    action: str = "image-set",
+    require_confirmed: bool = True,
+    content: dict | None = None,
+    platform_report_out: dict | None = None,
+) -> Generation:
+    """所有“使用文案产物”的入口共用的就绪闸门。
+
+    校验顺序：active 版本 → 商品事实指纹（stale）→ 人工确认 → 合规分 100
+    → 通用检查项 → TikTok 平台导出闸门（含人工复核确认）。
+    图片套图、AI 模特图、产品套图导出、ZIP/文本导出都只调用这里，避免
+    各入口各写一套判断导致某个入口漏掉新规则。
+
+    异常:
+        404 由调用方先查资源；409 为任一前置条件未满足（中文可读原因）。
+    """
+    mock_reason = mock_attributes_error(product)
+    if mock_reason:
+        raise HTTPException(status_code=409, detail=mock_reason)
+    active = resolve_active_generation(db, product)
+    if active is None:
+        raise HTTPException(status_code=409, detail="请先生成宣传内容")
+    if generation is not None and generation.id != active.id:
+        if action == "export":
+            detail = "只能导出当前文案版本，请先切换版本"
+        elif action == "confirm":
+            detail = "只能确认当前文案版本，请先切换版本"
+        else:
+            detail = "只能为当前文案版本生成套图，请先切换版本"
+        raise HTTPException(status_code=409, detail=detail)
+    target = generation if generation is not None else active
+    if target.facts_hash == STALE_FACTS_HASH or (
+        target.facts_hash is not None
+        and target.facts_hash != _product_facts_hash(product)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="商品信息已变更，当前文案已失效（stale），请重新生成文案并确认",
+        )
+    if require_confirmed and target.content_confirmed_at is None:
+        detail = "请先确认对外文案后再导出" if action == "export" else "请先确认对外文案"
+        raise HTTPException(status_code=409, detail=detail)
+    if target.compliance_score is None:
+        detail = (
+            "请先完成合规检查后再导出"
+            if action == "export"
+            else "当前文案未通过合规检查，请先完成第 4 步"
+        )
+        raise HTTPException(status_code=409, detail=detail)
+    if target.compliance_score < 100:
+        detail = (
+            f"当前合规分 {target.compliance_score}，需 100 分才能导出"
+            if action == "export"
+            else "当前文案未通过合规检查，请先完成第 4 步"
+        )
+        raise HTTPException(status_code=409, detail=detail)
+    checks = target.compliance_checks or []
+    if checks and any(item.get("level") != "pass" for item in checks):
+        detail = (
+            "当前通用合规检查未通过，请先修复问题后再导出"
+            if action == "export"
+            else "当前文案未通过合规检查，请先完成第 4 步"
+        )
+        raise HTTPException(status_code=409, detail=detail)
+    # 真实检查后的 generation 一定有非空 checks；种子/旧数据 checks 为空时
+    # 保持历史兼容（仅按分数判断）。导出动作始终跑平台规则。
+    if target.platform == "tiktok" and (action == "export" or checks):
+        platform_report = _build_platform_report(
+            db, target, content if content is not None else target.content
+        )
+        error = _platform_gate_error(platform_report)
+        if error:
+            raise HTTPException(status_code=409, detail=error)
+        if platform_report_out is not None:
+            platform_report_out["platform_report"] = platform_report
+    return target
+
+
 def _validate_image(content: bytes) -> tuple[int, int]:
     """用 Pillow 真正解码一次图片，校验“内容确实是图片且不太大”，并返回宽高。
 
@@ -341,21 +612,28 @@ def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
     单条失败只记空串并计数 failed，不让整批 500。
     返回 translations 与输入等长，前端可按位置回填。
     """
-    def translate_one(text: str) -> str:
-        """翻译单条文本；调用失败返回空串，由调用方统计 failed。"""
+    def translate_one(text: str) -> tuple[str, str] | None:
+        """翻译单条文本：成功返回 (译文, 模型名)，失败返回 None 由调用方统计 failed。
+
+        保留每条的模型名：批量里可能既有模型翻译也有本地直通/失败，
+        统一写 model="batch"、mock=False 会掩盖“其实没调模型”的降级情况。
+        """
         try:
-            return translate_text(text, payload.target_language)[0]
+            return translate_text(text, payload.target_language)
         except CopyGenerationError:
-            return ""
+            return None
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        translations = list(pool.map(translate_one, payload.texts))
-    failed = sum(1 for item in translations if not item)
+        results = list(pool.map(translate_one, payload.texts))
+    translations = [item[0] if item else "" for item in results]
+    failed = sum(1 for item in results if item is None or not item[0])
+    models = {item[1] for item in results if item is not None and item[1] != "local"}
+    model = next(iter(models)) if models else "local"
     return TranslateBatchOut(
         translations=translations,
         target_language=payload.target_language,
-        model="batch",
-        mock=False,
+        model=model,
+        mock=not models,
         failed=failed,
     )
 
@@ -716,10 +994,13 @@ def generate_product_model_image(
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
+    generation = None
     if payload and payload.generation_id:
         generation = db.get(Generation, payload.generation_id)
         if not generation or generation.product_id != product_id:
             raise HTTPException(status_code=404, detail="指定的文案不存在")
+    # 模特图同样是第 5 步产物：必须先有当前 active、已确认、合规通过的文案。
+    require_generation_ready(db, product, generation, action="image-set")
 
     extra_prompt = payload.prompt if payload else None
 
@@ -750,13 +1031,13 @@ def generate_product_model_image(
         .all()
     )
     source = next((row for row in rows if row.source == "upload"), None)
-    relative = source.image_url.removeprefix("/media/") if source else None
-    if not relative and product.image_url:
-        relative = product.image_url.removeprefix("/media/")
-    if not relative:
+    source_url = source.image_url if source else None
+    if not source_url:
+        source_url = product.image_url
+    if not source_url:
         raise HTTPException(status_code=400, detail="请先上传真实样衣主图")
-    path = Path(settings.storage_dir) / relative
-    if not path.is_file():
+    path = resolve_media_path(source_url)
+    if path is None:
         raise HTTPException(status_code=404, detail="真实样衣主图文件不存在")
 
     # 细节识别放在容量/主图校验之后、生成之前：只调一次，三张 prompt 复用；
@@ -851,6 +1132,13 @@ def edit_product_model_image(
     if product.garment_type not in {"women_panty", "men_panty"}:
         raise HTTPException(status_code=400, detail="AI 多图编辑目前只支持裤装")
 
+    generation = None
+    if payload and payload.generation_id:
+        generation = db.get(Generation, payload.generation_id)
+        if not generation or generation.product_id != product_id:
+            raise HTTPException(status_code=404, detail="指定的文案不存在")
+    require_generation_ready(db, product, generation, action="image-set")
+
     db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
     count = (
         db.query(func.count(ProductImage.id))
@@ -868,13 +1156,13 @@ def edit_product_model_image(
         .all()
     )
     source_row = next((row for row in rows if row.source == "upload"), None)
-    relative = source_row.image_url.removeprefix("/media/") if source_row else None
-    if not relative and product.image_url:
-        relative = product.image_url.removeprefix("/media/")
-    if not relative:
+    source_url = source_row.image_url if source_row else None
+    if not source_url:
+        source_url = product.image_url
+    if not source_url:
         raise HTTPException(status_code=400, detail="请先上传真实平铺商品图")
-    source_path = Path(settings.storage_dir) / relative
-    if not source_path.is_file():
+    source_path = resolve_media_path(source_url)
+    if source_path is None:
         raise HTTPException(status_code=404, detail="真实平铺商品图文件不存在")
     source_bytes = source_path.read_bytes()
 
@@ -890,8 +1178,8 @@ def edit_product_model_image(
     )
     base_bytes: bytes | None = None
     if base_row:
-        base_path = Path(settings.storage_dir) / base_row.image_url.removeprefix("/media/")
-        if base_path.is_file():
+        base_path = resolve_media_path(base_row.image_url)
+        if base_path is not None:
             base_bytes = base_path.read_bytes()
 
     if base_bytes is None:
@@ -955,13 +1243,14 @@ def delete_product_image(
     image = db.get(ProductImage, image_id)
     if not image or image.product_id != product_id:
         raise HTTPException(status_code=404, detail="图片不存在")
-    target = Path(settings.storage_dir) / image.image_url.removeprefix("/media/")
+    target = resolve_media_path(image.image_url)
     db.delete(image)
     db.commit()
-    try:
-        target.unlink(missing_ok=True)
-    except OSError:
-        pass
+    if target is not None:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
     return Response(status_code=204)
 
 
@@ -998,15 +1287,7 @@ def generate_image_set(
         if not requested or requested.product_id != product_id:
             raise HTTPException(status_code=404, detail="指定的文案不存在")
 
-    active = resolve_active_generation(db, product)
-    if active is None:
-        raise HTTPException(status_code=409, detail="请先生成宣传内容")
-    if requested is not None and requested.id != active.id:
-        raise HTTPException(
-            status_code=409,
-            detail="只能为当前文案版本生成套图，请先切换版本",
-        )
-    generation = active
+    generation = require_generation_ready(db, product, requested, action="image-set")
     content = generation.content
     snapshot = Generation(
         id=generation.id,
@@ -1025,14 +1306,6 @@ def generate_image_set(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    if generation.content_confirmed_at is None:
-        raise HTTPException(status_code=409, detail="请先确认对外文案")
-    if generation.compliance_score is None or generation.compliance_score < 100:
-        raise HTTPException(
-            status_code=409,
-            detail="当前文案未通过合规检查，请先完成第 4 步",
-        )
-
     # 对样衣行加锁串行化“重新生成套图”：否则两个请求会各自保留一套生成图，
     # 最终出现重复套图或旧行删不干净。
     db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
@@ -1061,8 +1334,9 @@ def generate_image_set(
     directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     old_paths = [
-        Path(settings.storage_dir) / row.image_url.removeprefix("/media/")
+        path
         for row in generated_rows
+        if (path := resolve_media_path(row.image_url)) is not None
     ]
     created: list[ProductImage] = []
     try:
@@ -1181,9 +1455,7 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    generation = resolve_active_generation(db, product)
-    if generation is None or generation.content_confirmed_at is None:
-        raise HTTPException(status_code=409, detail="请先确认对外文案后再导出")
+    generation = require_generation_ready(db, product, action="image-set")
     images = [
         image
         for image in db.query(ProductImage)
@@ -1313,8 +1585,12 @@ def update_product(
     _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    old_title = product.title
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(product, key, value)
+    if product.title != old_title:
+        # 标题是文案事实的一部分；卖家改标题后旧文本/旧合规不能继续套用。
+        _mark_generations_stale(db, product, "样衣标题已修改")
     db.commit()
     db.refresh(product)
     return product
@@ -1431,6 +1707,7 @@ def update_product_attribute(
     product.attributes = attrs
     if product.status == "confirmed":
         product.status = "recognized"
+    _mark_generations_stale(db, product, "商品属性已修改")
     db.commit()
     db.refresh(product)
     return product
@@ -1485,6 +1762,7 @@ def update_size_chart(
     attrs = dict(product.attributes or {})
     attrs["size_chart"] = rows
     product.attributes = attrs
+    _mark_generations_stale(db, product, "尺码表已修改")
     db.commit()
     db.refresh(product)
     return product
@@ -1509,6 +1787,11 @@ def confirm_product_attributes(
 
     attrs = product.attributes or {}
     items = attrs.get("items", {}) if isinstance(attrs, dict) else {}
+    if attrs.get("mock") is True and not settings.allow_mock_confirm:
+        raise HTTPException(
+            status_code=409,
+            detail="当前属性来自演示识别（mock），不能确认为真实商品属性，请重新识别；演示模式需显式开启 ALLOW_MOCK_CONFIRM",
+        )
     required = [field["key"] for field in fields_for(product.garment_type)]
     missing = [key for key in required if key not in items]
     if missing:
@@ -1556,11 +1839,13 @@ def delete_product(
 
     image_url = product.image_url
     targets = [
-        Path(settings.storage_dir) / image.image_url.removeprefix("/media/")
+        path
         for image in db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
+        if (path := resolve_media_path(image.image_url)) is not None
     ]
-    if image_url and image_url.startswith("/media/"):
-        targets.append(Path(settings.storage_dir) / Path(image_url).name)
+    product_image_path = resolve_media_path(image_url)
+    if product_image_path is not None:
+        targets.append(product_image_path)
 
     db.execute(delete(ProductImage).where(ProductImage.product_id == product_id))
     db.execute(delete(Generation).where(Generation.product_id == product_id))
@@ -1587,8 +1872,10 @@ def recognize_product(
 ) -> Product:
     """调用视觉服务识别样衣图片，覆盖 attributes 并置 recognized。
 
-    识别结果包含每个字段的 value/confidence/evidence；识别失败异常直接上抛，
-    由全局 500 处理——此时不应把旧属性清空，所以赋值发生在服务返回之后。
+    识别结果包含每个字段的 value/confidence/evidence。VISION_MODE=qwen 时模型/
+    网络/图片解析失败抛 RecognitionError，这里转 502；写库发生在服务成功返回之后，
+    所以失败不会清空旧属性、也不会把商品状态改成 recognized。只有显式
+    VISION_MODE=mock 演示模式才返回 mock=true 的结果。
     识别成功后在后台 best-effort 跑自动 OCR/视觉分析（t94）：不进请求等待链路，
     没 Key/超时/失败只记日志，不阻塞第 1 步，也不覆盖手工填写。
     """
@@ -1597,8 +1884,13 @@ def recognize_product(
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
-    product.attributes = recognize(product.image_url, product.garment_type)
+    try:
+        result = recognize(product.image_url, product.garment_type)
+    except RecognitionError as exc:
+        raise HTTPException(status_code=502, detail=f"识别失败：{exc}") from exc
+    product.attributes = result
     product.status = "recognized"
+    _mark_generations_stale(db, product, "识别结果已更新")
     db.commit()
     db.refresh(product)
     background_tasks.add_task(run_auto_evidence_for_product, product.id)
@@ -1642,12 +1934,14 @@ def _create_generation(
     platform: str,
     language: str,
     variant: str = "stable",
+    zh_content: dict | None = None,
 ) -> Generation:
     """内部函数：为一组 平台×语言×版本 生成文案并落库。
 
     前置：属性已识别（有 items）且 workflow 判定可生成，否则 409。
     compliance_score 这里先写“展示分”（content["scores"]["comp"]），
     它不是真实合规结论；第 4 步 check_generation 会用规则引擎重算并覆盖。
+    zh_content 为同一平台/版本的中文原稿，非中文生成时传给 build_listing 作为翻译底稿。
     """
     reason = generation_ready_error(product)
     if reason:
@@ -1667,6 +1961,7 @@ def _create_generation(
         variant,
         sources=sources or None,
         rag=rag,
+        zh_content=zh_content,
     )
     generation = Generation(
         id=str(uuid4()),
@@ -1678,6 +1973,7 @@ def _create_generation(
         content=content,
         original_content=content,
         compliance_score=content["scores"]["comp"],
+        facts_hash=_product_facts_hash(product),
         cost_cny=float(content.get("cost_cny") or 0.0),
         latency_ms=int(content.get("latency_ms") or 0),
     )
@@ -1692,13 +1988,37 @@ def _create_chinese_original(
     product: Product,
     platform: str,
     variant: str,
+    force: bool = False,
 ) -> Generation:
     """非中文文案生成前，先确保有一份中文原稿。
 
     为什么先中文：英文/印尼文/泰文都从同一份中文原稿翻译，术语和卖点一致。
     为什么删旧稿：同一 平台×版本 的未确认中文稿会被新稿替代，避免版本膨胀；
     已确认（content_confirmed_at 非空）的旧稿保留，不覆盖人工决定。
+    为什么复用：同一商品事实下已有未降级（mock 非 true）的当前中文稿时直接复用，
+    避免每次生成外语/批量重跑都白烧一次中文 LLM 调用；force=True 时强制重生。
     """
+    facts_hash = _product_facts_hash(product)
+    if not force:
+        latest = (
+            db.query(Generation)
+            .filter(
+                Generation.product_id == product.id,
+                Generation.platform == platform,
+                Generation.language == "zh",
+                Generation.variant == variant,
+            )
+            .order_by(Generation.created_at.desc(), Generation.id.desc())
+            .first()
+        )
+        if (
+            latest is not None
+            and latest.facts_hash == facts_hash
+            and isinstance(latest.content, dict)
+            and bool(latest.content)
+            and latest.content.get("mock") is not True
+        ):
+            return latest
     fresh = _create_generation(db, product, platform, "zh", variant)
     superseded = (
         db.query(Generation)
@@ -1743,13 +2063,20 @@ def generate_listing(
     reason = generation_ready_error(product)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
+    zh_content = None
     if payload.language != "zh":
         try:
-            _create_chinese_original(db, product, payload.platform, payload.variant)
+            zh = _create_chinese_original(db, product, payload.platform, payload.variant)
+            zh_content = zh.content if isinstance(zh.content, dict) else None
         except Exception:
             logger.exception("Chinese original generation failed")
     return _create_generation(
-        db, product, payload.platform, payload.language, payload.variant
+        db,
+        product,
+        payload.platform,
+        payload.language,
+        payload.variant,
+        zh_content=zh_content if payload.language != "zh" else None,
     )
 
 
@@ -1798,13 +2125,22 @@ def generate_batch(
     # 并发执行时多个 worker 会互相删掉对方刚插入的 zh 行。
     ids: list[str] = []
     errors: list[BatchGenerationError] = []
+    zh_content_by_platform: dict[str, dict | None] = {}
     for platform in platforms:
         try:
-            zh = _create_chinese_original(db, product, platform, "stable")
+            # force=False 时 _create_chinese_original 会复用同一商品事实下未降级的 zh 原稿，
+            # 避免批量重跑每次白烧 3 次中文调用；force=True 才强制重写。
+            zh = _create_chinese_original(
+                db, product, platform, "stable", force=payload.force
+            )
             ids.append(zh.id)
+            zh_content_by_platform[platform] = (
+                dict(zh.content) if isinstance(zh.content, dict) else None
+            )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Batch Chinese original generation failed")
             db.rollback()
+            zh_content_by_platform[platform] = None
             errors.append(
                 BatchGenerationError(
                     platform=platform,
@@ -1832,13 +2168,19 @@ def generate_batch(
                         Generation.language == language,
                         Generation.variant == "stable",
                     )
-                    .order_by(Generation.created_at.desc())
+                    .order_by(Generation.created_at.desc(), Generation.id.desc())
                     .first()
                 )
-                if existing is not None:
+                current_hash = _product_facts_hash(worker_product)
+                if existing is not None and existing.facts_hash in (None, current_hash):
                     return existing.id
             generation = _create_generation(
-                worker_db, worker_product, platform, language, "stable"
+                worker_db,
+                worker_product,
+                platform,
+                language,
+                "stable",
+                zh_content=zh_content_by_platform.get(platform),
             )
             return generation.id
         finally:
@@ -1936,11 +2278,18 @@ def update_generation_content(
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     _assert_generation_access(generation, user)
-    if generation.content != payload.content:
+    content_changed = generation.content != payload.content
+    if content_changed:
         generation.content = payload.content
         generation.content_confirmed_at = None
-    if recheck:
-        generation.compliance_score = assess_compliance(generation)["score"]
+    if content_changed or recheck:
+        # 改稿必须让旧合规结论和人工确认一起失效：否则“旧 100 分 + 新文案”
+        # 可以继续导出。recheck=False 只是不额外触发模型调用，不能保留旧分。
+        if content_changed:
+            _invalidate_generation_content(generation)
+        result = assess_compliance(generation)
+        generation.compliance_score = result["score"]
+        generation.compliance_checks = result["checks"]
     db.commit()
     db.refresh(generation)
     return generation
@@ -1955,9 +2304,9 @@ def confirm_generation_content(
     """确认“当前 active 版本”的对外文案。
 
     只能确认 active 版本：避免用户切到 A 版本却确认了 B 版本，
-    之后套图/导出拿到的是未确认稿。
+    之后套图/导出拿到的是未确认稿。确认前走统一就绪闸门（active、非 stale、
+    合规 100 分、checks 全 pass，TikTok 再跑平台规则），但这里不重算合规分。
     original_content 为空时补当前稿，保证第 5 步有对照基线。
-    这里不重跑合规：第 4 步已经要求 100 分，确认只是人的最终签字。
     """
     generation = db.get(Generation, generation_id)
     if not generation:
@@ -1966,15 +2315,17 @@ def confirm_generation_content(
     product = db.get(Product, generation.product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    active = resolve_active_generation(db, product)
-    if active is None or active.id != generation.id:
-        raise HTTPException(
-            status_code=409,
-            detail="只能确认当前文案版本，请先切换版本",
-        )
+    require_generation_ready(
+        db,
+        product,
+        generation,
+        action="confirm",
+        require_confirmed=False,
+    )
     if generation.original_content is None:
         generation.original_content = generation.content
     generation.content_confirmed_at = func.now()
+    generation.facts_hash = _product_facts_hash(product)
     db.commit()
     db.refresh(generation)
     return generation
@@ -2027,8 +2378,7 @@ def commit_generation_compliance(
     _assert_generation_access(generation, user)
     if payload.content is not None and payload.content != generation.content:
         generation.content = payload.content
-        generation.content_confirmed_at = None
-        generation.compliance_score = None
+        _invalidate_generation_content(generation)
     # 结论永远由服务端算：前端传来的 checks 只当展示数据。
     # 传 rule_id 时只重判该条，其余复用 generation 上最近一次完整结论；
     # 没传就整篇重跑规则引擎。
@@ -2324,29 +2674,18 @@ def export_generation(
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     _assert_generation_access(generation, user)
-    if generation.content_confirmed_at is None:
-        raise HTTPException(status_code=409, detail="请先确认对外文案后再导出")
     product = generation.product
-    active = resolve_active_generation(db, product)
-    if active is None or active.id != generation.id:
-        raise HTTPException(
-            status_code=409,
-            detail="只能导出当前文案版本，请先切换版本",
-        )
-    # 导出闸门不能只信 content_confirmed_at：用户可能先在 100 分时确认，
-    # 再改稿把分数降到 85，旧的确认时间仍然存在。这里读取当前分，
-    # 任何“无分 / 低于 100 / 合规报告不允许”的情况都在生成 ZIP 前拒绝。
-    if generation.compliance_score is None:
-        raise HTTPException(
-            status_code=409,
-            detail="请先完成合规检查后再导出",
-        )
-    if generation.compliance_score < 100:
-        raise HTTPException(
-            status_code=409,
-            detail=f"当前合规分 {generation.compliance_score}，需 100 分才能导出",
-        )
     content = payload.content if payload and payload.content else generation.content
+    # 统一闸门：active、确认、商品事实 stale、合规分/检查、TikTok 平台/人工复核。
+    platform_report_out: dict = {}
+    require_generation_ready(
+        db,
+        product,
+        generation,
+        action="export",
+        content=content,
+        platform_report_out=platform_report_out,
+    )
     snapshot = Generation(
         id=generation.id,
         product_id=generation.product_id,
@@ -2380,109 +2719,9 @@ def export_generation(
     # 仅“人工复核”类 skipped 可以放行，但必须在响应与 manifest 留下 warning，
     # 不能把“没自动验证”伪装成“平台审核通过”。
     if generation.platform == "tiktok":
-        # t89：把该版本的人工确认记录挂到临时 snapshot 上，规则评估才能
-        # 判断 manual-only skipped 是否已全部确认；snapshot 不写库。
-        snapshot.manual_reviews = (
-            db.query(ComplianceManualReview)
-            .filter(ComplianceManualReview.generation_id == generation_id)
-            .all()
-        )
-        platform_report = evaluate_platform_rules(snapshot)
-        # 人工确认状态始终以数据库记录为准，不从 evaluate_platform_rules 的返回值
-        # 继承：这样即使测试/插件返回同一份缓存报告，或客户端伪造字段，也不会
-        # 把未确认误当通过。source of truth = snapshot.manual_reviews。
-        required_manual_ids = list(platform_report.get("manual_review_rule_ids") or [])
-        confirmed_ids = {
-            review.rule_id
-            for review in (snapshot.manual_reviews or [])
-            if review.status == "confirmed"
-        }
-        platform_report["manual_review_confirmed"] = not required_manual_ids or set(
-            required_manual_ids
-        ) <= confirmed_ids
-        platform_report["manual_review_pending_rule_ids"] = [
-            rule_id for rule_id in required_manual_ids if rule_id not in confirmed_ids
-        ]
-        platform_report["manual_reviews"] = [
-            {
-                "id": review.id,
-                "generation_id": review.generation_id,
-                "rule_id": review.rule_id,
-                "fields": list(review.fields or []),
-                "note": review.note,
-                "confirmed_by": review.confirmed_by,
-                "confirmed_by_id": review.confirmed_by_id,
-                "confirmed_at": (
-                    review.confirmed_at.isoformat() if review.confirmed_at else None
-                ),
-                "status": review.status,
-                "revoked_by": review.revoked_by,
-                "revoked_at": (
-                    review.revoked_at.isoformat() if review.revoked_at else None
-                ),
-                "review_note": review.review_note,
-            }
-            for review in (snapshot.manual_reviews or [])
-            if review.status == "confirmed"
-        ]
-        if platform_report.get("market_region_required"):
-            raise HTTPException(
-                status_code=409,
-                detail=platform_report.get("platform_error")
-                or "TikTok 必须选择目标市场（market_region）后再导出",
-            )
-        if (
-            platform_report.get("manual_review_required")
-            and not platform_report.get("manual_review_confirmed", True)
-            and platform_report.get("platform_export_allowed")
-        ):
-            pending = list(platform_report.get("manual_review_pending_rule_ids") or [])
-            details = {
-                item["rule_id"]: item
-                for item in platform_report.get("rules_skipped_details", [])
-                if item.get("rule_id") in set(pending)
-            }
-            reasons: list[str] = []
-            for rule_id in pending[:8]:
-                detail = details.get(rule_id, {})
-                fields = detail.get("missing_fields") or detail.get("manual_fields") or []
-                field_text = "、".join(fields) if fields else "（未记录字段）"
-                reasons.append(f"{rule_id}（字段：{field_text}）")
-            if not reasons:
-                reasons.append("存在未确认的人工复核规则")
-            raise HTTPException(
-                status_code=409,
-                detail="TikTok 人工复核项未全部确认，禁止导出：" + "；".join(reasons),
-            )
-        if not platform_report["platform_export_allowed"]:
-            failed = [
-                item
-                for item in platform_report.get("platform_checks", [])
-                if item["level"] in {"warn", "high"}
-            ]
-            blocking_ids = set(platform_report.get("platform_blocking_skipped") or [])
-            blocking = [
-                item
-                for item in platform_report.get("rules_skipped_details", [])
-                if item["rule_id"] in blocking_ids
-            ]
-            reasons: list[str] = []
-            if platform_report.get("platform_fallback"):
-                reasons.append("TikTok 平台规则数据未加载，无法完成平台合规检查")
-            for item in failed[:8]:
-                reasons.append(
-                    f"{item['rule_id']}（{item['level']}）：{item['message']}"
-                )
-            for item in blocking[:8]:
-                missing = "、".join(item.get("missing_fields") or [])
-                extra = f"；缺 {missing}" if missing else ""
-                reasons.append(f"{item['rule_id']}：{item['detail']}{extra}")
-            if not reasons:
-                reasons.append("平台规则未全部通过")
-            raise HTTPException(
-                status_code=409,
-                detail="TikTok 平台合规未通过，禁止导出：" + "；".join(reasons),
-            )
+        platform_report = platform_report_out.get("platform_report")
+        if platform_report is None:
+            platform_report = _build_platform_report(db, generation, content)
         report.update(
             {
                 "platform": "tiktok",
@@ -2620,7 +2859,7 @@ def annotation_fields(
 
 @router.get("/annotations/stats", response_model=AnnotationStats)
 def annotation_stats(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("admin", "labeler", "reviewer")),
     db: Session = Depends(get_db),
 ) -> AnnotationStats:
     """标注统计。
@@ -2662,7 +2901,7 @@ def annotation_stats(
 def annotation_queue(
     status: str = "all",
     limit: int = 100,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("admin", "labeler", "reviewer")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     """标注/复核队列。
@@ -2684,7 +2923,9 @@ def annotation_queue(
         elif status == "reviewed":
             query = query.filter(Annotation.status == "reviewed")
         elif status == "rejected":
-            query = query.filter(Annotation.status == "rejected")
+            # reviewer 的可见范围在 _annotation_scope_query 已限定为 submitted/reviewed，
+            # rejected 永远不可见；这里显式返回空集，避免落到 else 把全部待复核数据拉出来。
+            query = query.filter(Annotation.id.is_(None))
         else:
             query = query.filter(Annotation.status.in_(("submitted", "reviewed")))
     else:
@@ -2741,7 +2982,7 @@ def annotation_export(
 @router.get("/annotations/{product_id}")
 def get_annotation(
     product_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("admin", "labeler", "reviewer")),
     db: Session = Depends(get_db),
 ) -> dict:
     """读取某样衣的标注详情（登录）。
@@ -2756,18 +2997,13 @@ def get_annotation(
         db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
     )
 
-    if annotation is not None:
-        if (
-            user.role == "labeler"
-            and annotation.labeler_id is not None
-            and annotation.labeler_id != user.id
-        ):
-            raise HTTPException(status_code=403, detail="只能查看自己标注的样本")
-        if user.role == "reviewer" and annotation.status not in {
-            "submitted",
-            "reviewed",
-        }:
+    if user.role == "reviewer":
+        # 复核员只能看已进入复核流程的样本；未标注/草稿/驳回都不可见。
+        if annotation is None or annotation.status not in {"submitted", "reviewed"}:
             raise HTTPException(status_code=403, detail="该样本尚未提交复核")
+    elif user.role == "labeler" and annotation is not None:
+        if annotation.labeler_id is not None and annotation.labeler_id != user.id:
+            raise HTTPException(status_code=403, detail="只能查看自己标注的样本")
 
     return {
         "product": ProductOut.model_validate(product),
@@ -2830,7 +3066,7 @@ def save_annotation(
 def submit_annotation(
     product_id: str,
     payload: AnnotationSubmit,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("labeler", "admin")),
     db: Session = Depends(get_db),
 ) -> AnnotationOut:
     """提交标注，进入复核队列。
