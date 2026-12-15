@@ -436,6 +436,35 @@ def test_annotation_cross_user_access_is_rejected(client, auth, users) -> None:
     assert client.get("/api/v1/annotations/stats").status_code == 401
 
 
+# 数据隔离：六步工作台上传的样衣不能进入标注队列；标注上传单独标记。
+def test_workflow_product_is_not_added_to_annotation_queue(client, auth) -> None:
+    workflow = _create_product(client, headers=auth["admin"])
+    annotation = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"ANN-{uuid4().hex[:8]}",
+            "title": "标注数据集样衣",
+            "dataset_type": "annotation",
+        },
+        headers=auth["admin"],
+    )
+    assert annotation.status_code == 201, annotation.text
+    annotation_id = annotation.json()["id"]
+
+    queue = client.get("/api/v1/annotations/queue?status=all", headers=auth["admin"])
+    assert queue.status_code == 200
+    queue_ids = {item["product"]["id"] for item in queue.json()}
+    assert workflow["id"] not in queue_ids
+    assert annotation_id in queue_ids
+
+    # 工作台列表也不展示标注样本。
+    products = client.get("/api/v1/products", headers=auth["admin"])
+    assert products.status_code == 200
+    product_ids = {item["id"] for item in products.json()}
+    assert workflow["id"] in product_ids
+    assert annotation_id not in product_ids
+
+
 # 保护提交的事务性：8 项必填只填 1 项时 422，且数据库不能留下半条标注。
 def test_submit_validation_does_not_persist_partial_annotation(client, auth) -> None:
     client.headers.update(auth["admin"])

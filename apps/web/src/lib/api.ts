@@ -262,6 +262,8 @@ export type Product = {
   garment_type?: GarmentType;
   /** 目标市场；旧数据缺省时按 GLOBAL（待选）展示。 */
   market_region?: MarketRegion | string;
+  /** 数据用途：workflow=六步生图，annotation=标注数据集。 */
+  dataset_type?: "workflow" | "annotation";
   /** t76 平台数据源字段：缺省/空值表示“未提供”，合规会把它算进 skipped。 */
   brand?: string | null;
   brand_authorized?: boolean | null;
@@ -471,6 +473,8 @@ export function createProduct(input: {
   garment_type?: GarmentType;
   /** 目标市场：不传后端按 GLOBAL（待选），新建表单默认传 ID。 */
   market_region?: MarketRegion;
+  /** 数据用途：工作台默认 workflow；标注上传必须传 annotation。 */
+  dataset_type?: "workflow" | "annotation";
   /** 以下均为可选的平台数据源；不传 = 未采集，平台规则会据此 skipped，而不是伪造通过。 */
   brand?: string;
   brand_authorized?: boolean;

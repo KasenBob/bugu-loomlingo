@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 GarmentType = Literal["bra", "women_panty", "men_panty"]
 # 目标市场：GLOBAL=待选（保留全量 advisory 规则）；具体国家只跑该国规则。
 MarketRegion = Literal["GLOBAL", "ID", "TH", "MY", "VN", "PH", "US"]
+DatasetType = Literal["workflow", "annotation"]
 
 
 class HealthResponse(BaseModel):
@@ -63,6 +64,8 @@ class ProductCreate(BaseModel):
     garment_type: GarmentType = "bra"
     # 目标市场不传=待选 GLOBAL；平台规则仍会检查，但不会按某国过滤。
     market_region: MarketRegion = "GLOBAL"
+    # 数据用途：默认 workflow；标注上传页显式传 annotation。
+    dataset_type: DatasetType = "workflow"
     brand: str | None = Field(default=None, max_length=128)
     brand_authorized: bool | None = None
     brand_authorization_document: str | None = Field(default=None, max_length=500)
@@ -137,6 +140,7 @@ class ProductOut(BaseModel):
     # 地区/平台数据字段：旧库补列后已有行默认 GLOBAL；其余缺省为空，
     # 表示“未采集”，对应规则会进 skipped 而不是伪造 pass。
     market_region: MarketRegion = "GLOBAL"
+    dataset_type: DatasetType = "workflow"
     brand: str | None = None
     brand_authorized: bool | None = None
     brand_authorization_document: str | None = None

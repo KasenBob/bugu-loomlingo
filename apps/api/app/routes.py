@@ -1209,6 +1209,7 @@ def create_product(
         attributes={},
         garment_type=payload.garment_type,
         market_region=payload.market_region,
+        dataset_type=payload.dataset_type,
         brand=payload.brand,
         brand_authorized=payload.brand_authorized,
         brand_authorization_document=payload.brand_authorization_document,
@@ -1253,7 +1254,8 @@ def list_products(
     固定 limit 50 是演示取舍：数据量小，避免引入游标分页的复杂度；
     按 created_at 倒序，最近创建的排前面。
     """
-    query = db.query(Product)
+    # 工作台只展示六步生图样衣；标注样本在 /label 独立维护。
+    query = db.query(Product).filter(Product.dataset_type == "workflow")
     if user is not None and user.role == "user":
         query = query.filter(Product.owner_id == user.id)
     return query.order_by(Product.created_at.desc()).limit(50).all()
@@ -2562,13 +2564,15 @@ def annotation_stats(
     draft 的口径：已建草稿 + 还没建标注的样衣；
     pending = total - submitted - reviewed，表示还没进入复核的数量。
     """
-    total = db.query(Product).count()
+    annotation_products = db.query(Product).filter(
+        Product.dataset_type == "annotation"
+    )
+    total = annotation_products.count()
     submitted = db.query(Annotation).filter(Annotation.status == "submitted").count()
     reviewed = db.query(Annotation).filter(Annotation.status == "reviewed").count()
     draft = (
         db.query(Annotation).filter(Annotation.status == "draft").count()
-        + db.query(Product)
-        .outerjoin(Annotation, Annotation.product_id == Product.id)
+        + annotation_products.outerjoin(Annotation, Annotation.product_id == Product.id)
         .filter(Annotation.id.is_(None))
         .count()
     )
@@ -2600,7 +2604,7 @@ def annotation_queue(
     """
     query = db.query(Product, Annotation).outerjoin(
         Annotation, Annotation.product_id == Product.id
-    )
+    ).filter(Product.dataset_type == "annotation")
 
     if user.role == "labeler":
         # 标注员只看“还没人标注”的样衣 + 自己已认领的样衣，避免抢别人的任务。

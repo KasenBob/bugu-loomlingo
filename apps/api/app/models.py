@@ -80,6 +80,11 @@ class Product(Base):
     market_region: Mapped[str] = mapped_column(
         String(16), default="GLOBAL", server_default="GLOBAL"
     )
+    # 数据用途：workflow=六步生图工作台样衣；annotation=标注/复核数据集。
+    # 两个入口必须隔离：六步上传不进标注队列，标注上传不进工作台列表。
+    dataset_type: Mapped[str] = mapped_column(
+        String(20), default="workflow", server_default="workflow"
+    )
     # 平台规则需要的商品数据。字段允许为空：缺数据时规则进 skipped 交人工，
     # 不把“没填”伪装成“合规”或“违规”。价格字段是 t75 新表的过渡落点。
     brand: Mapped[str | None] = mapped_column(String(128), nullable=True)

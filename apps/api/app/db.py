@@ -131,6 +131,10 @@ def init_db() -> None:
             "alter table if exists products add column if not exists price_history jsonb",
             "alter table if exists products add column if not exists market_reference_price numeric(12,2)",
             "alter table if exists products add column if not exists activity_record jsonb",
+            (
+                "alter table if exists products add column if not exists "
+                "dataset_type varchar(20) not null default 'workflow'"
+            ),
             "alter table if exists product_images add column if not exists width_px integer",
             "alter table if exists product_images add column if not exists height_px integer",
             "alter table if exists product_images add column if not exists video_meta jsonb",
@@ -141,6 +145,15 @@ def init_db() -> None:
             text(
                 "alter table if exists generations "
                 "add column if not exists compliance_checks jsonb"
+            )
+        )
+        # 旧数据里已有 Annotation 的样衣视为标注数据集，其余默认 workflow；
+        # 重复执行幂等，方便本地旧库升级。
+        conn.execute(
+            text(
+                "update products set dataset_type = 'annotation' "
+                "where dataset_type = 'workflow' and id in "
+                "(select product_id from annotations)"
             )
         )
         # t93：人工复核撤销/驳回审计列。新表由 create_all 直接建全；
@@ -179,6 +192,12 @@ def init_db() -> None:
             text(
                 "create index if not exists ix_products_owner_id "
                 "on products (owner_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "create index if not exists ix_products_dataset_type "
+                "on products (dataset_type)"
             )
         )
         conn.execute(

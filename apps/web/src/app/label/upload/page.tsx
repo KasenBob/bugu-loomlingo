@@ -129,6 +129,7 @@ export default function LabelUploadPage() {
         await createProduct({
           title: item.file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "未命名样衣",
           image_url: uploaded.url,
+          dataset_type: "annotation",
         });
         created += 1;
       }
