@@ -151,9 +151,13 @@ def init_db() -> None:
         # 重复执行幂等，方便本地旧库升级。
         conn.execute(
             text(
+                "do $$ begin "
+                "if to_regclass('public.products') is not null "
+                "and to_regclass('public.annotations') is not null then "
                 "update products set dataset_type = 'annotation' "
                 "where dataset_type = 'workflow' and id in "
-                "(select product_id from annotations)"
+                "(select product_id from annotations); "
+                "end if; end $$"
             )
         )
         # t93：人工复核撤销/驳回审计列。新表由 create_all 直接建全；
