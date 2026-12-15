@@ -1,0 +1,628 @@
+{
+  "format": "bugu-kg-ontology-document",
+  "schema_version": "0.1.0",
+  "name": "布谷织译知识图谱 ontology",
+  "status": "draft-contract",
+  "updated_at": "2026-12-15",
+  "language": "zh-CN",
+  "scope_note": "设计与契约文件，不引入业务代码改动。ontology 定义节点、边、字段、受控词表、证据链和标注 JSONL 映射；三元组生成脚本与入库表结构属于后续任务。",
+  "source_of_truth": {
+    "annotation_fields": "apps/api/app/services/annotation.py（ANNOTATION_FIELDS / WOMEN_PANTY_FIELDS / MEN_PANTY_FIELDS / FIELDS_BY_GARMENT）",
+    "annotation_export": "apps/api/app/services/annotation.py::submitted_jsonl（GET /api/v1/annotations/export）",
+    "data_dictionary": "docs/交付文档/数据管理说明.md",
+    "models": "apps/api/app/models.py",
+    "platform_rules": "docs/平台规则/tiktok.rules.json（schema_version 1.1.0）",
+    "platform_region_contract": "docs/平台规则/TikTok-Shop-地区与数据源契约.md",
+    "knowledge_seed": "apps/api/app/knowledge/seed_data.py",
+    "roadmap": "docs/待做清单.md（P1 · 知识图谱）"
+  },
+  "id_conventions": {
+    "Category": "category:<garment_type>[:<slug>]",
+    "Attribute": "attribute:<attribute_key>",
+    "AttributeValue": "av:<attribute_key>:<canonical_slug>",
+    "Material": "material:<slug>",
+    "Craft": "craft:<slug>",
+    "Style": "style:<slug>",
+    "SellingPoint": "selling_point:<slug>",
+    "Origin": "origin:<code>",
+    "Market": "market:<platform>:<region>",
+    "Rule": "rule:<platform>:<rule_id>",
+    "Image": "image:<product_id>:main 或 image:<product_id>:<product_image_id>",
+    "Annotation": "annotation:<annotation_id>",
+    "Product": "product:<product_id>",
+    "edge": "<EDGE_TYPE>:<from_id>|<to_id>",
+    "slug_policy": "canonical_slug 使用小写 ASCII、下划线分隔；同一 canonical 值在列出的 garment_types/attribute_key 上下文内只建一个节点。"
+  },
+  "required": {
+    "node_common": ["id", "type", "name", "aliases", "category", "source", "confidence"],
+    "edge_common": ["id", "type", "from", "to", "source", "confidence"],
+    "node_specific": {
+      "Category": ["value"],
+      "Attribute": ["value"],
+      "AttributeValue": ["value", "attribute_key", "alias_status"],
+      "Material": ["value"],
+      "Craft": ["value"],
+      "Style": ["value"],
+      "SellingPoint": ["value"],
+      "Origin": ["value"],
+      "Market": ["value", "platform"],
+      "Rule": ["value", "platform", "rule_category", "level", "regions_applicable", "source_url", "effective_date", "last_verified"],
+      "Image": ["value", "image_url", "image_kind", "product_id", "image_sha256"],
+      "Annotation": ["value", "annotation_id", "product_id", "image_id", "image_sha256", "annotator", "reviewer", "reviewed_at", "annotation_status", "source_file", "source_row", "source_sha256", "split", "manifest_sha256", "extractor_version", "ingested_at"],
+      "Product": ["value", "sku", "title", "garment_type"]
+    },
+    "edge_specific": {
+      "IMAGE_SHOWS_ATTRIBUTE_VALUE": ["provenance", "attribute_key"],
+      "ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE": ["attribute_key"],
+      "CATEGORY_HAS_ATTRIBUTE": ["garment_type"],
+      "ATTRIBUTE_VALUE_IMPLIES_SELLING_POINT": [],
+      "CRAFT_USES_MATERIAL": [],
+      "PRODUCT_HAS_ORIGIN": ["provenance", "origin_country"],
+      "PRODUCT_TARGETS_MARKET": ["provenance", "market_region"],
+      "MARKET_HAS_RULE": ["platform", "source_url", "last_verified"],
+      "ANNOTATION_REFERENCES_IMAGE": ["provenance"],
+      "PRODUCT_HAS_IMAGE": ["provenance"],
+      "PRODUCT_HAS_CATEGORY": ["provenance", "garment_type"],
+      "ANNOTATION_ABOUT_PRODUCT": ["provenance"]
+    },
+    "provenance_required_for": {
+      "nodes": ["Annotation"],
+      "edges": [
+        "IMAGE_SHOWS_ATTRIBUTE_VALUE",
+        "PRODUCT_HAS_ORIGIN",
+        "PRODUCT_TARGETS_MARKET",
+        "ANNOTATION_REFERENCES_IMAGE",
+        "PRODUCT_HAS_IMAGE",
+        "PRODUCT_HAS_CATEGORY",
+        "ANNOTATION_ABOUT_PRODUCT"
+      ]
+    },
+    "provenance_annotation_evidence_non_null": [
+      "annotation_id",
+      "annotation_status",
+      "product_id",
+      "image_id",
+      "image_sha256",
+      "annotator",
+      "reviewer",
+      "reviewed_at",
+      "source_file",
+      "source_row",
+      "source_sha256",
+      "split",
+      "manifest_sha256",
+      "extractor_version",
+      "ingested_at"
+    ],
+    "provenance_product_profile_non_null": [
+      "product_id",
+      "split",
+      "manifest_sha256",
+      "extractor_version",
+      "ingested_at",
+      "source_table",
+      "source_column",
+      "source_updated_at"
+    ]
+  },
+  "fields": {
+    "id": {"type": "string", "required": true, "nullable": false, "description": "节点/边的全局唯一 ID；按 id_conventions 生成。"},
+    "type": {"type": "string", "required": true, "nullable": false, "description": "节点的 node_type 或边的 edge_type。"},
+    "name": {"type": "string", "required": true, "nullable": false, "description": "展示名（中文优先），不是别名。"},
+    "aliases": {"type": "array<string>", "required": true, "nullable": false, "default": [], "description": "别名；不含 canonical name，去首尾空白后保存，可为空数组。"},
+    "category": {"type": "string", "required": true, "nullable": false, "description": "业务上下文：Category/Product 用 garment_type 或品类域；Attribute/AttributeValue 用 attribute_key；Rule 用平台规则 category；Image 用 image_kind；其他节点用自身类型域。"},
+    "value": {"type": "string", "required": true, "nullable": false, "description": "规范化取值：Category 用品类名，Attribute 用 key，AttributeValue 用中文 canonical 值，Rule 用 rule_id，Market 用地区码，Origin 用产地码，Product 用 product_id，Annotation 用 annotation_id，Image 用 image_url。"},
+    "source": {"type": "string", "required": true, "nullable": false, "description": "来源类型；由枚举 source 约束。"},
+    "confidence": {"type": "string", "required": true, "nullable": false, "description": "可信级别；由枚举 confidence 约束。数值置信度另放 confidence_score，不用它覆盖来源级别。"},
+    "confidence_score": {"type": "number", "required": false, "nullable": true, "minimum": 0, "maximum": 1, "description": "0–1 数值置信度（仅当原数据提供时填写，不凭空估算）。"},
+    "annotator": {"type": "string", "required": false, "nullable": true, "description": "标注人展示名快照；映射 JSONL 的 labeler。"},
+    "annotator_id": {"type": "string", "required": false, "nullable": true, "description": "标注人账号 ID；需从 annotations.labeler_id 关联，JSONL 当前没有。"},
+    "reviewer": {"type": "string", "required": false, "nullable": true, "description": "复核人展示名快照；已审样本非空。"},
+    "reviewer_id": {"type": "string", "required": false, "nullable": true, "description": "复核人账号 ID；需从 annotations.reviewer_id 关联。"},
+    "reviewed_at": {"type": "string", "required": false, "nullable": true, "format": "date-time", "description": "复核时间（ISO 8601 UTC）；必须来自 annotations.reviewed_at，不能用 updated_at 代替。"},
+    "image_id": {"type": "string", "required": false, "nullable": true, "description": "Image 节点 ID；标注导出由 product_id 与 image_url 推导。"},
+    "image_sha256": {"type": "string", "required": false, "nullable": true, "pattern": "^[0-9a-f]{64}$", "description": "图片文件内容 SHA-256；用于测试集命中检测与去重，必须实际计算。"},
+    "annotation_id": {"type": "string", "required": false, "nullable": true, "description": "annotations.id；证据链主键，JSONL 当前未导出，必须从数据库补齐，不得用 hash 伪造。"},
+    "annotation_status": {"type": "string", "required": false, "nullable": true, "description": "标注状态快照；入图只允许 reviewed。"},
+    "product_id": {"type": "string", "required": false, "nullable": true, "description": "products.id。"},
+    "sku": {"type": "string", "required": false, "nullable": true, "description": "products.sku。"},
+    "title": {"type": "string", "required": false, "nullable": true, "description": "products.title。"},
+    "garment_type": {"type": "string", "required": false, "nullable": true, "description": "品类代码；由枚举 garment_type 约束。"},
+    "garment_types": {"type": "array<string>", "required": false, "nullable": true, "description": "节点/边适用的品类代码集合。"},
+    "market_region": {"type": "string", "required": false, "nullable": true, "description": "目标市场；由枚举 market_region 约束。"},
+    "origin_country": {"type": "string", "required": false, "nullable": true, "description": "原产国/地区原始文本或代码，例如 CN / 中国。"},
+    "platform": {"type": "string", "required": false, "nullable": true, "description": "平台代码；当前规则来源含 tiktok。"},
+    "rule_category": {"type": "string", "required": false, "nullable": true, "description": "平台规则 8 类映射；由枚举 rule_category 约束。"},
+    "level": {"type": "string", "required": false, "nullable": true, "description": "规则级别；枚举 warn / high。"},
+    "regions_applicable": {"type": "array<string>", "required": false, "nullable": false, "description": "规则适用地区；沿用平台规则 JSON 的 regions_applicable。"},
+    "region": {"type": "string", "required": false, "nullable": true, "description": "规则主来源地区/地区说明值，保留平台规则里的 region 字段。"},
+    "source_url": {"type": "string", "required": false, "nullable": true, "description": "官方来源 URL（规则节点必填）。"},
+    "source_title": {"type": "string", "required": false, "nullable": true, "description": "来源标题。"},
+    "source_section": {"type": "string", "required": false, "nullable": true, "description": "来源章节；可选。"},
+    "source_quote": {"type": "string", "required": false, "nullable": true, "description": "来源原文摘录；可选。"},
+    "effective_date": {"type": "string", "required": false, "nullable": true, "description": "规则生效/页面更新日期；沿用 rule JSON，未知时保留 null/unknown，不能伪造。"},
+    "last_verified": {"type": "string", "required": false, "nullable": true, "format": "date", "description": "核验日期。"},
+    "source_file": {"type": "string", "required": false, "nullable": true, "description": "标注 JSONL 源文件路径/名称。"},
+    "source_row": {"type": "integer", "required": false, "nullable": true, "minimum": 1, "description": "JSONL 1-based 行号。"},
+    "source_sha256": {"type": "string", "required": false, "nullable": true, "description": "源 JSONL 文件 SHA-256。"},
+    "source_table": {"type": "string", "required": false, "nullable": true, "description": "数据库源表名（如 annotations/products）。"},
+    "source_column": {"type": "string", "required": false, "nullable": true, "description": "数据库源字段名。"},
+    "source_updated_at": {"type": "string", "required": false, "nullable": true, "format": "date-time", "description": "源记录 updated_at；它不等于 reviewed_at。"},
+    "source_rule_id": {"type": "string", "required": false, "nullable": true, "description": "引用平台规则 rule_id；用于规则节点/市场规则边。"},
+    "knowledge_chunk_id": {"type": "string", "required": false, "nullable": true, "description": "引用 knowledge_chunks.id（如 KN-FAB-018）作为策展依据。"},
+    "image_url": {"type": "string", "required": false, "nullable": true, "description": "图片地址（products.image_url 或 product_images.image_url）。"},
+    "image_kind": {"type": "string", "required": false, "nullable": true, "description": "图片用途：main / upload / selling / material / size / scene。"},
+    "width_px": {"type": "integer", "required": false, "nullable": true, "description": "图片像素宽；空值不推断。"},
+    "height_px": {"type": "integer", "required": false, "nullable": true, "description": "图片像素高；空值不推断。"},
+    "split": {"type": "string", "required": false, "nullable": true, "description": "数据集划分；由枚举 split 约束，非 train/val 不得入图。"},
+    "manifest_sha256": {"type": "string", "required": false, "nullable": true, "pattern": "^[0-9a-f]{64}$", "description": "冻结的测试集/划分清单 SHA-256；无清单不得生成图谱。"},
+    "extractor_version": {"type": "string", "required": false, "nullable": true, "description": "三元组构建器版本。"},
+    "ingested_at": {"type": "string", "required": false, "nullable": true, "format": "date-time", "description": "入图时间（ISO 8601 UTC）。"},
+    "attribute_key": {"type": "string", "required": false, "nullable": true, "description": "属性 key：category / cup / strap / lace / fabric / craft / style / selling_points / waist_type / fit / gusset。"},
+    "alias_status": {"type": "string", "required": false, "nullable": true, "description": "属性值节点的规范化状态；枚举 alias_status。"},
+    "is_placeholder": {"type": "boolean", "required": false, "nullable": true, "description": "是否为“其他”等占位值；占位值不推导卖点。"},
+    "derivation": {"type": "string", "required": false, "nullable": true, "description": "边/节点的推导方式；枚举 derivation。"},
+    "evidence_quote": {"type": "string", "required": false, "nullable": true, "description": "支撑边的证据原文摘录（可选；来自标注备注/知识库/规则原文）。"},
+    "notes": {"type": "string", "required": false, "nullable": true, "description": "源标注备注；只作审计，不作为图谱事实。"},
+    "review_note": {"type": "string", "required": false, "nullable": true, "description": "源复核意见；只作审计，不进入事实断言。"},
+    "from": {"type": "string", "required": true, "nullable": false, "description": "边的起点节点 ID。"},
+    "to": {"type": "string", "required": true, "nullable": false, "description": "边的终点节点 ID。"},
+    "provenance": {
+      "type": "object",
+      "required": false,
+      "nullable": true,
+      "description": "证据链对象；断言节点/边必填，包含 JSONL 或数据库来源字段。",
+      "required_keys": ["product_id", "split", "manifest_sha256", "extractor_version", "ingested_at"],
+      "properties": [
+        "annotation_id",
+        "annotation_status",
+        "product_id",
+        "image_id",
+        "image_sha256",
+        "annotator",
+        "annotator_id",
+        "reviewer",
+        "reviewer_id",
+        "reviewed_at",
+        "source_file",
+        "source_row",
+        "source_sha256",
+        "source_table",
+        "source_column",
+        "source_updated_at",
+        "source_rule_id",
+        "split",
+        "manifest_sha256",
+        "extractor_version",
+        "ingested_at"
+      ]
+    }
+  },
+  "enums": {
+    "source": ["annotation_jsonl", "annotation_db", "product_profile", "platform_rule", "knowledge_base", "manual_curation"],
+    "confidence": ["official", "interpreted", "pending", "reviewed", "unverified"],
+    "annotation_status": ["draft", "submitted", "reviewed", "rejected"],
+    "split": ["train", "val", "test", "holdout", "unassigned"],
+    "garment_type": ["bra", "women_panty", "men_panty"],
+    "market_region": ["GLOBAL", "ID", "TH", "MY", "VN", "PH", "US"],
+    "platform": ["tiktok", "shopee", "lazada"],
+    "rule_category": ["COMPOSITION", "SIZE_CHART", "ORIGIN", "IMAGE", "CLAIM_EFFICACY", "ABSOLUTE", "PROMO", "IP"],
+    "level": ["warn", "high"],
+    "alias_status": ["canonical", "alias", "unmapped", "ambiguous", "other_placeholder"],
+    "derivation": ["annotation_label", "alias_normalization", "controlled_vocab", "product_profile", "rule_source", "knowledge_seed", "manual_curation"],
+    "image_kind": ["main", "upload", "selling", "material", "size", "scene"],
+    "role": ["admin", "reviewer", "labeler", "user"]
+  },
+  "node_types": {
+    "Category": {
+      "name_zh": "品类",
+      "description": "商品/标注的品类上下文；bra/women_panty/men_panty 是当前系统三种主品类，其他是标注字段的扩展选项。",
+      "id_prefix": "category:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["garment_type", "garment_types", "notes"],
+      "example": {"id": "category:bra", "type": "Category", "name": "文胸", "aliases": ["内衣", "bra"], "category": "bra", "value": "文胸", "source": "manual_curation", "confidence": "reviewed", "garment_type": "bra"}
+    },
+    "Attribute": {
+      "name_zh": "属性",
+      "description": "8 字段里的非品类属性定义；key 来自 annotation.py，跨品类共享时 garment_types 列多个值。category 字段存属性 key。",
+      "id_prefix": "attribute:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["garment_types", "notes"],
+      "example": {"id": "attribute:cup", "type": "Attribute", "name": "杯型", "aliases": ["罩杯"], "category": "cup", "value": "cup", "source": "manual_curation", "confidence": "reviewed", "garment_types": ["bra"]}
+    },
+    "AttributeValue": {
+      "name_zh": "属性值",
+      "description": "属性取值；经受控词表/别名表归一化。category 存 attribute_key，同名不同属性不合并；未映射值保留 alias_status=unmapped。",
+      "id_prefix": "av:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "attribute_key", "alias_status"],
+      "optional": ["is_placeholder", "garment_types", "provenance", "annotation_id", "product_id", "image_id", "annotator", "reviewer", "reviewed_at", "confidence_score", "notes"],
+      "example": {"id": "av:cup:no_underwire", "type": "AttributeValue", "name": "无钢圈", "aliases": ["无刚圈", "无铁圈", "无钢圈杯"], "category": "cup", "value": "无钢圈", "attribute_key": "cup", "alias_status": "canonical", "source": "manual_curation", "confidence": "reviewed"}
+    },
+    "Material": {
+      "name_zh": "材质",
+      "description": "面料/纤维/辅料节点；来自 labels.fabric 的规范值与 knowledge_base，不要把“无痕冰丝”等复合属性值直接等同单一纤维。",
+      "id_prefix": "material:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["garment_types", "notes"],
+      "example": {"id": "material:lace", "type": "Material", "name": "蕾丝", "aliases": ["lace"], "category": "material", "value": "蕾丝", "source": "knowledge_base", "confidence": "reviewed", "knowledge_chunk_id": "KN-FAB-018"}
+    },
+    "Craft": {
+      "name_zh": "工艺",
+      "description": "工艺节点；来自 labels.craft 的规范值或知识库工艺条目。",
+      "id_prefix": "craft:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["garment_types", "notes"],
+      "example": {"id": "craft:lace_splicing", "type": "Craft", "name": "蕾丝拼接", "aliases": ["蕾丝花边拼接"], "category": "craft", "value": "蕾丝拼接", "source": "manual_curation", "confidence": "reviewed", "garment_types": ["women_panty", "men_panty"]}
+    },
+    "Style": {
+      "name_zh": "风格",
+      "description": "风格节点；来自 labels.style 的规范值。",
+      "id_prefix": "style:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["garment_types", "notes"],
+      "example": {"id": "style:seamless", "type": "Style", "name": "无痕", "aliases": ["无痕风格", "seamless"], "category": "style", "value": "无痕", "source": "manual_curation", "confidence": "reviewed", "garment_types": ["bra"]}
+    },
+    "SellingPoint": {
+      "name_zh": "卖点",
+      "description": "卖点节点；来自 labels.selling_points（多选按 ' / ' 拆分）与知识库。属性值到卖点需要证据，不能把每个属性值机械连到所有卖点。",
+      "id_prefix": "selling_point:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["garment_types", "notes"],
+      "example": {"id": "selling_point:comfortable", "type": "SellingPoint", "name": "舒适", "aliases": ["comfortable"], "category": "selling_point", "value": "舒适", "source": "manual_curation", "confidence": "reviewed", "garment_types": ["bra", "women_panty", "men_panty"]}
+    },
+    "Origin": {
+      "name_zh": "产地/产业带",
+      "description": "产地、国家或产业带；当前可来自 product.origin_country、知识库“普宁/广东/中国”，不把国家码与工厂地址混为一个字符串节点。",
+      "id_prefix": "origin:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value"],
+      "optional": ["origin_country", "notes"],
+      "example": {"id": "origin:CN-GD-PN", "type": "Origin", "name": "普宁（广东，中国）", "aliases": ["普宁", "Puning"], "category": "origin", "value": "CN-GD-PN", "source": "knowledge_base", "confidence": "reviewed", "origin_country": "CN", "knowledge_chunk_id": "KN-COMP-003"}
+    },
+    "Market": {
+      "name_zh": "目标市场",
+      "description": "平台 × 地区市场节点。GLOBAL 只是“待选”占位，不建 Market 节点、不建商品-市场边；US 作为参照市场。",
+      "id_prefix": "market:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "platform"],
+      "optional": ["market_region", "notes"],
+      "example": {"id": "market:tiktok:ID", "type": "Market", "name": "TikTok Shop 印尼", "aliases": ["印尼", "Indonesia", "ID"], "category": "target_market", "value": "ID", "platform": "tiktok", "market_region": "ID", "source": "manual_curation", "confidence": "reviewed"}
+    },
+    "Rule": {
+      "name_zh": "规则",
+      "description": "平台规则节点，镜像 docs/平台规则/tiktok.rules.json 的 active rules；不复制/改写规则条件，region 与 confidence 原样保留。",
+      "id_prefix": "rule:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "platform", "rule_category", "level", "regions_applicable", "source_url", "effective_date", "last_verified"],
+      "optional": ["region", "source_title", "source_section", "source_quote", "notes"],
+      "example": {"id": "rule:tiktok:TIKTOK-IMAGE-001", "type": "Rule", "name": "商品图片最小尺寸 600×600（ID/MY/PH/TH/VN）", "aliases": [], "category": "IMAGE", "value": "TIKTOK-IMAGE-001", "platform": "tiktok", "rule_category": "IMAGE", "level": "high", "regions_applicable": ["ID", "MY", "PH", "TH", "VN"], "region": "SEA", "source_url": "https://seller-id.tokopedia.com/university/essay?knowledge_id=7065663894374161&lang=en", "effective_date": "2026-12-10", "last_verified": "2026-12-14", "source": "platform_rule", "confidence": "official"}
+    },
+    "Image": {
+      "name_zh": "图片",
+      "description": "商品主图/套图；id 以 product 与 kind 定位，image_sha256 用于内容去重和测试集命中。",
+      "id_prefix": "image:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "image_url", "image_kind", "product_id", "image_sha256"],
+      "optional": ["image_id", "width_px", "height_px", "provenance", "annotation_id", "annotator", "reviewer", "reviewed_at"],
+      "example": {"id": "image:demo-product-001:main", "type": "Image", "name": "demo-product-001 主图", "aliases": [], "category": "main", "value": "/media/demo.jpg", "image_url": "/media/demo.jpg", "image_kind": "main", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "width_px": 800, "height_px": 800, "source": "annotation_jsonl", "confidence": "reviewed"}
+    },
+    "Annotation": {
+      "name_zh": "标注",
+      "description": "已复核标注样本；仅 reviewed 且非测试集进入图谱。Annotation.id 使用 annotation:<annotation_id>，value 存 annotation_id。",
+      "id_prefix": "annotation:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "annotation_id", "product_id", "image_id", "image_sha256", "annotator", "reviewer", "reviewed_at", "annotation_status", "source_file", "source_row", "source_sha256", "split", "manifest_sha256", "extractor_version", "ingested_at"],
+      "optional": ["annotator_id", "reviewer_id", "notes", "review_note", "source_updated_at", "provenance"],
+      "example": {"id": "annotation:demo-anno-001", "type": "Annotation", "name": "demo-anno-001", "aliases": [], "category": "annotation", "value": "demo-anno-001", "annotation_id": "demo-anno-001", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "annotation_status": "reviewed", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00", "source": "annotation_jsonl", "confidence": "reviewed"}
+    },
+    "Product": {
+      "name_zh": "商品/样衣",
+      "description": "样衣商品节点；用于承载商品-产地、商品-市场、商品-品类、商品-图片关系。标注数据集商品必须满足同一套测试集排除规则。",
+      "id_prefix": "product:",
+      "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "sku", "title", "garment_type"],
+      "optional": ["market_region", "origin_country", "provenance", "source_table", "source_column", "source_updated_at"],
+      "example": {"id": "product:demo-product-001", "type": "Product", "name": "demo-product-001", "aliases": [], "category": "bra", "value": "demo-product-001", "sku": "PN-DEMO-001", "title": "示例文胸", "garment_type": "bra", "market_region": "ID", "origin_country": "CN", "source": "product_profile", "confidence": "reviewed"}
+    }
+  },
+  "edge_types": {
+    "IMAGE_SHOWS_ATTRIBUTE_VALUE": {
+      "name_zh": "图片—属性值",
+      "from": "Image",
+      "to": "AttributeValue",
+      "description": "图片展示/标注出某属性值；由 reviewed 标注 labels 生成，必须带证据链。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance", "attribute_key"],
+      "optional": ["evidence_quote", "derivation", "alias_status"],
+      "provenance_required": true,
+      "cardinality": "many_to_many",
+      "example": {"id": "IMAGE_SHOWS_ATTRIBUTE_VALUE:image:demo-product-001:main|av:cup:no_underwire", "type": "IMAGE_SHOWS_ATTRIBUTE_VALUE", "from": "image:demo-product-001:main", "to": "av:cup:no_underwire", "attribute_key": "cup", "source": "annotation_jsonl", "confidence": "reviewed", "derivation": "annotation_label", "provenance": {"annotation_id": "demo-anno-001", "annotation_status": "reviewed", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00"}}
+    },
+    "ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE": {
+      "name_zh": "属性值—属性",
+      "from": "AttributeValue",
+      "to": "Attribute",
+      "description": "属性值归属的属性定义；同一中文词在不同属性下是不同节点（如 cup 与 craft 的“无钢圈”）。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "attribute_key"],
+      "optional": ["derivation"],
+      "cardinality": "many_to_one",
+      "example": {"id": "ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE:av:cup:no_underwire|attribute:cup", "type": "ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE", "from": "av:cup:no_underwire", "to": "attribute:cup", "attribute_key": "cup", "source": "manual_curation", "confidence": "reviewed", "derivation": "controlled_vocab"}
+    },
+    "CATEGORY_HAS_ATTRIBUTE": {
+      "name_zh": "品类—属性",
+      "from": "Category",
+      "to": "Attribute",
+      "description": "某品类需要/允许哪些属性；来自 FIELDS_BY_GARMENT 的字段集。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "garment_type"],
+      "optional": [],
+      "cardinality": "many_to_many",
+      "example": {"id": "CATEGORY_HAS_ATTRIBUTE:category:bra|attribute:cup", "type": "CATEGORY_HAS_ATTRIBUTE", "from": "category:bra", "to": "attribute:cup", "garment_type": "bra", "source": "manual_curation", "confidence": "reviewed"}
+    },
+    "ATTRIBUTE_VALUE_IMPLIES_SELLING_POINT": {
+      "name_zh": "属性值—卖点",
+      "from": "AttributeValue",
+      "to": "SellingPoint",
+      "description": "属性值支撑/表达的卖点；必须有人工策展或知识库证据，confidence 用 interpreted，禁止按“所有卖点”批量连线。",
+      "required": ["id", "type", "from", "to", "source", "confidence"],
+      "optional": ["derivation", "knowledge_chunk_id", "notes"],
+      "cardinality": "many_to_many",
+      "example": {"id": "ATTRIBUTE_VALUE_IMPLIES_SELLING_POINT:av:craft:jelly_strip|selling_point:not_tight", "type": "ATTRIBUTE_VALUE_IMPLIES_SELLING_POINT", "from": "av:craft:jelly_strip", "to": "selling_point:not_tight", "source": "knowledge_base", "confidence": "interpreted", "derivation": "knowledge_seed", "knowledge_chunk_id": "KN-CRAFT-021", "notes": "知识块强调 supportive lift / no digging，未承诺聚拢幅度。"}
+    },
+    "CRAFT_USES_MATERIAL": {
+      "name_zh": "工艺—材质",
+      "from": "Craft",
+      "to": "Material",
+      "description": "工艺使用的材质/辅料关系；只记录有知识库或人工依据的关系，不猜测。",
+      "required": ["id", "type", "from", "to", "source", "confidence"],
+      "optional": ["derivation", "knowledge_chunk_id", "notes"],
+      "cardinality": "many_to_many",
+      "example": {"id": "CRAFT_USES_MATERIAL:craft:lace_splicing|material:lace", "type": "CRAFT_USES_MATERIAL", "from": "craft:lace_splicing", "to": "material:lace", "source": "knowledge_base", "confidence": "interpreted", "derivation": "knowledge_seed", "knowledge_chunk_id": "KN-FAB-018"}
+    },
+    "PRODUCT_HAS_ORIGIN": {
+      "name_zh": "商品—产地",
+      "from": "Product",
+      "to": "Origin",
+      "description": "商品的原产地/产业带关系；来源 product.origin_country 或已核对产地资料，必须带 provenance 并经过测试集排除。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance", "origin_country"],
+      "optional": ["derivation"],
+      "provenance_required": true,
+      "cardinality": "many_to_one",
+      "example": {"id": "PRODUCT_HAS_ORIGIN:product:demo-product-001|origin:CN-GD-PN", "type": "PRODUCT_HAS_ORIGIN", "from": "product:demo-product-001", "to": "origin:CN-GD-PN", "origin_country": "CN", "source": "product_profile", "confidence": "reviewed", "derivation": "product_profile", "provenance": {"product_id": "demo-product-001", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00", "source_table": "products", "source_column": "origin_country", "source_updated_at": "2026-12-14T09:00:00+00:00"}}
+    },
+    "PRODUCT_TARGETS_MARKET": {
+      "name_zh": "商品—市场",
+      "from": "Product",
+      "to": "Market",
+      "description": "商品目标市场；GLOBAL 不建边；必须带 provenance 并经过测试集排除。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance", "market_region"],
+      "optional": ["derivation"],
+      "provenance_required": true,
+      "cardinality": "many_to_many",
+      "example": {"id": "PRODUCT_TARGETS_MARKET:product:demo-product-001|market:tiktok:ID", "type": "PRODUCT_TARGETS_MARKET", "from": "product:demo-product-001", "to": "market:tiktok:ID", "market_region": "ID", "source": "product_profile", "confidence": "reviewed", "derivation": "product_profile", "provenance": {"product_id": "demo-product-001", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00", "source_table": "products", "source_column": "market_region", "source_updated_at": "2026-12-14T09:00:00+00:00"}}
+    },
+    "MARKET_HAS_RULE": {
+      "name_zh": "市场—规则",
+      "from": "Market",
+      "to": "Rule",
+      "description": "市场适用的平台规则；由 Rule.regions_applicable 展开，不能把不适用的地区连上。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "platform", "source_url", "last_verified"],
+      "optional": ["source_rule_id", "regions_applicable", "derivation"],
+      "cardinality": "many_to_many",
+      "example": {"id": "MARKET_HAS_RULE:market:tiktok:ID|rule:tiktok:TIKTOK-IMAGE-001", "type": "MARKET_HAS_RULE", "from": "market:tiktok:ID", "to": "rule:tiktok:TIKTOK-IMAGE-001", "platform": "tiktok", "source_url": "https://seller-id.tokopedia.com/university/essay?knowledge_id=7065663894374161&lang=en", "last_verified": "2026-12-14", "source_rule_id": "TIKTOK-IMAGE-001", "regions_applicable": ["ID", "MY", "PH", "TH", "VN"], "source": "platform_rule", "confidence": "official"}
+    },
+    "ANNOTATION_REFERENCES_IMAGE": {
+      "name_zh": "标注—图片",
+      "from": "Annotation",
+      "to": "Image",
+      "description": "标注样本对应的图片证据；必须带 provenance。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance"],
+      "optional": ["derivation"],
+      "provenance_required": true,
+      "cardinality": "many_to_one",
+      "example": {"id": "ANNOTATION_REFERENCES_IMAGE:annotation:demo-anno-001|image:demo-product-001:main", "type": "ANNOTATION_REFERENCES_IMAGE", "from": "annotation:demo-anno-001", "to": "image:demo-product-001:main", "source": "annotation_jsonl", "confidence": "reviewed", "derivation": "annotation_label", "provenance": {"annotation_id": "demo-anno-001", "annotation_status": "reviewed", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00"}}
+    },
+    "PRODUCT_HAS_IMAGE": {
+      "name_zh": "商品—图片（支撑边）",
+      "from": "Product",
+      "to": "Image",
+      "description": "商品与图片的从属关系；由 products.image_url / product_images 生成，并继承测试集排除。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance"],
+      "optional": ["image_kind", "derivation"],
+      "provenance_required": true,
+      "cardinality": "one_to_many",
+      "example": {"id": "PRODUCT_HAS_IMAGE:product:demo-product-001|image:demo-product-001:main", "type": "PRODUCT_HAS_IMAGE", "from": "product:demo-product-001", "to": "image:demo-product-001:main", "image_kind": "main", "source": "annotation_jsonl", "confidence": "reviewed", "derivation": "product_profile", "provenance": {"annotation_id": "demo-anno-001", "annotation_status": "reviewed", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00"}}
+    },
+    "PRODUCT_HAS_CATEGORY": {
+      "name_zh": "商品—品类（支撑边）",
+      "from": "Product",
+      "to": "Category",
+      "description": "商品所属品类；由 garment_type 与 labels.category 归一化生成。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance", "garment_type"],
+      "optional": ["derivation"],
+      "provenance_required": true,
+      "cardinality": "many_to_one",
+      "example": {"id": "PRODUCT_HAS_CATEGORY:product:demo-product-001|category:bra", "type": "PRODUCT_HAS_CATEGORY", "from": "product:demo-product-001", "to": "category:bra", "garment_type": "bra", "source": "annotation_jsonl", "confidence": "reviewed", "derivation": "annotation_label", "provenance": {"annotation_id": "demo-anno-001", "annotation_status": "reviewed", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00"}}
+    },
+    "ANNOTATION_ABOUT_PRODUCT": {
+      "name_zh": "标注—商品（支撑边）",
+      "from": "Annotation",
+      "to": "Product",
+      "description": "标注与商品的 1:1 关联；用于从标注追溯商品资料（产地、市场、品类）。",
+      "required": ["id", "type", "from", "to", "source", "confidence", "provenance"],
+      "optional": ["derivation"],
+      "provenance_required": true,
+      "cardinality": "one_to_one",
+      "example": {"id": "ANNOTATION_ABOUT_PRODUCT:annotation:demo-anno-001|product:demo-product-001", "type": "ANNOTATION_ABOUT_PRODUCT", "from": "annotation:demo-anno-001", "to": "product:demo-product-001", "source": "annotation_jsonl", "confidence": "reviewed", "derivation": "annotation_label", "provenance": {"annotation_id": "demo-anno-001", "annotation_status": "reviewed", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00"}}
+    }
+  },
+  "controlled_vocab": {
+    "version": "0.1.0",
+    "annotation_source": "apps/api/app/services/annotation.py",
+    "attribute_option_lists_are_from_ui_options": true,
+    "historical_free_text_policy": "历史数据里存在自由文本（如 3/4杯、锦纶 82% / 氨纶 18%）；不丢弃、不强行匹配到错误枚举：可保留为 alias_status=unmapped 的节点并标记待人工复核。",
+    "annotation_fields_by_garment": {
+      "bra": [
+        {"key": "category", "label": "品类", "maps_to": "Category", "options": ["文胸", "内裤", "套装", "背心", "其他"]},
+        {"key": "cup", "label": "杯型", "maps_to": "AttributeValue", "attribute_id": "attribute:cup", "options": ["1/2 杯", "3/4 杯", "全罩杯", "无钢圈", "其他"]},
+        {"key": "strap", "label": "肩带", "maps_to": "AttributeValue", "attribute_id": "attribute:strap", "options": ["固定", "可拆卸", "交叉", "无肩带", "其他"]},
+        {"key": "lace", "label": "花边", "maps_to": "AttributeValue", "attribute_id": "attribute:lace", "options": ["无痕冰丝", "蕾丝", "网纱", "光面", "其他"]},
+        {"key": "fabric", "label": "面料", "maps_to": "AttributeValue", "attribute_id": "attribute:fabric", "options": ["锦纶/氨纶", "棉/氨纶", "莫代尔", "蕾丝/网纱", "其他"]},
+        {"key": "craft", "label": "工艺", "maps_to": "AttributeValue", "attribute_id": "attribute:craft", "options": ["果冻条", "无钢圈", "无感标签", "果冻条+无钢圈", "其他"]},
+        {"key": "style", "label": "风格", "maps_to": "AttributeValue", "attribute_id": "attribute:style", "options": ["通勤", "少女", "运动", "性感", "无痕", "其他"]},
+        {"key": "selling_points", "label": "卖点", "maps_to": "AttributeValue", "attribute_id": "attribute:selling_points", "multi_select": true, "separator": " / ", "options": ["聚拢", "不勒", "透气", "无痕", "防滑", "舒适"]}
+      ],
+      "women_panty": [
+        {"key": "category", "label": "品类", "maps_to": "Category", "options": ["女裤", "其他"]},
+        {"key": "waist_type", "label": "腰型", "maps_to": "AttributeValue", "attribute_id": "attribute:waist_type", "options": ["高腰", "中腰", "低腰", "其他"]},
+        {"key": "fit", "label": "版型", "maps_to": "AttributeValue", "attribute_id": "attribute:fit", "options": ["三角裤", "平角裤", "丁字裤", "修身", "直筒", "阔腿", "锥形", "其他"]},
+        {"key": "fabric", "label": "面料", "maps_to": "AttributeValue", "attribute_id": "attribute:fabric", "options": ["棉/氨纶", "锦纶/氨纶", "莫代尔", "蕾丝/网纱", "西装面料", "牛仔", "其他"]},
+        {"key": "craft", "label": "工艺", "maps_to": "AttributeValue", "attribute_id": "attribute:craft", "options": ["无痕裁剪", "包边", "压线", "蕾丝拼接", "口袋", "其他"]},
+        {"key": "style", "label": "风格", "maps_to": "AttributeValue", "attribute_id": "attribute:style", "options": ["通勤", "休闲", "运动", "度假", "其他"]},
+        {"key": "gusset", "label": "内裆", "maps_to": "AttributeValue", "attribute_id": "attribute:gusset", "options": ["纯棉裆", "棉裆", "网眼裆", "无痕裆", "其他"]},
+        {"key": "selling_points", "label": "卖点", "maps_to": "AttributeValue", "attribute_id": "attribute:selling_points", "multi_select": true, "separator": " / ", "options": ["不勒", "透气", "无痕", "垂感", "舒适", "百搭"]}
+      ],
+      "men_panty": [
+        {"key": "category", "label": "品类", "maps_to": "Category", "options": ["男裤", "其他"]},
+        {"key": "waist_type", "label": "腰型", "maps_to": "AttributeValue", "attribute_id": "attribute:waist_type", "options": ["中腰", "低腰", "高腰", "其他"]},
+        {"key": "fit", "label": "版型", "maps_to": "AttributeValue", "attribute_id": "attribute:fit", "options": ["平角裤", "三角裤", "运动", "宽松", "其他"]},
+        {"key": "fabric", "label": "面料", "maps_to": "AttributeValue", "attribute_id": "attribute:fabric", "options": ["棉/氨纶", "锦纶/氨纶", "莫代尔", "冰丝", "其他"]},
+        {"key": "craft", "label": "工艺", "maps_to": "AttributeValue", "attribute_id": "attribute:craft", "options": ["无痕裁剪", "包边", "压线", "U凸立体", "其他"]},
+        {"key": "style", "label": "风格", "maps_to": "AttributeValue", "attribute_id": "attribute:style", "options": ["通勤", "休闲", "运动", "居家", "其他"]},
+        {"key": "gusset", "label": "囊袋/内裆", "maps_to": "AttributeValue", "attribute_id": "attribute:gusset", "options": ["囊袋", "U凸", "纯棉裆", "其他"]},
+        {"key": "selling_points", "label": "卖点", "maps_to": "AttributeValue", "attribute_id": "attribute:selling_points", "multi_select": true, "separator": " / ", "options": ["透气", "不勒", "无痕", "支撑", "舒适", "百搭"]}
+      ]
+    },
+    "markets": {
+      "tiktok": ["ID", "TH", "MY", "VN", "PH", "US"],
+      "global_is_placeholder_not_market": true,
+      "market_names": {"ID": "印尼", "TH": "泰国", "MY": "马来西亚", "VN": "越南", "PH": "菲律宾", "US": "美国（参照）"}
+    },
+    "source_regions_note": "规则地区与适用性以 docs/平台规则/tiktok.rules.json 的 regions_applicable 为准；US 仅作参照，不在五国主市场矩阵内。",
+    "aliases": [
+      {"attribute_key": "cup", "garment_types": ["bra"], "canonical_id": "av:cup:no_underwire", "canonical": "无钢圈", "aliases": ["无刚圈", "无铁圈", "无钢圈杯", "无钢圈设计", "no underwire", "wire-free"], "do_not_merge_with": ["av:craft:no_underwire"], "notes": "杯型值与工艺值同名但语义不同，节点分开。"},
+      {"attribute_key": "craft", "garment_types": ["bra"], "canonical_id": "av:craft:no_underwire", "canonical": "无钢圈", "aliases": ["无刚圈", "无铁圈", "无钢圈工艺", "no underwire"], "do_not_merge_with": ["av:cup:no_underwire"], "notes": "工艺字段的“无钢圈”；无钢圈/无刚圈/无铁圈均映射到本规范值。"},
+      {"attribute_key": "lace", "garment_types": ["bra"], "canonical_id": "av:lace:seamless_ice_silk", "canonical": "无痕冰丝", "aliases": ["无痕冰丝花边", "无痕冰丝款", "冰丝无痕", "seamless ice silk"], "do_not_merge_with": ["av:style:seamless", "av:selling_points:seamless", "av:craft:seamless_cut"], "notes": "“无痕冰丝”是一个完整属性值，不能被截断成“无痕”或与“冰丝面料”混同。"},
+      {"attribute_key": "style", "garment_types": ["bra"], "canonical_id": "av:style:seamless", "canonical": "无痕", "aliases": ["无痕款", "无痕风格", "seamless"], "do_not_merge_with": ["av:lace:seamless_ice_silk"], "notes": "风格“无痕”与花边“无痕冰丝”、工艺“无痕裁剪”分开。"},
+      {"attribute_key": "selling_points", "garment_types": ["bra", "women_panty", "men_panty"], "canonical_id": "av:selling_points:seamless", "canonical": "无痕", "aliases": ["无痕感", "无痕体验"], "do_not_merge_with": ["av:lace:seamless_ice_silk"], "notes": "多选卖点先按 ' / ' 拆分，再逐项归一化。"},
+      {"attribute_key": "craft", "garment_types": ["women_panty", "men_panty"], "canonical_id": "av:craft:seamless_cut", "canonical": "无痕裁剪", "aliases": ["无痕剪裁", "无痕工艺"], "do_not_merge_with": ["av:style:seamless"], "notes": "女裤/男裤工艺字段；不合并文胸杯型。"},
+      {"attribute_key": "fabric", "garment_types": ["men_panty"], "canonical_id": "av:fabric:ice_silk", "canonical": "冰丝", "aliases": ["冰丝面料", "凉感冰丝"], "do_not_merge_with": ["av:lace:seamless_ice_silk"], "notes": "男裤面料“冰丝”与花边“无痕冰丝”不是同一属性值。"},
+      {"attribute_key": "craft", "garment_types": ["bra"], "canonical_id": "av:craft:jelly_strip_no_underwire", "canonical": "果冻条+无钢圈", "aliases": ["果冻条无钢圈", "果冻条+无铁圈", "果冻条+无刚圈"], "do_not_merge_with": ["av:craft:jelly_strip", "av:craft:no_underwire"], "notes": "组合工艺值保持独立；不得自动拆成两条边。"},
+      {"attribute_key": "cup", "garment_types": ["bra"], "canonical_id": "av:cup:full_cup", "canonical": "全罩杯", "aliases": ["全杯", "full cup"], "do_not_merge_with": [], "notes": "全罩杯的常见口语写法。"}
+    ],
+    "alias_normalization": [
+      "先按 garment_type 取字段集，再把值 trim；不改变业务语义。",
+      "统一全角/半角、大小写和连续空白；'／' 规范为 '/'，但保留 '/' 两侧内容。",
+      "同属性同品类内精确匹配 canonical 或 aliases 才映射；别名命中后仍写 canonical 节点。",
+      "别名冲突（同一规范化字符串在同一 attribute_key/garment_types 上下文中指向多个 canonical）标记 ambiguous，不自动落边，交人工复核。",
+      "别名不得跨 attribute_key 复用：cup 的“无钢圈”不会解析成 craft 的“无钢圈”。",
+      "“其他”是占位值（is_placeholder=true），不添加别名、不参与卖点推导。",
+      "未命中受控词表的历史自由文本保留为 av:<attribute_key>:unmapped:<hash8>，alias_status=unmapped，不自动写入别名表。"
+    ],
+    "alias_matching_context": "匹配键 = (garment_type, attribute_key, normalized_surface)；共享属性（fabric/craft/style/selling_points）先按 garment_types 兼容性匹配，再查别名。"
+  },
+  "ingestion_policy": {
+    "status": "契约定义；本任务不实现构建脚本，不改数据库/接口。",
+    "planned_builder": "scripts/kg/build_triples.py（docs/待做清单.md P1；当前仓库尚未创建）",
+    "source_exports": [
+      "GET /api/v1/annotations/export（apps/api/app/services/annotation.py::submitted_jsonl，只导出 status=reviewed）",
+      "需要补齐 annotation_id/reviewer_id/labeler_id/reviewed_at/split 时：用 product_id 1:1 关联 annotations 表；或后续版本扩导出字段（本任务不改接口）"
+    ],
+    "required_preconditions": [
+      "冻结测试集/划分 manifest 存在且可解析，记录 manifest_sha256；当前仓库模型与 JSONL 没有 split/test_set 字段，也没有找到冻结清单，未满足前必须 fail-closed。",
+      "标注样本 status=reviewed，且 annotations.reviewer/reviewed_at 非空。",
+      "来源 products.dataset_type=annotation；六步工作台 workflow 样本不得混入。",
+      "image_sha256 已从实际图片文件计算；没有图片文件或无法计算时拒绝该行。",
+      "annotation_id 从 annotations.id 关联得到，不能用 product_id/hash 伪造。"
+    ],
+    "filters": [
+      {"order": 1, "rule": "读取 JSONL 并记录 source_file、source_sha256、source_row；文件或行无法解析则拒绝。", "reject_code": "INVALID_SOURCE_ROW"},
+      {"order": 2, "rule": "只接受 annotation_status == reviewed；draft/submitted/rejected 全部拒绝。", "reject_code": "STATUS_NOT_REVIEWED"},
+      {"order": 3, "rule": "通过 DB 关联确认 products.dataset_type == annotation；未知或非 annotation 拒绝。", "reject_code": "DATASET_NOT_ANNOTATION"},
+      {"order": 4, "rule": "冻结测试集/划分 manifest 必须存在、可解析、带 manifest_sha256；缺失则整批 fail-closed。", "reject_code": "MANIFEST_MISSING_OR_UNFROZEN"},
+      {"order": 5, "rule": "按 match_keys 与测试集清单比对，任一命中即拒绝，禁止入图或进入别名学习。", "reject_code": "TEST_SET_MATCH"},
+      {"order": 6, "rule": "split 只允许 train / val；test / holdout / unassigned 拒绝。", "reject_code": "SPLIT_NOT_ALLOWED"},
+      {"order": 7, "rule": "证据链必需字段非空：annotation_id、product_id、image_id、image_sha256、annotator、reviewer、reviewed_at、annotation_status、source_file、source_row、source_sha256、split、manifest_sha256、extractor_version、ingested_at。", "reject_code": "EVIDENCE_INCOMPLETE"},
+      {"order": 8, "rule": "复核人不得等于标注人（复核人不能复核自己标注的样本）；缺失 reviewer 拒绝。", "reject_code": "SELF_REVIEW_OR_MISSING_REVIEWER"},
+      {"order": 9, "rule": "image_sha256 不可用或图片文件缺失时拒绝；不能用 image_url 字符串 hash 冒充图片内容 hash。", "reject_code": "IMAGE_HASH_UNAVAILABLE"},
+      {"order": 10, "rule": "同一 product/annotation 重复出现且 labels 冲突时拒绝并保留审计，不静默覆盖。", "reject_code": "CONFLICTING_LABELS"}
+    ],
+    "test_set_no_return": {
+      "rule": "测试集图片和标注不得以任何节点、边、别名、受控词表条目或人工策展记录形式进入图谱；测试集只用于评分阶段。",
+      "blocked_objects": ["Image", "Annotation", "Product", "AttributeValue", "SellingPoint", "所有关系边", "alias/vocab 学习样本"],
+      "match_keys": ["image_sha256", "annotation_id", "image_id", "product_id", "sku"],
+      "match_priority": ["image_sha256", "annotation_id", "image_id", "product_id", "sku"],
+      "match_policy": "任一键在冻结测试集清单中出现即拒绝；不因为另一键不在清单而放行。",
+      "manifest_required": true,
+      "manifest_missing_behavior": "fail-closed：整批拒绝，执行日志记录 MANIFEST_MISSING_OR_UNFROZEN；不生成任何节点/边。",
+      "test_registry_required_fields": ["record_id", "product_id", "sku", "annotation_id", "image_id", "image_url", "image_sha256", "registered_at", "manifest_version"],
+      "no_test_alias_learning": true,
+      "no_test_negative_supervision": true,
+      "current_repo_state": "已核对 models.py / annotation.py / submitted_jsonl：没有 split 或 test_set 字段，也没有冻结测试集清单文件；该缺口在构建前必须补齐。"
+    },
+    "evidence_chain_fields": {
+      "annotation_assertion_required_non_null": ["annotation_id", "annotation_status", "product_id", "image_id", "image_sha256", "annotator", "reviewer", "reviewed_at", "source_file", "source_row", "source_sha256", "split", "manifest_sha256", "extractor_version", "ingested_at"],
+      "optional_audit_fields": ["annotator_id", "reviewer_id", "source_updated_at", "notes", "review_note"],
+      "rule_assertion_fields": ["source_rule_id", "source_url", "source_title", "source_section", "source_quote", "effective_date", "last_verified", "regions_applicable", "confidence"],
+      "curation_fields": ["knowledge_chunk_id", "source", "confidence", "derivation"],
+      "exclusion_log_fields": ["log_id", "source_file", "source_sha256", "source_row", "product_id", "annotation_id", "image_id", "image_sha256", "reason_code", "matched_key", "matched_test_record_id", "manifest_sha256", "decided_at", "extractor_version"],
+      "exclusion_log_policy": "只记录 ID/hash/原因/命中键与清单版本，不记录测试集 labels、notes、图片内容；日志 append-only。"
+    },
+    "output_guards": [
+      "所有入图节点和边必须能追溯到上述证据字段；无法追溯的元素不得输出。",
+      "边端点必须存在于本批允许节点集合；测试集或未通过过滤的节点不得被边引用。",
+      "同一 canonical 值节点必须通过受控词表/别名表合并，不能因同义词生成重复节点。",
+      "规则节点只镜像平台规则 JSON；不把规则 confidence 改写成 official 或把 pending 当 official。"
+    ]
+  },
+  "annotation_jsonl_mapping": {
+    "source": "GET /api/v1/annotations/export（application/x-ndjson；只导出 reviewed；按 updated_at 升序）",
+    "source_code": "apps/api/app/services/annotation.py::submitted_jsonl",
+    "exported_fields": ["product_id", "sku", "title", "image_url", "garment_type", "labels", "labeler", "reviewer", "status", "notes", "updated_at"],
+    "field_map": {
+      "product_id": {"maps_to": ["Product.id（product:<product_id>）", "Product.value", "Annotation.product_id", "Image.product_id", "provenance.product_id"], "required": true},
+      "sku": {"maps_to": ["Product.sku"], "required": true},
+      "title": {"maps_to": ["Product.title"], "required": true},
+      "image_url": {"maps_to": ["Image.image_url", "Image.value", "Image.name"], "required": true, "note": "主图生成 image_id=image:<product_id>:main；为空时拒绝该行，不能造图。"},
+      "garment_type": {"maps_to": ["Product.garment_type", "Product.category", "Category.id context", "在对应 FIELDS_BY_GARMENT 中取标注字段集"], "required": true, "note": "bra/women_panty/men_panty；未知值拒绝或标记待人工，不得默认成 bra 入图。"},
+      "labels": {"maps_to": ["labels.category -> Category/Product HAS_CATEGORY", "labels.<非 category key> -> AttributeValue + IMAGE_SHOWS_ATTRIBUTE_VALUE + ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE"], "required": true, "note": "值均为字符串；selling_points 以 ' / ' 连接，需拆分后逐项归一化；其他占位值处理见 controlled_vocab。"},
+      "labeler": {"maps_to": ["Annotation.annotator", "provenance.annotator"], "required": true, "note": "展示名快照；账号 ID 另由 annotations.labeler_id 关联。"},
+      "reviewer": {"maps_to": ["Annotation.reviewer", "provenance.reviewer"], "required": true, "note": "已审样本必须非空；展示名快照。"},
+      "status": {"maps_to": ["Annotation.annotation_status", "provenance.annotation_status"], "required": true, "note": "只能映射为 reviewed；其它值在过滤阶段拒绝。"},
+      "notes": {"maps_to": ["Annotation.notes"], "required": false, "note": "仅作审计保存，不作为图谱事实。"},
+      "updated_at": {"maps_to": ["Annotation.source_updated_at", "provenance.source_updated_at"], "required": false, "note": "它不是 reviewed_at；evidence 的 reviewed_at 必须从 annotations.reviewed_at 取得。"}
+    },
+    "missing_for_evidence_chain": {
+      "annotation_id": "JSONL 未导出；必须用 product_id 1:1 关联 annotations.id，或后续版本扩字段；禁止用 product_id/hash 冒充 annotation_id。",
+      "reviewed_at": "JSONL 未导出；必须关联 annotations.reviewed_at。updated_at 不能代替。",
+      "annotator_id": "JSONL 未导出；关联 annotations.labeler_id。",
+      "reviewer_id": "JSONL 未导出；关联 annotations.reviewer_id。",
+      "review_note": "JSONL 未导出；需要审计时关联 annotations.review_note。",
+      "split": "模型与导出均没有；必须来自冻结的测试集/划分 manifest。",
+      "manifest_sha256": "必须来自冻结 manifest 文件本身。",
+      "image_sha256": "JSONL 未导出；由构建器读取实际图片文件计算，不得只 hash image_url。",
+      "image_id": "JSONL 未导出；按约定的 image:<product_id>:main 生成，并保证与 Image 节点一致。"
+    },
+    "mapping_steps": [
+      "先按 ingestion_policy 过滤源行（reviewed → 非测试集 → split 允许 → 证据完整）。",
+      "为每行生成 Annotation、Product、Image、Category；labels.category 生成 Category 节点与 PRODUCT_HAS_CATEGORY。",
+      "按 garment_type 选字段集；除 category 外的每个 key 生成/复用 Attribute 与 AttributeValue，并写 IMAGE_SHOWS_ATTRIBUTE_VALUE（属性值边）与 ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE（值到属性边）。",
+      "selling_points 先按 ' / ' 拆分；每个子值独立归一化并各自建边。'其他'映射占位值，不建卖点边。",
+      "同时写 ANNOTATION_REFERENCES_IMAGE 与 ANNOTATION_ABOUT_PRODUCT；所有证据边填同一份 provenance。",
+      "最后才生成/补充 Product—Origin、Product—Market 等商品事实边：需要 products.origin_country / market_region（DB 关联）；GLOBAL 不建边，并再次做测试集命中检查。"
+    ],
+    "labels_context": {
+      "bra": "cup/strap/lace/fabric/craft/style/selling_points + category",
+      "women_panty": "waist_type/fit/fabric/craft/style/gusset/selling_points + category",
+      "men_panty": "waist_type/fit/fabric/craft/style/gusset/selling_points + category"
+    }
+  },
+  "coverage": {
+    "required_node_types": ["Category", "Attribute", "AttributeValue", "Material", "Craft", "Style", "SellingPoint", "Origin", "Market", "Rule", "Image", "Annotation"],
+    "extra_supporting_node_types": ["Product"],
+    "required_edge_types": {
+      "图片-属性值": "IMAGE_SHOWS_ATTRIBUTE_VALUE",
+      "属性值-属性": "ATTRIBUTE_VALUE_BELONGS_TO_ATTRIBUTE",
+      "品类-属性": "CATEGORY_HAS_ATTRIBUTE",
+      "属性值-卖点": "ATTRIBUTE_VALUE_IMPLIES_SELLING_POINT",
+      "工艺-材质": "CRAFT_USES_MATERIAL",
+      "商品-产地": "PRODUCT_HAS_ORIGIN",
+      "商品-市场": "PRODUCT_TARGETS_MARKET",
+      "市场-规则": "MARKET_HAS_RULE",
+      "标注-图片": "ANNOTATION_REFERENCES_IMAGE"
+    },
+    "supporting_edge_types": ["PRODUCT_HAS_IMAGE", "PRODUCT_HAS_CATEGORY", "ANNOTATION_ABOUT_PRODUCT"]
+  }
+}

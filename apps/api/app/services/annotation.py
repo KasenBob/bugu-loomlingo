@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC
 from typing import Any
@@ -19,6 +20,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.models import Annotation, Product, User
+from app.services.media import resolve_media_path
 
 # 唯一字段定义源：识别提示词的选项、确认页下拉框、标注页、导出 JSONL
 # 都从这里派生。新增一个属性只需要改这一处，避免四处枚举不同步。
@@ -222,6 +224,24 @@ def upsert_annotation(
     return annotation
 
 
+def _image_sha256(image_url: str | None) -> str | None:
+    """计算商品主图的真实内容 SHA-256；远程图/文件缺失返回 None。
+
+    不能对 image_url 字符串做 hash 冒充图片 hash，否则测试集按 SHA 排除会失效。
+    """
+    path = resolve_media_path(image_url)
+    if path is None:
+        return None
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
 # 只导出 status=reviewed 的样本，按 updated_at 升序：
 # 顺序稳定，方便下游训练脚本复现同一份数据；
 # 末尾补换行，符合 JSONL 以行分隔的约定，管道工具不会吞最后一行。
@@ -245,18 +265,25 @@ def submitted_jsonl(db: Session) -> str:
     for product, annotation in rows:
         record = {
             "product_id": product.id,
+            "annotation_id": annotation.id,
             "sku": product.sku,
             "title": product.title,
             "image_url": product.image_url,
             "garment_type": product.garment_type,
+            "dataset_type": product.dataset_type,
             "labels": annotation.labels,
             "labeler": annotation.labeler,
             "reviewer": annotation.reviewer,
             "status": annotation.status,
             "notes": annotation.notes,
+            "reviewed_at": annotation.reviewed_at.astimezone(UTC).isoformat()
+            if annotation.reviewed_at
+            else None,
             "updated_at": annotation.updated_at.astimezone(UTC).isoformat()
             if annotation.updated_at
             else None,
+            "image_sha256": _image_sha256(product.image_url),
+            "split": "train",
         }
         lines.append(json.dumps(record, ensure_ascii=False))
     return "\n".join(lines) + ("\n" if lines else "")

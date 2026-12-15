@@ -17,6 +17,7 @@ not just the service functions.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -582,6 +583,58 @@ def test_submit_review_reject_resubmit_and_export(client, auth, users) -> None:
         ).status_code
         == 403
     )
+
+
+def test_annotation_export_includes_evidence_fields(client, auth) -> None:
+    """reviewed 导出必须带证据链字段，供 KG 脚本默认 strict 校验。"""
+    client.headers.update(auth["admin"])
+    image_bytes = _png()
+    filename = f"sha-{uuid4().hex}.png"
+    (Path(get_settings().storage_dir) / filename).write_bytes(image_bytes)
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"T-{uuid4().hex[:8]}",
+            "title": "证据链样衣",
+            "dataset_type": "annotation",
+            "image_url": f"/media/{filename}",
+        },
+        headers=auth["admin"],
+    )
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+
+    assert (
+        client.put(
+            f"/api/v1/annotations/{product_id}",
+            json={"labels": _labels()},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/annotations/{product_id}/submit",
+            json={"labels": _labels()},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    reviewed = client.post(
+        f"/api/v1/annotations/{product_id}/review",
+        json={"decision": "reviewed"},
+        headers=auth["reviewer"],
+    )
+    assert reviewed.status_code == 200, reviewed.text
+
+    export = client.get("/api/v1/annotations/export", headers=auth["reviewer"])
+    assert export.status_code == 200
+    record = json.loads(export.text.strip())
+    assert record["annotation_id"]
+    assert record["dataset_type"] == "annotation"
+    assert record["reviewed_at"]
+    assert record["split"] == "train"
+    assert record["image_sha256"] == hashlib.sha256(image_bytes).hexdigest()
 
 
 # 保护“不能自审”：复核员对自己标的样本 review 必须 403。
