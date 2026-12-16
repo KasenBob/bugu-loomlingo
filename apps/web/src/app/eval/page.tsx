@@ -14,6 +14,7 @@
  *     混淆矩阵的 TP/FP/FN/TN 方向由后端定义，改口径时前后端要一起改。
  */
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -183,6 +184,22 @@ export default function EvalPage() {
           识别为合成示例；合规为 {compliance.samples} 条人工校准集（规则 {compliance.rules_version ?? "v0.2"}）；RAG 为真实检索。
           答辩前用学生真实标注集重跑。
         </div>
+
+        <section className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#cfe0da] bg-[#eaf4f0] px-4 py-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[#0f6b5c]">知识图谱 · 标注可视化</h2>
+            <p className="mt-1 text-xs text-[#5b6b6b]">
+              一条训练数据 = 一句话 + 实体 + 关系；用 3 个示例讲清“为什么不是 8 属性表”。
+            </p>
+          </div>
+          <Link
+            className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-medium text-white hover:bg-[#0c5a4d]"
+            href="/eval/kg-annotation"
+            target="_blank"
+          >
+            查看标注示例 ↗
+          </Link>
+        </section>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Metric
