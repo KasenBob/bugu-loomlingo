@@ -1,0 +1,116 @@
+{
+  "demos": [
+    {
+      "label": "bra",
+      "product_id": "76852c05-0c88-48f5-b295-703e5e9a0dcc",
+      "generation_id": "0999414c-7255-48fe-a2d3-c5c606ee34e9",
+      "compliance": {
+        "score": 100,
+        "allowed": true,
+        "nonpass": []
+      },
+      "confirm_generation": 200,
+      "set_active": 200,
+      "images": 5,
+      "image_kinds": [
+        "main",
+        "selling",
+        "material",
+        "size",
+        "scene"
+      ],
+      "long": {
+        "http": 200,
+        "bytes": 606258
+      },
+      "export": {
+        "http": 200,
+        "bytes": 1503622,
+        "detail": ""
+      },
+      "active_generation_id": "0999414c-7255-48fe-a2d3-c5c606ee34e9",
+      "status": "confirmed",
+      "content_confirmed": true,
+      "score": 100
+    },
+    {
+      "label": "women",
+      "product_id": "498cf3f6-f316-46f8-b555-e771cc7631a9",
+      "generation_id": "ad7186fd-ff35-41a7-b49a-e38fe4d322d8",
+      "compliance": {
+        "score": 100,
+        "allowed": true,
+        "nonpass": []
+      },
+      "confirm_generation": 200,
+      "set_active": 200,
+      "images": 5,
+      "image_kinds": [
+        "main",
+        "selling",
+        "material",
+        "size",
+        "scene"
+      ],
+      "long": {
+        "http": 200,
+        "bytes": 801085
+      },
+      "export": {
+        "http": 200,
+        "bytes": 2083507,
+        "detail": ""
+      },
+      "active_generation_id": "ad7186fd-ff35-41a7-b49a-e38fe4d322d8",
+      "status": "confirmed",
+      "content_confirmed": true,
+      "score": 100
+    },
+    {
+      "label": "men",
+      "product_id": "ab2d72ae-4421-40a1-92bf-e1eac51813fd",
+      "generation_id": "d2975694-eca1-4afd-ae86-d912d5d99792",
+      "strip_brand_patch": 200,
+      "compliance": {
+        "score": 100,
+        "allowed": true,
+        "nonpass": []
+      },
+      "confirm_generation": 200,
+      "set_active": 200,
+      "image_set": 200,
+      "images": 5,
+      "image_kinds": [
+        "main",
+        "selling",
+        "material",
+        "size",
+        "scene"
+      ],
+      "long": {
+        "http": 200,
+        "bytes": 1028092
+      },
+      "export": {
+        "http": 200,
+        "bytes": 2729187,
+        "detail": ""
+      },
+      "active_generation_id": "d2975694-eca1-4afd-ae86-d912d5d99792",
+      "status": "confirmed",
+      "content_confirmed": true,
+      "score": 100
+    }
+  ],
+  "users": [
+    {
+      "id": "d1c8cca3-8945-4216-8519-ccaeaa314b3b",
+      "username": "admin",
+      "display_name": "指导教师",
+      "role": "admin",
+      "is_active": true,
+      "created_at": "2026-12-15T11:57:43.673689Z"
+    }
+  ],
+  "finished_at": "2026-12-16 18:29:14"
+}

@@ -1,0 +1,47 @@
+total 278M
+-rw-r--r-- 1 root root  718 Dec 16 18:15 annotations-before.csv
+-rw-r--r-- 1 root root 139M Dec 16 18:16 bugu-0b48cbc.tar.gz
+-rw-r--r-- 1 root root 9.5K Dec 16 18:14 bugu-db.sql.gz
+-rw-r--r-- 1 root root 139M Dec 16 18:14 bugu-source-772febf.tar.gz
+-rw-r--r-- 1 root root  21K Dec 16 18:20 build-0b48cbc.log
+-rw-r--r-- 1 root root  245 Dec 16 18:14 containers-before.txt
+-rw-r--r-- 1 root root   64 Dec 16 18:15 counts-before.txt
+-rw-r--r-- 1 root root 3.9K Dec 16 18:27 demo-products-finish2.json
+-rw-r--r-- 1 root root 2.7K Dec 16 18:29 demo-products-finish3.json
+-rw-r--r-- 1 root root 4.5K Dec 16 18:25 demo-products-finish.json
+-rw-r--r-- 1 root root 5.2K Dec 16 18:23 demo-products.json
+-rw------- 1 root root 1.1K Dec 16 18:14 env.backup
+-rw-r--r-- 1 root root  346 Dec 16 18:15 generations-before.csv
+-rw-r--r-- 1 root root  723 Dec 16 18:15 images-before.csv
+-rw-r--r-- 1 root root  536 Dec 16 18:14 products-before.csv
+-rw-r--r-- 1 root root   34 Dec 16 18:14 RELEASE
+-rw-r--r-- 1 root root 1.6K Dec 16 18:32 SHA256SUMS
+-rw-r--r-- 1 root root 2.3K Dec 16 18:15 uploads-before.txt
+-rw-r--r-- 1 root root  555 Dec 16 18:14 users-before.csv
+-rw-r--r-- 1 root root  222 Dec 16 18:14 volumes-before.txt
+--- counts-before
+users 5
+products 4
+generations 2
+product_images 5
+annotations 3
+--- sha256
+annotations-before.csv: OK
+bugu-0b48cbc.tar.gz: OK
+bugu-db.sql.gz: OK
+bugu-source-772febf.tar.gz: OK
+build-0b48cbc.log: OK
+containers-before.txt: OK
+counts-before.txt: OK
+demo-products-finish2.json: OK
+demo-products-finish3.json: OK
+demo-products-finish.json: OK
+demo-products.json: OK
+env.backup: OK
+generations-before.csv: OK
+images-before.csv: OK
+products-before.csv: OK
+RELEASE: OK
+uploads-before.txt: OK
+users-before.csv: OK
+volumes-before.txt: OK

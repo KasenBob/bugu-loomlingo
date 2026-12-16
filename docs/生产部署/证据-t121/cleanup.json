@@ -1,0 +1,20 @@
+{
+  "backup_dir": "/opt/bugu/backups/deploy-0b48cbc-20261216-1815",
+  "counts_before": {"users": 5, "products": 4, "generations": 2, "images": 5, "annotations": 3},
+  "counts_after": {"users": 1, "products": 3, "generations": 6, "images": 15, "annotations": 0},
+  "deleted_products": [
+    {"id": "b5b174e4-0c0e-4c71-86dd-6f0fe2be3893", "title": "部署验收样衣", "type": "workflow"},
+    {"id": "02f13823-8b5c-417d-a8de-6a84822acce7", "title": "T102 标注流程验收", "type": "annotation"},
+    {"id": "66230168-c391-4b3e-9696-32da61c65003", "title": "IMG_4658-qa", "type": "annotation"},
+    {"id": "8cf85890-8b31-4eb3-bdf4-05338c6d38c0", "title": "t107生产验收-标注", "type": "annotation"}
+  ],
+  "deleted_users": ["qa_t102_labeler", "qa_t102_reviewer", "t102_labeler", "t102_reviewer"],
+  "kept_demo_products": [
+    {"id": "76852c05-0c88-48f5-b295-703e5e9a0dcc", "title": "演示·文胸（黑色运动背心）", "garment_type": "bra", "compliance": 100, "images": 5, "active_generation_id": "0999414c-7255-48fe-a2d3-c5c606ee34e9"},
+    {"id": "498cf3f6-f316-46f8-b555-e771cc7631a9", "title": "演示·女裤（浅橄榄高腰三角裤）", "garment_type": "women_panty", "compliance": 100, "images": 5, "active_generation_id": "ad7186fd-ff35-41a7-b49a-e38fe4d322d8"},
+    {"id": "ab2d72ae-4421-40a1-92bf-e1eac51813fd", "title": "演示·男裤（UTO灰色平角裤）", "garment_type": "men_panty", "compliance": 100, "images": 5, "active_generation_id": "d2975694-eca1-4afd-ae86-d912d5d99792"}
+  ],
+  "users_final": ["admin"],
+  "annotations_final": 0,
+  "note": "6 generations = 3 products × (zh source 96 unconfirmed + en active 100 confirmed); 15 images = 3 × 5 standard set images. 所有测试用户与测试商品已删除，demo 内容经过合规文案修正（women 去除绝对化承诺、men 去除 UTO 文字、补测量说明/成分/原产地）。"
+}

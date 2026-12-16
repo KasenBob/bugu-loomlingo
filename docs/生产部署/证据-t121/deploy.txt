@@ -1,0 +1,19 @@
+RELEASE:
+0b48cbc
+2026-12-16 18:25 CST
+t121
+
+containers:
+bugu-prod-api-1 api running 
+bugu-prod-db-1 db running healthy
+bugu-prod-nginx-1 nginx running 
+bugu-prod-redis-1 redis running healthy
+bugu-prod-web-1 web running 
+
+env stat:
+600 .env
+ADMIN_PASSWORD line present: 1
+health:
+{"status":"ok","app":"布谷织译","env":"production","version":"0.1.0","database":"ok"}
+readyz:
+{"status":"ready","app":"布谷织译","env":"production","version":"0.1.0","checks":{"database":"ok","tables":"ok","admin":"ok","storage":"ok"}}
