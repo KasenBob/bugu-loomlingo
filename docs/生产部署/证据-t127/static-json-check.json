@@ -1,0 +1,13 @@
+{
+  "page_status": 200,
+  "chunks": 10,
+  "chunk_checks": [
+    {
+      "path": "/_next/static/chunks/0gfogclto0qmk.js",
+      "bytes": 43892,
+      "fetch_calls": 0,
+      "api_v1_paths": 0,
+      "contains_kg_json_marker": true
+    }
+  ]
+}

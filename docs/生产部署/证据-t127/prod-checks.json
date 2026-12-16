@@ -1,0 +1,116 @@
+{
+  "login_admin": {
+    "status": 200,
+    "ok": true
+  },
+  "routes": {
+    "/api/v1/health": 200,
+    "/api/v1/readyz": 200,
+    "/": 200,
+    "/login": 200,
+    "/eval": 200,
+    "/lab/kg-model": 200,
+    "/products": 200
+  },
+  "users": [
+    "admin"
+  ],
+  "products_count": 3,
+  "products": [
+    {
+      "id": "ab2d72ae-4421-40a1-92bf-e1eac51813fd",
+      "sku": "PN-20261216-888C",
+      "title": "演示·男裤（UTO灰色平角裤）",
+      "type": "men_panty",
+      "status": "confirmed",
+      "market": "ID",
+      "active_generation": "d2975694-eca1-4afd-ae86-d912d5d99792"
+    },
+    {
+      "id": "498cf3f6-f316-46f8-b555-e771cc7631a9",
+      "sku": "PN-20261216-0E09",
+      "title": "演示·女裤（浅橄榄高腰三角裤）",
+      "type": "women_panty",
+      "status": "confirmed",
+      "market": "ID",
+      "active_generation": "ad7186fd-ff35-41a7-b49a-e38fe4d322d8"
+    },
+    {
+      "id": "76852c05-0c88-48f5-b295-703e5e9a0dcc",
+      "sku": "PN-20261216-E2C8",
+      "title": "演示·文胸（黑色运动背心）",
+      "type": "bra",
+      "status": "confirmed",
+      "market": "ID",
+      "active_generation": "0999414c-7255-48fe-a2d3-c5c606ee34e9"
+    }
+  ],
+  "generations_count": 6,
+  "images_count": 15,
+  "demos": [
+    {
+      "sku": "PN-20261216-888C",
+      "title": "演示·男裤（UTO灰色平角裤）",
+      "generations": 2,
+      "images": 5,
+      "active_generation": "d2975694-eca1-4afd-ae86-d912d5d99792",
+      "compliance_score": 100,
+      "compliance_allow": null,
+      "export_status": 200,
+      "export_bytes": 2729188
+    },
+    {
+      "sku": "PN-20261216-0E09",
+      "title": "演示·女裤（浅橄榄高腰三角裤）",
+      "generations": 2,
+      "images": 5,
+      "active_generation": "ad7186fd-ff35-41a7-b49a-e38fe4d322d8",
+      "compliance_score": 100,
+      "compliance_allow": null,
+      "export_status": 200,
+      "export_bytes": 2083507
+    },
+    {
+      "sku": "PN-20261216-E2C8",
+      "title": "演示·文胸（黑色运动背心）",
+      "generations": 2,
+      "images": 5,
+      "active_generation": "0999414c-7255-48fe-a2d3-c5c606ee34e9",
+      "compliance_score": 100,
+      "compliance_allow": null,
+      "export_status": 200,
+      "export_bytes": 1503623
+    }
+  ],
+  "annotations": {
+    "total": 0,
+    "pending": 0,
+    "draft": 0,
+    "rejected": 0,
+    "submitted": 0,
+    "reviewed": 0
+  },
+  "lab_content": {
+    "离线实验": true,
+    "未接生产": true,
+    "模型卡": true,
+    "test 实体 micro F1": true,
+    "test 关系 micro F1": true,
+    "0.9939": true,
+    "0.9884526558891455": true,
+    "错误分析": true,
+    "3 条 test": true,
+    "kg-test-bra-001-a": true,
+    "kg-test-aug-01": true,
+    "kg-test-men-001-b": true,
+    "\"real\":0": true,
+    "\"synthetic\":146": true,
+    "不调用模型": true,
+    "静态 JSON": true
+  },
+  "eval_entry": {
+    "KG 自训模型（离线实验）": true,
+    "/lab/kg-model": true
+  },
+  "t126_report_contains_password": false
+}

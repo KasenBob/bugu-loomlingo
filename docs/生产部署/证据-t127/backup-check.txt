@@ -1,0 +1,25 @@
+sha_ok=21
+bugu-0b48cbc.tar.gz
+bugu-979e3d0.tar.gz
+bugu-db.sql.gz
+build-979e3d0.log
+config-before.sha256
+containers-after.txt
+containers-before.txt
+counts-after.txt
+counts-before.txt
+env.backup
+generations-after.csv
+generations-before.csv
+images-after.csv
+images-before.csv
+products-after.csv
+products-before.csv
+RELEASE
+SHA256SUMS
+uploads-before.txt
+users-after.csv
+users-before.csv
+volumes-before.txt
+
+rollback report:

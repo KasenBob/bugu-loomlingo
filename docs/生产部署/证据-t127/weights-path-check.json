@@ -1,0 +1,15 @@
+{
+  "权重路径与大小": true,
+  "models/kg-extractor/ner/model.safetensors": true,
+  "models/kg-extractor/relation/model.safetensors": true,
+  "实体模型参数量": true,
+  "关系模型参数量": true,
+  "150 条小数据": true,
+  "real 0 / augmented 4 / synthetic 146": false,
+  "0.9939": true,
+  "0.9884526558891455": true,
+  "错误分析": true,
+  "kg-test-bra-001-a": true,
+  "kg-test-aug-01": true,
+  "kg-test-men-001-b": true
+}

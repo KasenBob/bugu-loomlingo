@@ -1,0 +1,16 @@
+{
+  "unauth_lab_redirect": "http://117.72.106.67/login?next=/lab/kg-model",
+  "authenticated_390": {
+    "innerWidth": 390,
+    "documentElement_scrollWidth": 390,
+    "body_scrollWidth": 390,
+    "overflow": false
+  },
+  "authenticated_1280": {
+    "innerWidth": 1280,
+    "documentElement_scrollWidth": 1280,
+    "overflow": false
+  },
+  "screenshot_390": "prod-lab-390.png",
+  "screenshot_desktop": "prod-lab-desktop.png"
+}
