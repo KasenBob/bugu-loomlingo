@@ -1,0 +1,18 @@
+{
+  "exported_at": "2026-12-16T13:49:18.082123+00:00",
+  "counts": {
+    "train": 1,
+    "dev": 0,
+    "test": 0,
+    "total": 1
+  },
+  "total": 1,
+  "training_total": 1,
+  "test_frozen": true,
+  "split_rule": "sha256(product_id) modulo 10: 0-6 train / 7-8 dev / 9 test",
+  "files": {
+    "train": "/data/uploads/kg_text/export/20261216-134918-082123/train.jsonl",
+    "dev": "/data/uploads/kg_text/export/20261216-134918-082123/dev.jsonl",
+    "test": "/data/uploads/kg_text/export/20261216-134918-082123/frozen/test.jsonl"
+  }
+}

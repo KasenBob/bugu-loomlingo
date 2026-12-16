@@ -1,0 +1,5 @@
+bugu-prod-api-1 Up 2 hours
+bugu-prod-db-1 Up 26 hours (healthy)
+bugu-prod-nginx-1 Up 26 hours
+bugu-prod-redis-1 Up 26 hours (healthy)
+bugu-prod-web-1 Up 2 hours

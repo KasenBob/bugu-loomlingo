@@ -1,0 +1,8 @@
+users-before vs users-after: SAME
+products-before vs products-after: SAME
+generations-before vs generations-after: SAME
+images-before vs images-after: SAME
+counts-before: 1|3|6|15|0
+counts-after:  1|3|6|15|0|1
+config: SAME
+kg_text_samples after: 1
