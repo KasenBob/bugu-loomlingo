@@ -1,0 +1,1742 @@
+{
+  "meta": {
+    "experiment": "kg-extraction-mvp-t123",
+    "title": "KG 自训模型（离线实验）",
+    "generatedFrom": "t123 / docs/知识图谱/model",
+    "finishedAt": "2026-12-16 18:54:09",
+    "notice": "仅离线实验：150 条小样本（real=0 / augmented=4 / synthetic=146），指标不代表生产；未接六步流程、未接生产 API；test 冻结且未回流训练。"
+  },
+  "model": {
+    "backbone": "bert-base-chinese",
+    "entityTask": "字符级 BIO 序列标注（17 标签）",
+    "relationTask": "序列分类（7 种关系 + NONE）",
+    "device": "Apple M4 / MPS",
+    "randomSeed": 42,
+    "trainSeconds": 788.96,
+    "finishedAt": "2026-12-16 18:54:09",
+    "nerEpochs": 10,
+    "relationEpochs": 10,
+    "nerBestEpoch": 4,
+    "relationBestEpoch": 7,
+    "learnRate": 5e-05,
+    "batchSize": 16,
+    "maxLength": 128,
+    "weightDecay": 0.01,
+    "parameters": {
+      "entity": 101690129,
+      "relation": 102273800,
+      "total": 203963929
+    },
+    "weightsDir": "models/kg-extractor/",
+    "weights": [
+      {
+        "name": "实体 NER",
+        "path": "models/kg-extractor/ner/model.safetensors",
+        "bytes": 406783804,
+        "sha256": "925b1215f8d57767db468a0584128b0972a796497581eb5192132053756d6b36",
+        "parameters": 101690129,
+        "tensors": 199
+      },
+      {
+        "name": "关系分类",
+        "path": "models/kg-extractor/relation/model.safetensors",
+        "bytes": 409118672,
+        "sha256": "69995fa648087cfe285a1dce6ee5639369df085b10c640d0449c2d555b30aabb",
+        "parameters": 102273800,
+        "tensors": 201
+      }
+    ]
+  },
+  "dataset": {
+    "total": 150,
+    "splits": [
+      {
+        "split": "train",
+        "samples": 100,
+        "products": 50,
+        "synthetic": 100,
+        "augmented": 0,
+        "real": 0
+      },
+      {
+        "split": "dev",
+        "samples": 20,
+        "products": 10,
+        "synthetic": 20,
+        "augmented": 0,
+        "real": 0
+      },
+      {
+        "split": "test",
+        "samples": 30,
+        "products": 17,
+        "synthetic": 26,
+        "augmented": 4,
+        "real": 0
+      }
+    ],
+    "splitStrategy": "按 product_id 分组切分；test 冻结，不用于训练/选模",
+    "sourceComposition": {
+      "real": 0,
+      "augmented": 4,
+      "synthetic": 146
+    },
+    "negativesRatio": 0.24
+  },
+  "ontology": {
+    "entityTypes": [
+      "Product",
+      "Craft",
+      "Cup",
+      "Fabric",
+      "Feature",
+      "Scenario",
+      "Fit",
+      "Gusset"
+    ],
+    "relationTypes": [
+      "HAS_CRAFT",
+      "HAS_CUP",
+      "HAS_FABRIC",
+      "HAS_FEATURE",
+      "HAS_FIT",
+      "HAS_GUSSET",
+      "SUITABLE_FOR"
+    ]
+  },
+  "metrics": {
+    "dev": {
+      "samples": 20,
+      "entity": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "correct": 158,
+        "predicted": 158,
+        "gold": 158
+      },
+      "relation": {
+        "precision": 0.9927536231884058,
+        "recall": 0.9927536231884058,
+        "f1": 0.9927536231884058,
+        "correct": 137,
+        "predicted": 138,
+        "gold": 138
+      },
+      "entityPerType": [
+        {
+          "type": "Product",
+          "label": "商品/品类",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 20,
+          "predicted": 20,
+          "gold": 20
+        },
+        {
+          "type": "Craft",
+          "label": "工艺",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 19,
+          "predicted": 19,
+          "gold": 19
+        },
+        {
+          "type": "Cup",
+          "label": "杯型",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 9,
+          "predicted": 9,
+          "gold": 9
+        },
+        {
+          "type": "Fabric",
+          "label": "面料",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 37,
+          "predicted": 37,
+          "gold": 37
+        },
+        {
+          "type": "Feature",
+          "label": "特征/卖点",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 37,
+          "predicted": 37,
+          "gold": 37
+        },
+        {
+          "type": "Scenario",
+          "label": "适用场景",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 18,
+          "predicted": 18,
+          "gold": 18
+        },
+        {
+          "type": "Fit",
+          "label": "版型",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 9,
+          "predicted": 9,
+          "gold": 9
+        },
+        {
+          "type": "Gusset",
+          "label": "裆部/囊袋",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 9,
+          "predicted": 9,
+          "gold": 9
+        }
+      ],
+      "relationPerType": [
+        {
+          "type": "HAS_CRAFT",
+          "label": "工艺",
+          "precision": 1.0,
+          "recall": 0.9473684210526315,
+          "f1": 0.972972972972973,
+          "correct": 18,
+          "predicted": 18,
+          "gold": 19
+        },
+        {
+          "type": "HAS_CUP",
+          "label": "杯型",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 9,
+          "predicted": 9,
+          "gold": 9
+        },
+        {
+          "type": "HAS_FABRIC",
+          "label": "面料",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 37,
+          "predicted": 37,
+          "gold": 37
+        },
+        {
+          "type": "HAS_FEATURE",
+          "label": "特征/卖点",
+          "precision": 0.9736842105263158,
+          "recall": 1.0,
+          "f1": 0.9866666666666666,
+          "correct": 37,
+          "predicted": 38,
+          "gold": 37
+        },
+        {
+          "type": "HAS_FIT",
+          "label": "版型",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 9,
+          "predicted": 9,
+          "gold": 9
+        },
+        {
+          "type": "HAS_GUSSET",
+          "label": "裆部/囊袋",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 9,
+          "predicted": 9,
+          "gold": 9
+        },
+        {
+          "type": "SUITABLE_FOR",
+          "label": "适用场景",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 18,
+          "predicted": 18,
+          "gold": 18
+        }
+      ]
+    },
+    "test": {
+      "samples": 30,
+      "entity": {
+        "precision": 0.9879032258064516,
+        "recall": 1.0,
+        "f1": 0.9939148073022313,
+        "correct": 245,
+        "predicted": 248,
+        "gold": 245
+      },
+      "relation": {
+        "precision": 0.981651376146789,
+        "recall": 0.9953488372093023,
+        "f1": 0.9884526558891455,
+        "correct": 214,
+        "predicted": 218,
+        "gold": 215
+      },
+      "entityPerType": [
+        {
+          "type": "Product",
+          "label": "商品/品类",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 30,
+          "predicted": 30,
+          "gold": 30
+        },
+        {
+          "type": "Craft",
+          "label": "工艺",
+          "precision": 0.9666666666666667,
+          "recall": 1.0,
+          "f1": 0.983050847457627,
+          "correct": 29,
+          "predicted": 30,
+          "gold": 29
+        },
+        {
+          "type": "Cup",
+          "label": "杯型",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 13,
+          "predicted": 13,
+          "gold": 13
+        },
+        {
+          "type": "Fabric",
+          "label": "面料",
+          "precision": 0.9827586206896551,
+          "recall": 1.0,
+          "f1": 0.9913043478260869,
+          "correct": 57,
+          "predicted": 58,
+          "gold": 57
+        },
+        {
+          "type": "Feature",
+          "label": "特征/卖点",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 58,
+          "predicted": 58,
+          "gold": 58
+        },
+        {
+          "type": "Scenario",
+          "label": "适用场景",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 26,
+          "predicted": 26,
+          "gold": 26
+        },
+        {
+          "type": "Fit",
+          "label": "版型",
+          "precision": 0.9411764705882353,
+          "recall": 1.0,
+          "f1": 0.9696969696969697,
+          "correct": 16,
+          "predicted": 17,
+          "gold": 16
+        },
+        {
+          "type": "Gusset",
+          "label": "裆部/囊袋",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 16,
+          "predicted": 16,
+          "gold": 16
+        }
+      ],
+      "relationPerType": [
+        {
+          "type": "HAS_CRAFT",
+          "label": "工艺",
+          "precision": 0.9354838709677419,
+          "recall": 1.0,
+          "f1": 0.9666666666666666,
+          "correct": 29,
+          "predicted": 31,
+          "gold": 29
+        },
+        {
+          "type": "HAS_CUP",
+          "label": "杯型",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 13,
+          "predicted": 13,
+          "gold": 13
+        },
+        {
+          "type": "HAS_FABRIC",
+          "label": "面料",
+          "precision": 0.9827586206896551,
+          "recall": 1.0,
+          "f1": 0.9913043478260869,
+          "correct": 57,
+          "predicted": 58,
+          "gold": 57
+        },
+        {
+          "type": "HAS_FEATURE",
+          "label": "特征/卖点",
+          "precision": 0.9830508474576272,
+          "recall": 1.0,
+          "f1": 0.9914529914529915,
+          "correct": 58,
+          "predicted": 59,
+          "gold": 58
+        },
+        {
+          "type": "HAS_FIT",
+          "label": "版型",
+          "precision": 1.0,
+          "recall": 0.9375,
+          "f1": 0.967741935483871,
+          "correct": 15,
+          "predicted": 15,
+          "gold": 16
+        },
+        {
+          "type": "HAS_GUSSET",
+          "label": "裆部/囊袋",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 16,
+          "predicted": 16,
+          "gold": 16
+        },
+        {
+          "type": "SUITABLE_FOR",
+          "label": "适用场景",
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "correct": 26,
+          "predicted": 26,
+          "gold": 26
+        }
+      ],
+      "relationOracle": {
+        "precision": 0.9953488372093023,
+        "recall": 0.9953488372093023,
+        "f1": 0.9953488372093023,
+        "correct": 214,
+        "predicted": 215,
+        "gold": 215
+      }
+    },
+    "selectionNote": "NER 与关系模型分别按各自 dev micro F1 选最佳 epoch；test 只用最佳 checkpoint 评估一次。"
+  },
+  "errorStats": {
+    "entityErrorRows": 3,
+    "relationErrorRows": 4,
+    "testRows": 30
+  },
+  "samples": [
+    {
+      "index": 1,
+      "id": "kg-test-men-001-b",
+      "text": "本款平角内裤采用U凸囊袋，无痕裁剪，锦纶82%和氨纶18%，不勒、透气，日常适用，然而不是高腰款。",
+      "goldEntities": [
+        {
+          "start": 2,
+          "end": 4,
+          "type": "Fit",
+          "text": "平角",
+          "matched": true
+        },
+        {
+          "start": 4,
+          "end": 6,
+          "type": "Product",
+          "text": "内裤",
+          "matched": true
+        },
+        {
+          "start": 8,
+          "end": 12,
+          "type": "Gusset",
+          "text": "U凸囊袋",
+          "matched": true
+        },
+        {
+          "start": 13,
+          "end": 17,
+          "type": "Craft",
+          "text": "无痕裁剪",
+          "matched": true
+        },
+        {
+          "start": 18,
+          "end": 23,
+          "type": "Fabric",
+          "text": "锦纶82%",
+          "matched": true
+        },
+        {
+          "start": 24,
+          "end": 29,
+          "type": "Fabric",
+          "text": "氨纶18%",
+          "matched": true
+        },
+        {
+          "start": 30,
+          "end": 32,
+          "type": "Feature",
+          "text": "不勒",
+          "matched": true
+        },
+        {
+          "start": 33,
+          "end": 35,
+          "type": "Feature",
+          "text": "透气",
+          "matched": true
+        },
+        {
+          "start": 36,
+          "end": 38,
+          "type": "Scenario",
+          "text": "日常",
+          "matched": true
+        },
+        {
+          "start": 45,
+          "end": 47,
+          "type": "Fit",
+          "text": "高腰",
+          "matched": true
+        }
+      ],
+      "predEntities": [
+        {
+          "start": 2,
+          "end": 4,
+          "type": "Fit",
+          "text": "平角",
+          "matched": true
+        },
+        {
+          "start": 4,
+          "end": 6,
+          "type": "Product",
+          "text": "内裤",
+          "matched": true
+        },
+        {
+          "start": 8,
+          "end": 12,
+          "type": "Gusset",
+          "text": "U凸囊袋",
+          "matched": true
+        },
+        {
+          "start": 13,
+          "end": 17,
+          "type": "Craft",
+          "text": "无痕裁剪",
+          "matched": true
+        },
+        {
+          "start": 18,
+          "end": 23,
+          "type": "Fabric",
+          "text": "锦纶82%",
+          "matched": true
+        },
+        {
+          "start": 24,
+          "end": 29,
+          "type": "Fabric",
+          "text": "氨纶18%",
+          "matched": true
+        },
+        {
+          "start": 30,
+          "end": 32,
+          "type": "Feature",
+          "text": "不勒",
+          "matched": true
+        },
+        {
+          "start": 33,
+          "end": 35,
+          "type": "Feature",
+          "text": "透气",
+          "matched": true
+        },
+        {
+          "start": 36,
+          "end": 38,
+          "type": "Scenario",
+          "text": "日常",
+          "matched": true
+        },
+        {
+          "start": 45,
+          "end": 47,
+          "type": "Fit",
+          "text": "高腰",
+          "matched": true
+        }
+      ],
+      "goldRelations": [
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_CRAFT",
+          "tail": {
+            "start": 13,
+            "end": 17,
+            "type": "Craft",
+            "text": "无痕裁剪"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FIT",
+          "tail": {
+            "start": 2,
+            "end": 4,
+            "type": "Fit",
+            "text": "平角"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_GUSSET",
+          "tail": {
+            "start": 8,
+            "end": 12,
+            "type": "Gusset",
+            "text": "U凸囊袋"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 18,
+            "end": 23,
+            "type": "Fabric",
+            "text": "锦纶82%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 24,
+            "end": 29,
+            "type": "Fabric",
+            "text": "氨纶18%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 30,
+            "end": 32,
+            "type": "Feature",
+            "text": "不勒"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 33,
+            "end": 35,
+            "type": "Feature",
+            "text": "透气"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "SUITABLE_FOR",
+          "tail": {
+            "start": 36,
+            "end": 38,
+            "type": "Scenario",
+            "text": "日常"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FIT",
+          "tail": {
+            "start": 45,
+            "end": 47,
+            "type": "Fit",
+            "text": "高腰"
+          },
+          "negated": true,
+          "matched": false
+        }
+      ],
+      "predRelations": [
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FIT",
+          "tail": {
+            "start": 2,
+            "end": 4,
+            "type": "Fit",
+            "text": "平角"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_GUSSET",
+          "tail": {
+            "start": 8,
+            "end": 12,
+            "type": "Gusset",
+            "text": "U凸囊袋"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_CRAFT",
+          "tail": {
+            "start": 13,
+            "end": 17,
+            "type": "Craft",
+            "text": "无痕裁剪"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 18,
+            "end": 23,
+            "type": "Fabric",
+            "text": "锦纶82%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 24,
+            "end": 29,
+            "type": "Fabric",
+            "text": "氨纶18%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 30,
+            "end": 32,
+            "type": "Feature",
+            "text": "不勒"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 33,
+            "end": 35,
+            "type": "Feature",
+            "text": "透气"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "SUITABLE_FOR",
+          "tail": {
+            "start": 36,
+            "end": 38,
+            "type": "Scenario",
+            "text": "日常"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 4,
+            "end": 6,
+            "type": "Product",
+            "text": "内裤"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 45,
+            "end": 47,
+            "type": "Fit",
+            "text": "高腰"
+          },
+          "negated": false,
+          "matched": false
+        }
+      ],
+      "entityCorrect": true,
+      "relationCorrect": false,
+      "entityMissing": 0,
+      "entityExtra": 0,
+      "relationMissing": 1,
+      "relationExtra": 1,
+      "note": "实体全对；「不是高腰款」中的「高腰」应为 HAS_FIT（gold 标 negated=true），模型误判为 HAS_FEATURE。"
+    },
+    {
+      "index": 2,
+      "id": "kg-test-aug-04",
+      "text": "3/4杯无钢圈文胸，棉95%与氨纶5%混纺，透气、舒适。",
+      "goldEntities": [
+        {
+          "start": 0,
+          "end": 4,
+          "type": "Cup",
+          "text": "3/4杯",
+          "matched": true
+        },
+        {
+          "start": 4,
+          "end": 7,
+          "type": "Craft",
+          "text": "无钢圈",
+          "matched": true
+        },
+        {
+          "start": 7,
+          "end": 9,
+          "type": "Product",
+          "text": "文胸",
+          "matched": true
+        },
+        {
+          "start": 10,
+          "end": 14,
+          "type": "Fabric",
+          "text": "棉95%",
+          "matched": true
+        },
+        {
+          "start": 15,
+          "end": 19,
+          "type": "Fabric",
+          "text": "氨纶5%",
+          "matched": true
+        },
+        {
+          "start": 22,
+          "end": 24,
+          "type": "Feature",
+          "text": "透气",
+          "matched": true
+        },
+        {
+          "start": 25,
+          "end": 27,
+          "type": "Feature",
+          "text": "舒适",
+          "matched": true
+        }
+      ],
+      "predEntities": [
+        {
+          "start": 0,
+          "end": 4,
+          "type": "Cup",
+          "text": "3/4杯",
+          "matched": true
+        },
+        {
+          "start": 4,
+          "end": 7,
+          "type": "Craft",
+          "text": "无钢圈",
+          "matched": true
+        },
+        {
+          "start": 7,
+          "end": 9,
+          "type": "Product",
+          "text": "文胸",
+          "matched": true
+        },
+        {
+          "start": 10,
+          "end": 14,
+          "type": "Fabric",
+          "text": "棉95%",
+          "matched": true
+        },
+        {
+          "start": 15,
+          "end": 19,
+          "type": "Fabric",
+          "text": "氨纶5%",
+          "matched": true
+        },
+        {
+          "start": 20,
+          "end": 21,
+          "type": "Fabric",
+          "text": "纺",
+          "matched": false
+        },
+        {
+          "start": 22,
+          "end": 24,
+          "type": "Feature",
+          "text": "透气",
+          "matched": true
+        },
+        {
+          "start": 25,
+          "end": 27,
+          "type": "Feature",
+          "text": "舒适",
+          "matched": true
+        }
+      ],
+      "goldRelations": [
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CUP",
+          "tail": {
+            "start": 0,
+            "end": 4,
+            "type": "Cup",
+            "text": "3/4杯"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CRAFT",
+          "tail": {
+            "start": 4,
+            "end": 7,
+            "type": "Craft",
+            "text": "无钢圈"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 10,
+            "end": 14,
+            "type": "Fabric",
+            "text": "棉95%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 15,
+            "end": 19,
+            "type": "Fabric",
+            "text": "氨纶5%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 22,
+            "end": 24,
+            "type": "Feature",
+            "text": "透气"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 25,
+            "end": 27,
+            "type": "Feature",
+            "text": "舒适"
+          },
+          "negated": false,
+          "matched": true
+        }
+      ],
+      "predRelations": [
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CUP",
+          "tail": {
+            "start": 0,
+            "end": 4,
+            "type": "Cup",
+            "text": "3/4杯"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CRAFT",
+          "tail": {
+            "start": 4,
+            "end": 7,
+            "type": "Craft",
+            "text": "无钢圈"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 10,
+            "end": 14,
+            "type": "Fabric",
+            "text": "棉95%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 15,
+            "end": 19,
+            "type": "Fabric",
+            "text": "氨纶5%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 20,
+            "end": 21,
+            "type": "Fabric",
+            "text": "纺"
+          },
+          "negated": false,
+          "matched": false
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 22,
+            "end": 24,
+            "type": "Feature",
+            "text": "透气"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 7,
+            "end": 9,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 25,
+            "end": 27,
+            "type": "Feature",
+            "text": "舒适"
+          },
+          "negated": false,
+          "matched": true
+        }
+      ],
+      "entityCorrect": false,
+      "relationCorrect": false,
+      "entityMissing": 0,
+      "entityExtra": 1,
+      "relationMissing": 0,
+      "relationExtra": 1,
+      "note": "「混纺」被切成「纺」误判为 Fabric，并级联出一条多余的 HAS_FABRIC 关系。"
+    },
+    {
+      "index": 3,
+      "id": "kg-test-bra-001-a",
+      "text": "这一款文胸使用有钢圈，3/4杯结构，含锦纶82%和氨纶18%，聚拢与透气，适配通勤。",
+      "goldEntities": [
+        {
+          "start": 3,
+          "end": 5,
+          "type": "Product",
+          "text": "文胸",
+          "matched": true
+        },
+        {
+          "start": 7,
+          "end": 10,
+          "type": "Craft",
+          "text": "有钢圈",
+          "matched": true
+        },
+        {
+          "start": 11,
+          "end": 15,
+          "type": "Cup",
+          "text": "3/4杯",
+          "matched": true
+        },
+        {
+          "start": 19,
+          "end": 24,
+          "type": "Fabric",
+          "text": "锦纶82%",
+          "matched": true
+        },
+        {
+          "start": 25,
+          "end": 30,
+          "type": "Fabric",
+          "text": "氨纶18%",
+          "matched": true
+        },
+        {
+          "start": 31,
+          "end": 33,
+          "type": "Feature",
+          "text": "聚拢",
+          "matched": true
+        },
+        {
+          "start": 34,
+          "end": 36,
+          "type": "Feature",
+          "text": "透气",
+          "matched": true
+        },
+        {
+          "start": 39,
+          "end": 41,
+          "type": "Scenario",
+          "text": "通勤",
+          "matched": true
+        }
+      ],
+      "predEntities": [
+        {
+          "start": 3,
+          "end": 5,
+          "type": "Product",
+          "text": "文胸",
+          "matched": true
+        },
+        {
+          "start": 7,
+          "end": 10,
+          "type": "Craft",
+          "text": "有钢圈",
+          "matched": true
+        },
+        {
+          "start": 11,
+          "end": 15,
+          "type": "Cup",
+          "text": "3/4杯",
+          "matched": true
+        },
+        {
+          "start": 19,
+          "end": 24,
+          "type": "Fabric",
+          "text": "锦纶82%",
+          "matched": true
+        },
+        {
+          "start": 25,
+          "end": 30,
+          "type": "Fabric",
+          "text": "氨纶18%",
+          "matched": true
+        },
+        {
+          "start": 31,
+          "end": 33,
+          "type": "Feature",
+          "text": "聚拢",
+          "matched": true
+        },
+        {
+          "start": 34,
+          "end": 36,
+          "type": "Feature",
+          "text": "透气",
+          "matched": true
+        },
+        {
+          "start": 39,
+          "end": 41,
+          "type": "Scenario",
+          "text": "通勤",
+          "matched": true
+        }
+      ],
+      "goldRelations": [
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CUP",
+          "tail": {
+            "start": 11,
+            "end": 15,
+            "type": "Cup",
+            "text": "3/4杯"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CRAFT",
+          "tail": {
+            "start": 7,
+            "end": 10,
+            "type": "Craft",
+            "text": "有钢圈"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 19,
+            "end": 24,
+            "type": "Fabric",
+            "text": "锦纶82%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 25,
+            "end": 30,
+            "type": "Fabric",
+            "text": "氨纶18%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 31,
+            "end": 33,
+            "type": "Feature",
+            "text": "聚拢"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 34,
+            "end": 36,
+            "type": "Feature",
+            "text": "透气"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "SUITABLE_FOR",
+          "tail": {
+            "start": 39,
+            "end": 41,
+            "type": "Scenario",
+            "text": "通勤"
+          },
+          "negated": false,
+          "matched": true
+        }
+      ],
+      "predRelations": [
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CRAFT",
+          "tail": {
+            "start": 7,
+            "end": 10,
+            "type": "Craft",
+            "text": "有钢圈"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_CUP",
+          "tail": {
+            "start": 11,
+            "end": 15,
+            "type": "Cup",
+            "text": "3/4杯"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 19,
+            "end": 24,
+            "type": "Fabric",
+            "text": "锦纶82%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FABRIC",
+          "tail": {
+            "start": 25,
+            "end": 30,
+            "type": "Fabric",
+            "text": "氨纶18%"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 31,
+            "end": 33,
+            "type": "Feature",
+            "text": "聚拢"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "HAS_FEATURE",
+          "tail": {
+            "start": 34,
+            "end": 36,
+            "type": "Feature",
+            "text": "透气"
+          },
+          "negated": false,
+          "matched": true
+        },
+        {
+          "head": {
+            "start": 3,
+            "end": 5,
+            "type": "Product",
+            "text": "文胸"
+          },
+          "relation": "SUITABLE_FOR",
+          "tail": {
+            "start": 39,
+            "end": 41,
+            "type": "Scenario",
+            "text": "通勤"
+          },
+          "negated": false,
+          "matched": true
+        }
+      ],
+      "entityCorrect": true,
+      "relationCorrect": true,
+      "entityMissing": 0,
+      "entityExtra": 0,
+      "relationMissing": 0,
+      "relationExtra": 0,
+      "note": "正常样例：7 个关系与全部实体均与真值一致。"
+    }
+  ],
+  "sampleCuration": "从 30 条 test 预测中固定挑选 3 条：1 条全对（kg-test-bra-001-a）+ 2 条典型错误（否定误判、未登录词碎片误检）。",
+  "errorCategories": [
+    {
+      "id": "entity-oov",
+      "title": "边界碎片 / 未登录词误检",
+      "kind": "实体误检",
+      "count": "3 个实体错误样本",
+      "examples": [
+        {
+          "sampleId": "kg-test-aug-01",
+          "text": "「资料卡：」前缀中的「资」被误判为 Fit"
+        },
+        {
+          "sampleId": "kg-test-aug-02",
+          "text": "「资料卡：」前缀中的「资」被误判为 Craft"
+        },
+        {
+          "sampleId": "kg-test-aug-04",
+          "text": "「混纺」中的「纺」被误判为 Fabric"
+        }
+      ],
+      "cause": "train/dev/test 模板句不同，但词表高度重叠；augmented test 的「资料卡」「混纺」属于模板词表外的字符组合，字符级 BIO 把它们切成了见过的高频片段。",
+      "suggestion": "补充模板前缀/别名与真实文案样本；对短碎片加最小长度/词边界后处理，并单独统计未登录词错误。"
+    },
+    {
+      "id": "relation-negation",
+      "title": "否定语境的关系误判",
+      "kind": "关系误判",
+      "count": "1 个关系错误样本",
+      "examples": [
+        {
+          "sampleId": "kg-test-men-001-b",
+          "text": "「然而不是高腰款」：gold 为 Product —HAS_FIT→ 高腰（negated=true），预测成 HAS_FEATURE。"
+        }
+      ],
+      "cause": "关系分类输入只有原文 + 实体边界 marker，negated 未作为特征显式建模；模型只看到「高腰」而没看到「不是」。",
+      "suggestion": "加入否定词特征或否定关系标注，专门增加否定句测试；在输出层单独给出 negated，而不是只靠关系类型。"
+    },
+    {
+      "id": "relation-cascade",
+      "title": "实体误检级联到关系",
+      "kind": "级联错误",
+      "count": "3 个关系错误样本",
+      "examples": [
+        {
+          "sampleId": "kg-test-aug-01",
+          "text": "多检的「资」额外产生 文胸 —HAS_CRAFT→ 资。"
+        },
+        {
+          "sampleId": "kg-test-aug-02",
+          "text": "多检的「资」额外产生 文胸 —HAS_CRAFT→ 资。"
+        },
+        {
+          "sampleId": "kg-test-aug-04",
+          "text": "多检的「纺」额外产生 文胸 —HAS_FABRIC→ 纺。"
+        }
+      ],
+      "cause": "关系候选来自全部有序实体对，实体误检会直接进入关系分类；relation 指标是 pipeline（实体和关系都用预测）。",
+      "suggestion": "对实体加置信度阈值/类型约束，或在关系阶段过滤孤立碎片；同时报告 oracle-entity 指标以区分实体误差与关系误差。"
+    },
+    {
+      "id": "template-bias",
+      "title": "模板化合成数据的分布偏差",
+      "kind": "数据风险",
+      "count": "150 条中 real=0 / augmented=4 / synthetic=146",
+      "examples": [
+        {
+          "sampleId": "kg-test-bra-004-b",
+          "text": "「商品信息卡里，这款文胸写着…」与训练模板共用槽位词表；test 指标不能外推到真实商家文案。"
+        }
+      ],
+      "cause": "训练/测试都主要由模板合成句构成（global synthetic 97.33%），虽然按 product_id 分组、test 冻结，但词表和槽位组合重叠；真实商家文案 0 条。",
+      "suggestion": "补充真实商品文案并单列真实集评测；做模板/词表分层评测，报告中同时展示每类样本数与来源比例。"
+    }
+  ],
+  "limitations": [
+    "仅离线实验：未接入六步流程、生产 API 或 build_triples 产线。",
+    "test 仅 30 条，且 150 条训练数据中 real=0、augmented=4、synthetic=146；0.99 级指标受模板化合成句影响，不代表真实商家文案或线上效果。",
+    "关系模型未显式预测 negated；本页展示的 negated 仅来自 gold 标注，评估口径也不单独评估否定识别。",
+    "关系候选为全部有序实体对，误检会级联；推理成本随实体数平方增长。",
+    "权重约 816 MB，不进 Git；页面只读静态 JSON，构建和运行都不加载模型。",
+    "MPS 同种子重跑仍有约 1% 以内的数值非确定性；当前数字来自 t123 这一批产物。"
+  ],
+  "sourceFiles": {
+    "metrics": "docs/知识图谱/model/metrics.json",
+    "predictions": "docs/知识图谱/model/predictions_test.jsonl",
+    "errorCases": "docs/知识图谱/model/error_cases.md",
+    "modelCard": "docs/知识图谱/model/模型卡.md"
+  }
+}

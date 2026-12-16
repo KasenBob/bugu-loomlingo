@@ -1,7 +1,7 @@
 # 布谷织译知识图谱 ontology（首版契约）
 
 - 状态：draft-contract / 设计稿（本任务只定义契约，不改业务代码、不建库表、不写构建脚本）
-- 版本：0.1.0（2026-12-15）
+- 版本：0.2.0（2026-12-16；增补 BERT KG 抽取训练标签层，生产图谱契约不变）
 - 机器可读文件：[ontology.json](ontology.json)（字段、选项、别名与过滤规则以 JSON 为准；本文是阅读与评审入口）
 - 来源依据：
   - 标注字段与导出：`apps/api/app/services/annotation.py`
@@ -64,6 +64,17 @@
 | 标注—商品（支撑） | `ANNOTATION_ABOUT_PRODUCT` | Annotation → Product | `provenance` | 支撑从标注追溯商品的产地/市场/品类 |
 
 商品资料边（`PRODUCT_HAS_ORIGIN`、`PRODUCT_TARGETS_MARKET`、`PRODUCT_HAS_IMAGE`）如果在标注集之外构建，也必须先按同一份测试集清单和 manifest 校验，不能绕过“测试集不回流”。
+
+## 2.1 抽取训练标签层（v0.2.0 增补，非生产图谱）
+
+路线 A（中文 BERT/RoBERTa 实体识别 + 关系抽取）的数据规范 `docs/知识图谱/model/数据规范.md` 使用一套更细的 token 级标签。为满足“标签必须来自 ontology”的约束，`ontology.json` 在原有生产节点/边之外新增以下 `training_only` 类型；`build_triples.py` 不读取、不生成它们，生产图谱的 13 类节点与 12 条边不变。
+
+| 层 | 类型 |
+|---|---|
+| 实体（8） | `Product`、`Craft`、`Cup`、`Fabric`、`Feature`、`Scenario`、`Fit`、`Gusset` |
+| 关系（7） | `HAS_CRAFT`、`HAS_CUP`、`HAS_FABRIC`、`HAS_FEATURE`、`HAS_FIT`、`HAS_GUSSET`、`SUITABLE_FOR` |
+
+其中 `Product`、`Craft` 复用生产节点名称；其余 6 个实体类型与 7 个关系类型为训练抽取层新增。训练 JSONL 的实体偏移、`negated` 标记与负样例约定见数据规范与 `docs/知识图谱/model/sample.jsonl`。`Cup` 受控词表仍以 `controlled_vocab.cup` 为准，`无钢圈/无刚圈/无铁圈` 是 `cup=无钢圈` 的别名，训练时可用实体 `value` 存规范值、`text` 保留原文别名。
 
 ## 3. 字段表
 

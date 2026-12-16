@@ -1,11 +1,19 @@
 {
   "format": "bugu-kg-ontology-document",
-  "schema_version": "0.1.0",
+  "schema_version": "0.2.0",
   "name": "布谷织译知识图谱 ontology",
   "status": "draft-contract",
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-16",
   "language": "zh-CN",
-  "scope_note": "设计与契约文件，不引入业务代码改动。ontology 定义节点、边、字段、受控词表、证据链和标注 JSONL 映射；三元组生成脚本与入库表结构属于后续任务。",
+  "scope_note": "设计与契约文件，不引入业务代码改动。ontology 定义节点、边、字段、受控词表、证据链和标注 JSONL 映射；三元组生成脚本与入库表结构属于后续任务。v0.2.0 增补 BERT KG 抽取训练标签层（Cup/Fabric/Feature/Scenario/Fit/Gusset 与 HAS_*/SUITABLE_FOR），训练标签不等同于生产图谱节点/边，build_triples 不生成这些类型。",
+  "extraction_training": {
+    "version": "0.1",
+    "description": "路线 A（中文 BERT/RoBERTa 实体识别 + 关系抽取）训练数据使用的实体/关系标签层；仅供训练数据 schema 校验与读取，不属于 build_triples 的生产图谱产物。",
+    "entity_types": ["Product", "Craft", "Cup", "Fabric", "Feature", "Scenario", "Fit", "Gusset"],
+    "relation_types": ["HAS_CRAFT", "HAS_CUP", "HAS_FABRIC", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR"],
+    "data_spec": "docs/知识图谱/model/数据规范.md",
+    "notes": "8 个实体类型中 Product/Craft 复用生产节点 type 名称；其余 6 类为本层新增。训练样本可带 negated 标记，生产三元组契约不使用该字段。"
+  },
   "source_of_truth": {
     "annotation_fields": "apps/api/app/services/annotation.py（ANNOTATION_FIELDS / WOMEN_PANTY_FIELDS / MEN_PANTY_FIELDS / FIELDS_BY_GARMENT）",
     "annotation_export": "apps/api/app/services/annotation.py::submitted_jsonl（GET /api/v1/annotations/export）",
@@ -317,6 +325,42 @@
       "required": ["id", "type", "name", "aliases", "category", "source", "confidence", "value", "sku", "title", "garment_type"],
       "optional": ["market_region", "origin_country", "provenance", "source_table", "source_column", "source_updated_at"],
       "example": {"id": "product:demo-product-001", "type": "Product", "name": "demo-product-001", "aliases": [], "category": "bra", "value": "demo-product-001", "sku": "PN-DEMO-001", "title": "示例文胸", "garment_type": "bra", "market_region": "ID", "origin_country": "CN", "source": "product_profile", "confidence": "reviewed"}
+    },
+    "Cup": {
+      "name_zh": "罩杯",
+      "description": "抽取训练标签（非生产图谱节点）：罩杯/杯型，如 3/4杯、1/2杯、全罩杯。",
+      "training_only": true,
+      "example": {"type": "Cup", "name": "3/4杯", "aliases": ["3/4 杯"], "value": "3/4杯"}
+    },
+    "Fabric": {
+      "name_zh": "面料",
+      "description": "抽取训练标签（非生产图谱节点）：面料名称或成分，如 棉95%、锦纶82%、纯棉、莫代尔95%；数字与单位一起标。",
+      "training_only": true,
+      "example": {"type": "Fabric", "name": "锦纶82%", "aliases": [], "value": "锦纶82%"}
+    },
+    "Feature": {
+      "name_zh": "卖点/特征",
+      "description": "抽取训练标签（非生产图谱节点）：商品卖点或穿着特征，如 聚拢、支撑、透气、不勒、无痕、收腹。",
+      "training_only": true,
+      "example": {"type": "Feature", "name": "透气", "aliases": [], "value": "透气"}
+    },
+    "Scenario": {
+      "name_zh": "使用场景",
+      "description": "抽取训练标签（非生产图谱节点）：使用场景，如 通勤、日常、久坐、运动、居家、睡眠。",
+      "training_only": true,
+      "example": {"type": "Scenario", "name": "通勤", "aliases": [], "value": "通勤"}
+    },
+    "Fit": {
+      "name_zh": "版型/腰型",
+      "description": "抽取训练标签（非生产图谱节点）：内裤版型或腰型，如 平角、三角、高腰、中腰、低腰。",
+      "training_only": true,
+      "example": {"type": "Fit", "name": "平角", "aliases": [], "value": "平角"}
+    },
+    "Gusset": {
+      "name_zh": "里裆/囊袋",
+      "description": "抽取训练标签（非生产图谱节点）：内裤里裆或囊袋结构，如 抗菌裆、U凸囊袋、囊袋。",
+      "training_only": true,
+      "example": {"type": "Gusset", "name": "U凸囊袋", "aliases": ["囊袋"], "value": "U凸囊袋"}
     }
   },
   "edge_types": {
@@ -446,6 +490,55 @@
       "provenance_required": true,
       "cardinality": "one_to_one",
       "example": {"id": "ANNOTATION_ABOUT_PRODUCT:annotation:demo-anno-001|product:demo-product-001", "type": "ANNOTATION_ABOUT_PRODUCT", "from": "annotation:demo-anno-001", "to": "product:demo-product-001", "source": "annotation_jsonl", "confidence": "reviewed", "derivation": "annotation_label", "provenance": {"annotation_id": "demo-anno-001", "annotation_status": "reviewed", "product_id": "demo-product-001", "image_id": "image:demo-product-001:main", "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000", "annotator": "labeler-demo", "reviewer": "reviewer-demo", "reviewed_at": "2026-12-14T10:00:00+00:00", "source_file": "bugu-annotations.jsonl", "source_row": 1, "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "split": "train", "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222", "extractor_version": "kg-triples-1.0", "ingested_at": "2026-12-15T04:00:00+00:00"}}
+    },
+    "HAS_CRAFT": {
+      "name_zh": "商品—工艺",
+      "from": "Product",
+      "to": "Craft",
+      "description": "抽取训练关系（非生产图谱边）：商品采用某工艺，如 无钢圈、果冻条、蕾丝拼接。",
+      "training_only": true
+    },
+    "HAS_CUP": {
+      "name_zh": "商品—罩杯",
+      "from": "Product",
+      "to": "Cup",
+      "description": "抽取训练关系（非生产图谱边）：文胸的杯型，如 3/4杯、全罩杯。",
+      "training_only": true
+    },
+    "HAS_FABRIC": {
+      "name_zh": "商品—面料",
+      "from": "Product",
+      "to": "Fabric",
+      "description": "抽取训练关系（非生产图谱边）：商品的面料/成分，如 锦纶82%、棉95%。",
+      "training_only": true
+    },
+    "HAS_FEATURE": {
+      "name_zh": "商品/工艺—卖点",
+      "from": ["Product", "Craft"],
+      "to": "Feature",
+      "description": "抽取训练关系（非生产图谱边）：商品或工艺带来的卖点/特征，如 透气、支撑、不勒。",
+      "training_only": true
+    },
+    "HAS_FIT": {
+      "name_zh": "商品—版型",
+      "from": "Product",
+      "to": "Fit",
+      "description": "抽取训练关系（非生产图谱边）：内裤的版型/腰型，如 平角、高腰、三角。",
+      "training_only": true
+    },
+    "HAS_GUSSET": {
+      "name_zh": "商品—里裆",
+      "from": "Product",
+      "to": "Gusset",
+      "description": "抽取训练关系（非生产图谱边）：内裤里裆/囊袋结构，如 抗菌裆、U凸囊袋。",
+      "training_only": true
+    },
+    "SUITABLE_FOR": {
+      "name_zh": "商品—适用场景",
+      "from": "Product",
+      "to": "Scenario",
+      "description": "抽取训练关系（非生产图谱边）：商品适用场景，如 通勤、日常、久坐、运动。",
+      "training_only": true
     }
   },
   "controlled_vocab": {

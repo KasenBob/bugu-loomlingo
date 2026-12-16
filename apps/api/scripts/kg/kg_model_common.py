@@ -1,0 +1,386 @@
+"""KG 抽取 MVP 的公共工具：数据读取、字符级 BIO 对齐、关系输入构造、指标计算。
+
+本文件只用于离线实验（t123），不被 apps/api/app 生产代码导入。
+实体识别任务与关系分类任务分别使用独立的 BERT 分类头，训练/推理脚本共用这里的
+数据转换与评估函数，保证 metrics 与 predictions_test.jsonl 使用同一套匹配口径。
+"""
+
+from __future__ import annotations
+
+import json
+import random
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_DATA_DIR = REPO_ROOT / "docs" / "知识图谱" / "model" / "dataset"
+DEFAULT_ONTOLOGY = REPO_ROOT / "docs" / "知识图谱" / "ontology.json"
+DEFAULT_OUTPUT_DIR = REPO_ROOT / "models" / "kg-extractor"
+DEFAULT_ARTIFACT_DIR = REPO_ROOT / "docs" / "知识图谱" / "model"
+
+# BERT 词表自带的 [unused1]~[unused4] 作为实体边界标记。
+# 不能把 "[unused1]" 直接拼进文本再交给 tokenizer：普通词表切分会把方括号拆开，
+# 必须先用 offset_mapping 找到字符边界对应的 token 下标，再手工插入 marker token id。
+HEAD_START_ID = "[unused1]"
+HEAD_END_ID = "[unused2]"
+TAIL_START_ID = "[unused3]"
+TAIL_END_ID = "[unused4]"
+NONE_RELATION = "NONE"
+
+
+def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def write_jsonl(path: str | Path, rows: Iterable[dict[str, Any]]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+
+
+def load_ontology_labels(ontology_path: str | Path = DEFAULT_ONTOLOGY) -> tuple[list[str], list[str]]:
+    """从 ontology 的 extraction_training 层读取实体/关系标签（唯一标签来源）。"""
+    ontology = json.loads(Path(ontology_path).read_text(encoding="utf-8"))
+    layer = ontology.get("extraction_training")
+    if not layer:
+        raise ValueError(f"ontology 缺少 extraction_training 层：{ontology_path}")
+    entity_types = list(layer["entity_types"])
+    relation_types = list(layer["relation_types"])
+    return entity_types, relation_types
+
+
+def relation_types_from_data(rows: Iterable[dict[str, Any]]) -> set[str]:
+    return {r["relation"] for row in rows for r in row.get("relations", [])}
+
+
+def entity_types_from_data(rows: Iterable[dict[str, Any]]) -> set[str]:
+    return {e["type"] for row in rows for e in row.get("entities", [])}
+
+
+def char_bio_tags(text: str, entities: list[dict[str, Any]]) -> list[str]:
+    """把实体 span（字符左闭右开）转成字符级 BIO 标签。
+
+    数据中实体互不重叠；这里做一次显式检查，避免训练时静默覆盖。
+    """
+    tags = ["O"] * len(text)
+    for ent in entities:
+        start, end = int(ent["start"]), int(ent["end"])
+        if not (0 <= start < end <= len(text)):
+            raise ValueError(f"实体越界：{ent}")
+        if text[start:end] != ent["text"]:
+            raise ValueError(f"实体文本与 span 不一致：{ent} / {text[start:end]}")
+        if any(tags[i] != "O" for i in range(start, end)):
+            raise ValueError(f"实体重叠：{ent}")
+        tags[start] = f"B-{ent['type']}"
+        for i in range(start + 1, end):
+            tags[i] = f"I-{ent['type']}"
+    return tags
+
+
+def build_label_maps(entity_types: list[str], relation_types: list[str]):
+    ner_labels = ["O"]
+    for etype in entity_types:
+        ner_labels.extend([f"B-{etype}", f"I-{etype}"])
+    ner_label2id = {label: i for i, label in enumerate(ner_labels)}
+    ner_id2label = {i: label for label, i in ner_label2id.items()}
+    relation_labels = list(relation_types) + [NONE_RELATION]
+    rel_label2id = {label: i for i, label in enumerate(relation_labels)}
+    rel_id2label = {i: label for label, i in rel_label2id.items()}
+    return ner_labels, ner_label2id, ner_id2label, relation_labels, rel_label2id, rel_id2label
+
+
+def ner_features(
+    record: dict[str, Any],
+    tokenizer,
+    ner_label2id: dict[str, int],
+    max_length: int = 128,
+) -> dict[str, Any]:
+    """把一条文本编码成 token 级 BIO 标签；特殊 token 与续接子词标 -100 忽略。"""
+    text = record["text"]
+    # 先校验 span 合法性（与 char_bio_tags 相同规则），再用 token 偏移与实体 span 重叠关系打标。
+    # 这样即使英文/数字被切成多字子词（如 "82"），也不会因为按起始字符取 tag 而漏标实体。
+    char_bio_tags(text, record.get("entities", []))
+    spans = [(int(e["start"]), int(e["end"]), e["type"]) for e in record.get("entities", [])]
+    enc = tokenizer(
+        text,
+        add_special_tokens=True,
+        truncation=True,
+        max_length=max_length,
+        return_offsets_mapping=True,
+    )
+    labels: list[int] = []
+    for offset in enc["offset_mapping"]:
+        start, end = offset
+        if end <= start:
+            labels.append(-100)
+            continue
+        hit = next((sp for sp in spans if sp[0] < end and start < sp[1]), None)
+        if hit is None:
+            labels.append(ner_label2id["O"])
+        else:
+            prefix = "B" if start <= hit[0] else "I"
+            label = f"{prefix}-{hit[2]}"
+            labels.append(ner_label2id.get(label, ner_label2id["O"]))
+    return {
+        "id": record["id"],
+        "text": text,
+        "input_ids": enc["input_ids"],
+        "attention_mask": enc["attention_mask"],
+        "labels": labels,
+        "offset_mapping": [tuple(x) for x in enc["offset_mapping"]],
+    }
+
+
+def decode_entities(
+    text: str,
+    offsets: list[tuple[int, int]],
+    pred_ids: list[int],
+    id2label: dict[int, str],
+) -> list[dict[str, Any]]:
+    """把 token 级预测 BIO 解码成字符级实体 span；忽略 -100 与特殊 token。"""
+    entities: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+
+    def flush():
+        nonlocal cur
+        if cur is not None:
+            cur["text"] = text[cur["start"]:cur["end"]]
+            entities.append(cur)
+            cur = None
+
+    for (start, end), pred in zip(offsets, pred_ids):
+        if end <= start or pred == -100:
+            continue
+        label = id2label[int(pred)]
+        if label == "O":
+            flush()
+            continue
+        prefix, etype = label.split("-", 1)
+        if prefix == "B" or cur is None or cur["type"] != etype or start > cur["end"]:
+            flush()
+            cur = {"start": int(start), "end": int(end), "type": etype}
+        else:
+            cur["end"] = max(cur["end"], int(end))
+    flush()
+    return entities
+
+
+def _token_index_for_char(offsets: list[tuple[int, int]], pos: int, prefer_end: bool = False) -> int:
+    """找到字符位置 pos 对应的 token 插入点（返回插入下标）。
+
+    实体边界可能落在任意字符位置；BERT 按字切分时 pos 通常正好是某个 token 的 start。
+    对跨字子词（英文/数字），start 边界取第一个覆盖 pos 的 token 之前，end 边界取最后一个
+    覆盖 pos-1 的 token 之后，保证标记包住完整实体。
+    """
+    if pos <= 0:
+        return 0
+    if prefer_end:
+        # 找到覆盖 pos-1 的最后一个 token 后
+        idx = 0
+        for i, (s, e) in enumerate(offsets):
+            if e <= s:
+                continue
+            if s < pos:
+                idx = i + 1
+            else:
+                break
+        return idx
+    for i, (s, e) in enumerate(offsets):
+        if e <= s:
+            continue
+        if s >= pos:
+            return i
+    return len([x for x in offsets if x[1] > x[0]])
+
+
+def build_relation_input(
+    text: str,
+    head: dict[str, Any],
+    tail: dict[str, Any],
+    tokenizer,
+    marker_ids: dict[str, int],
+    max_length: int = 160,
+) -> tuple[list[int], list[int]]:
+    """构造关系分类输入：原文 + 四个实体边界 marker，不加入类型/规则/答案。
+
+    输入只给自然文本和头/尾实体位置标记（[unused1]~[unused4]），不拼接关系候选规则或
+    实体类型提示；关系标签集合来自 ontology，由分类头在全部关系+NONE 上选择。
+    """
+    enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    offsets = [(int(s), int(e)) for s, e in enc["offset_mapping"]]
+    ids = list(enc["input_ids"])
+    # 四个插入点：同一位置按 end 先、start 后排序，形成连续 marker 顺序 [head_end][tail_start] 等
+    inserts: list[tuple[int, int, int]] = []
+    inserts.append((_token_index_for_char(offsets, int(head["start"]), prefer_end=False), 1, marker_ids[HEAD_START_ID]))
+    inserts.append((_token_index_for_char(offsets, int(head["end"]), prefer_end=True), 0, marker_ids[HEAD_END_ID]))
+    inserts.append((_token_index_for_char(offsets, int(tail["start"]), prefer_end=False), 1, marker_ids[TAIL_START_ID]))
+    inserts.append((_token_index_for_char(offsets, int(tail["end"]), prefer_end=True), 0, marker_ids[TAIL_END_ID]))
+    inserts.sort(key=lambda x: (x[0], x[1]))
+    out_ids: list[int] = []
+    cursor = 0
+    for idx, _, marker in inserts:
+        out_ids.extend(ids[cursor:idx])
+        out_ids.append(marker)
+        cursor = idx
+    out_ids.extend(ids[cursor:])
+    cls_id = tokenizer.cls_token_id
+    sep_id = tokenizer.sep_token_id
+    out_ids = [cls_id] + out_ids + [sep_id]
+    out_ids = out_ids[:max_length]
+    return out_ids, [1] * len(out_ids)
+
+
+def relation_pair_instances(
+    record: dict[str, Any],
+    tokenizer,
+    rel_label2id: dict[str, int],
+    marker_ids: dict[str, int],
+    max_length: int = 160,
+    split: str = "train",
+    seed: int = 42,
+    negative_ratio: float | None = None,
+) -> list[dict[str, Any]]:
+    """枚举一条样本内所有有序实体对，生成关系分类样本。
+
+    关系候选来自 ontology 的 relation_types + NONE；不按类型过滤实体对，避免把领域/范围
+    规则硬编码进输入。训练时可按 negative_ratio 确定性采样负例；dev/test 用全部实体对
+    以和 micro F1 口径一致。
+    """
+    text = record["text"]
+    entities = record.get("entities", [])
+    gold: dict[tuple[str, str], dict[str, Any]] = {}
+    for rel in record.get("relations", []):
+        gold[(rel["head"], rel["tail"])] = rel
+    all_pairs = []
+    for h in entities:
+        for t in entities:
+            if h["id"] == t["id"]:
+                continue
+            all_pairs.append((h, t))
+    positives = [(h, t) for h, t in all_pairs if (h["id"], t["id"]) in gold]
+    negatives = [(h, t) for h, t in all_pairs if (h["id"], t["id"]) not in gold]
+    if negative_ratio is not None and split == "train" and positives:
+        rng = random.Random(f"{seed}:{record['id']}")
+        cap = max(1, int(len(positives) * negative_ratio))
+        rng.shuffle(negatives)
+        negatives = negatives[:cap]
+    out = []
+    for h, t in positives + negatives:
+        rel = gold.get((h["id"], t["id"]))
+        label = rel["relation"] if rel else NONE_RELATION
+        input_ids, attention_mask = build_relation_input(
+            text, h, t, tokenizer, marker_ids, max_length=max_length
+        )
+        out.append(
+            {
+                "record_id": record["id"],
+                "input_ids": input_ids,
+                "attention_mask": attention_mask,
+                "label": rel_label2id[label],
+                "head": {k: h[k] for k in ("id", "type", "text", "start", "end")},
+                "tail": {k: t[k] for k in ("id", "type", "text", "start", "end")},
+                "relation": label,
+                "negated": bool(rel.get("negated", False)) if rel else False,
+            }
+        )
+    return out
+
+
+def prf(correct: int, pred: int, gold: int) -> dict[str, float]:
+    precision = correct / pred if pred else 0.0
+    recall = correct / gold if gold else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
+    return {"precision": precision, "recall": recall, "f1": f1, "predicted": pred, "gold": gold, "correct": correct}
+
+
+def entity_metrics(
+    gold_rows: list[dict[str, Any]],
+    pred_entities_by_id: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """严格 span+type 精确匹配的实体 micro/per-type 指标。"""
+    counts: dict[str, dict[str, int]] = {}
+
+    for row in gold_rows:
+        gold = {(e["start"], e["end"], e["type"]) for e in row.get("entities", [])}
+        pred = {(e["start"], e["end"], e["type"]) for e in pred_entities_by_id.get(row["id"], [])}
+        for t in {x[2] for x in gold}:
+            counts.setdefault(t, {"correct": 0, "pred": 0, "gold": 0})
+        for t in {x[2] for x in pred}:
+            counts.setdefault(t, {"correct": 0, "pred": 0, "gold": 0})
+        for t in list(counts.keys()):
+            g = {x for x in gold if x[2] == t}
+            p = {x for x in pred if x[2] == t}
+            counts[t]["gold"] += len(g)
+            counts[t]["pred"] += len(p)
+            counts[t]["correct"] += len(g & p)
+    total = {"correct": sum(c["correct"] for c in counts.values()), "pred": sum(c["pred"] for c in counts.values()), "gold": sum(c["gold"] for c in counts.values())}
+    return {
+        "micro": prf(total["correct"], total["pred"], total["gold"]),
+        "per_type": {t: prf(c["correct"], c["pred"], c["gold"]) for t, c in sorted(counts.items())},
+    }
+
+
+def triple_key(head: dict[str, Any], tail: dict[str, Any], relation: str) -> tuple:
+    return (
+        int(head["start"]), int(head["end"]), head["type"],
+        relation,
+        int(tail["start"]), int(tail["end"]), tail["type"],
+    )
+
+
+def gold_triples(row: dict[str, Any]) -> list[tuple]:
+    em = {e["id"]: e for e in row.get("entities", [])}
+    out = []
+    for rel in row.get("relations", []):
+        h, t = em.get(rel["head"]), em.get(rel["tail"])
+        if h is None or t is None:
+            continue
+        out.append(triple_key(h, t, rel["relation"]))
+    return out
+
+
+def relation_metrics(
+    gold_rows: list[dict[str, Any]],
+    pred_triples_by_id: dict[str, list[tuple]],
+) -> dict[str, Any]:
+    """按 (head span/type, relation, tail span/type) 精确匹配的关系 micro/per-type 指标。"""
+    counts: dict[str, dict[str, int]] = {}
+
+    def ensure(t: str):
+        counts.setdefault(t, {"correct": 0, "pred": 0, "gold": 0})
+
+    rel_types = set()
+    for row in gold_rows:
+        g = gold_triples(row)
+        p = pred_triples_by_id.get(row["id"], [])
+        gs, ps = set(g), set(p)
+        for tri in gs:
+            ensure(tri[3])
+        for tri in ps:
+            ensure(tri[3])
+        for t in list(counts.keys()):
+            gg = {x for x in gs if x[3] == t}
+            pp = {x for x in ps if x[3] == t}
+            if gg or pp:
+                counts[t]["gold"] += len(gg)
+                counts[t]["pred"] += len(pp)
+                counts[t]["correct"] += len(gg & pp)
+        rel_types.update(tri[3] for tri in gs | ps)
+    total = {"correct": sum(c["correct"] for c in counts.values()), "pred": sum(c["pred"] for c in counts.values()), "gold": sum(c["gold"] for c in counts.values())}
+    return {
+        "micro": prf(total["correct"], total["pred"], total["gold"]),
+        "per_type": {t: prf(c["correct"], c["pred"], c["gold"]) for t, c in sorted(counts.items()) if c["gold"] or c["pred"]},
+    }
+
+
+def batcher(items: list[Any], batch_size: int):
+    for i in range(0, len(items), batch_size):
+        yield items[i:i + batch_size]

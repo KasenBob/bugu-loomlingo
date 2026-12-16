@@ -201,6 +201,29 @@ export default function EvalPage() {
           </Link>
         </section>
 
+        {/* 离线实验入口：只做展示，不接生产。单独一张卡片提醒“小样本、未接生产”，
+            避免被误当成上面的在线评测指标。 */}
+        <section className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#efd3a3] bg-[#fdf8ee] px-4 py-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#8a5a10]">KG 自训模型（离线实验）</h2>
+              <span className="rounded-full bg-[#fdf1de] px-2 py-0.5 text-[10px] font-semibold text-[#9a6512]">
+                未接生产
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-[#5b6b6b]">
+              bert-base-chinese · 150 条小样本 · test 30 条；离线实体识别 + 关系分类，不参与六步流程。
+            </p>
+          </div>
+          <Link
+            className="rounded-lg bg-[#9a6512] px-4 py-2 text-xs font-medium text-white hover:bg-[#7a4f0c]"
+            href="/lab/kg-model"
+            target="_blank"
+          >
+            查看实验页 ↗
+          </Link>
+        </section>
+
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Metric
             label="识别准确率 · 8 属性平均"

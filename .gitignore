@@ -48,3 +48,6 @@ backups/
 !apps/api/app/data/
 !apps/api/app/data/platform_rules/
 !apps/api/app/data/platform_rules/*.json
+
+# KG 抽取模型本地权重（离线实验产物，体积大不进 Git）
+models/kg-extractor/

@@ -1,0 +1,412 @@
+{
+  "dataset": "bugu-kg-extraction-mvp",
+  "version": "1.0.0",
+  "built_on": "2026-12-16",
+  "seed": 20261216,
+  "spec": {
+    "data_spec": "docs/知识图谱/model/数据规范.md",
+    "data_spec_version": "0.1",
+    "ontology": "docs/知识图谱/ontology.json",
+    "ontology_schema_version": "0.2.0",
+    "entity_types": [
+      "Product",
+      "Craft",
+      "Cup",
+      "Fabric",
+      "Feature",
+      "Scenario",
+      "Fit",
+      "Gusset"
+    ],
+    "relation_types": [
+      "HAS_CRAFT",
+      "HAS_CUP",
+      "HAS_FABRIC",
+      "HAS_FEATURE",
+      "HAS_FIT",
+      "HAS_GUSSET",
+      "SUITABLE_FOR"
+    ],
+    "script": "apps/api/scripts/kg/make_dataset.py"
+  },
+  "split_strategy": "group_by_product_id",
+  "test_frozen": true,
+  "counts": {
+    "train": {
+      "records": 100,
+      "products": 50,
+      "sources": {
+        "synthetic": 100
+      },
+      "negatives": {
+        "total": 24,
+        "negation": 16,
+        "no_relation": 8,
+        "ratio": 0.24
+      }
+    },
+    "dev": {
+      "records": 20,
+      "products": 10,
+      "sources": {
+        "synthetic": 20
+      },
+      "negatives": {
+        "total": 5,
+        "negation": 3,
+        "no_relation": 2,
+        "ratio": 0.25
+      }
+    },
+    "test": {
+      "records": 30,
+      "products": 17,
+      "sources": {
+        "synthetic": 26,
+        "augmented": 4
+      },
+      "negatives": {
+        "total": 7,
+        "negation": 5,
+        "no_relation": 2,
+        "ratio": 0.2333
+      }
+    }
+  },
+  "total": {
+    "records": 150,
+    "products": 77,
+    "negative_records": 36,
+    "negative_ratio": 0.24
+  },
+  "sources": {
+    "augmented": 4,
+    "synthetic": 146
+  },
+  "source_composition": {
+    "augmented": {
+      "count": 4,
+      "pct": 2.67
+    },
+    "synthetic": {
+      "count": 146,
+      "pct": 97.33
+    },
+    "real": {
+      "count": 0,
+      "pct": 0.0
+    }
+  },
+  "source_statement": "仓库未提供可直接使用的真实商家商品原文，本数据集 real=0；augmented=4 来自历史 reviewed JSONL 的标签事实并用 test 专用模板重述，但这些历史标注记录本身标注为模拟/QA 数据，不等同真实商家文案；synthetic=146 为脚本模板合成。所有合成/派生均如实标记。",
+  "synthetic_generation": "按品类事实槽位（工艺/罩杯/版型/里裆/面料/卖点/场景）循环组合，split 间使用不同模板句，部分含否定/冲突，部分为无关系样衣说明；负例为硬负例（否定或空关系）。",
+  "augmented_sources": [
+    {
+      "product_id": "02f13823-8b5c-417d-a8de-6a84822acce7",
+      "source_file": "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
+      "source_row": 1,
+      "mapping": "cup/craft/fabric/selling_points 直接来自 reviewed labels；style=通勤 映射为 Scenario；文本为模板重述，非原商品文案。",
+      "test_sample_id": "kg-test-aug-01"
+    },
+    {
+      "product_id": "66230168-c391-4b3e-9696-32da61c65003",
+      "source_file": "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
+      "source_row": 2,
+      "mapping": "cup/craft/fabric/selling_points 来自 reviewed labels；notes 明确材质 95%棉/5%氨纶（模拟值）故补全成分；style=无痕 映射 Feature；文本为模板重述。",
+      "test_sample_id": "kg-test-aug-02"
+    },
+    {
+      "product_id": "fd7c6e28-2ab8-42ab-86e9-a91f60815c27",
+      "source_file": "docs/交付文档/screenshots/label-prod-fix/t105-export.jsonl",
+      "source_row": 1,
+      "mapping": "cup/craft/material_composition/selling_points 来自 reviewed labels；style=通勤 映射 Scenario；文本为模板重述。",
+      "test_sample_id": "kg-test-aug-03"
+    },
+    {
+      "product_id": "8cf85890-8b31-4eb3-bdf4-05338c6d38c0",
+      "source_file": "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
+      "source_row": 3,
+      "mapping": "cup/craft/material_composition/selling_points 来自 reviewed labels；文本为模板重述。",
+      "test_sample_id": "kg-test-aug-04"
+    }
+  ],
+  "template_isolation": {
+    "train_dev_test_templates_disjoint": true,
+    "template_counts_by_split": {
+      "train": 14,
+      "dev": 12,
+      "test": 18
+    },
+    "checked": "每 split 的正例/负例/无关系模板 + test augmented 模板",
+    "note": "生成前逐字符串核对；train/dev/test 之间无同一模板句。"
+  },
+  "coverage": {
+    "entities_by_split": {
+      "train": {
+        "Craft": 97,
+        "Cup": 47,
+        "Fabric": 188,
+        "Feature": 188,
+        "Fit": 46,
+        "Gusset": 47,
+        "Product": 100,
+        "Scenario": 92
+      },
+      "dev": {
+        "Craft": 19,
+        "Cup": 9,
+        "Fabric": 37,
+        "Feature": 37,
+        "Fit": 9,
+        "Gusset": 9,
+        "Product": 20,
+        "Scenario": 18
+      },
+      "test": {
+        "Craft": 29,
+        "Cup": 13,
+        "Fabric": 57,
+        "Feature": 58,
+        "Fit": 16,
+        "Gusset": 16,
+        "Product": 30,
+        "Scenario": 26
+      }
+    },
+    "relations_by_split": {
+      "train": {
+        "HAS_CRAFT": 97,
+        "HAS_CUP": 47,
+        "HAS_FABRIC": 188,
+        "HAS_FEATURE": 198,
+        "HAS_FIT": 46,
+        "HAS_GUSSET": 47,
+        "SUITABLE_FOR": 92
+      },
+      "dev": {
+        "HAS_CRAFT": 19,
+        "HAS_CUP": 9,
+        "HAS_FABRIC": 37,
+        "HAS_FEATURE": 37,
+        "HAS_FIT": 9,
+        "HAS_GUSSET": 9,
+        "SUITABLE_FOR": 18
+      },
+      "test": {
+        "HAS_CRAFT": 29,
+        "HAS_CUP": 13,
+        "HAS_FABRIC": 57,
+        "HAS_FEATURE": 58,
+        "HAS_FIT": 16,
+        "HAS_GUSSET": 16,
+        "SUITABLE_FOR": 26
+      }
+    },
+    "aliases_by_split": {
+      "train": {
+        "无刚圈": 4,
+        "无钢圈": 8,
+        "无铁圈": 4
+      },
+      "dev": {
+        "无刚圈": 3,
+        "无钢圈": 1,
+        "无铁圈": 2
+      },
+      "test": {
+        "无刚圈": 2,
+        "无钢圈": 5,
+        "无铁圈": 3
+      }
+    },
+    "alias_texts": [
+      "无钢圈",
+      "无刚圈",
+      "无铁圈"
+    ],
+    "required_entity_types": [
+      "Product",
+      "Craft",
+      "Cup",
+      "Fabric",
+      "Feature",
+      "Scenario",
+      "Fit",
+      "Gusset"
+    ],
+    "required_relation_types": [
+      "HAS_CRAFT",
+      "HAS_CUP",
+      "HAS_FABRIC",
+      "HAS_FEATURE",
+      "HAS_FIT",
+      "HAS_GUSSET",
+      "SUITABLE_FOR"
+    ]
+  },
+  "review": {
+    "status": "completed",
+    "fraction": 0.1,
+    "sample_count": 15,
+    "sample_ids_by_split": {
+      "train": [
+        "kg-train-bra-007-a",
+        "kg-train-bra-011-a",
+        "kg-train-bra-020-a",
+        "kg-train-bra-021-a",
+        "kg-train-bra-024-b",
+        "kg-train-men-008-a",
+        "kg-train-women-001-a",
+        "kg-train-women-004-b",
+        "kg-train-women-008-a",
+        "kg-train-women-013-a"
+      ],
+      "dev": [
+        "kg-dev-men-001-b",
+        "kg-dev-women-002-b"
+      ],
+      "test": [
+        "kg-test-aug-04",
+        "kg-test-bra-002-b",
+        "kg-test-women-003-a"
+      ]
+    },
+    "log": "review_log.jsonl",
+    "errors_found": 0,
+    "reviewers": [
+      "data-agent"
+    ],
+    "methods": [
+      "构建 agent 逐条人工核对（非外部人类标注员）：text 与 start/end、实体类型、关系方向、否定/无关系、来源声明"
+    ],
+    "log_sha256": "d4a028daa7517dc02d4820a26b185210631c9db5a50b2e7c866584e4d6bc1b18",
+    "selection_seed": "20261216:review",
+    "sampling": "per-split stratified random 10% (train10/dev2/test3)",
+    "limitation": "抽检执行者为构建 agent（非外部人类标注员）；正式训练/上线前建议由人工再抽检。"
+  },
+  "bio": {
+    "enabled": true,
+    "format": "每行 {id,text,chars,tags}；tags 为字符级 BIO，O 为非实体字符",
+    "files": {
+      "bio/train.jsonl": {
+        "bytes": 71643,
+        "sha256": "8a7d54190b65a133b2ab776260b56f03db6a62935c042849f51ec66e87fa4d66"
+      },
+      "bio/dev.jsonl": {
+        "bytes": 15175,
+        "sha256": "82b0892580b2153484951874462012ad64cf56c6e4a4d73ac3e127e49d583633"
+      },
+      "bio/test.jsonl": {
+        "bytes": 22479,
+        "sha256": "021a1a151ff01196e473fdebcac5f303f4e87533b876e54a60f8cb473b5bf49e"
+      }
+    }
+  },
+  "files": {
+    "train.jsonl": {
+      "bytes": 128013,
+      "sha256": "8bfc9e6c69ae5858d933d91d1cba09d63c8b6454255d70e5e708d88071ea00dc"
+    },
+    "dev.jsonl": {
+      "bytes": 25193,
+      "sha256": "0aadf4c0229aa9fa6ac0661a64f49434c132ed0245ad82deb6edd950d5ee09bf"
+    },
+    "test.jsonl": {
+      "bytes": 38924,
+      "sha256": "df6f570c56739050188081ab6eebaeaa3c8778ce6a6481313746e75b6f9484cc"
+    },
+    "review_log.jsonl": {
+      "bytes": 7341,
+      "sha256": "d4a028daa7517dc02d4820a26b185210631c9db5a50b2e7c866584e4d6bc1b18"
+    }
+  },
+  "product_ids_by_split": {
+    "train": [
+      "syn-train-bra-001",
+      "syn-train-bra-002",
+      "syn-train-bra-003",
+      "syn-train-bra-004",
+      "syn-train-bra-005",
+      "syn-train-bra-006",
+      "syn-train-bra-007",
+      "syn-train-bra-008",
+      "syn-train-bra-009",
+      "syn-train-bra-010",
+      "syn-train-bra-011",
+      "syn-train-bra-012",
+      "syn-train-bra-013",
+      "syn-train-bra-014",
+      "syn-train-bra-015",
+      "syn-train-bra-016",
+      "syn-train-bra-017",
+      "syn-train-bra-018",
+      "syn-train-bra-019",
+      "syn-train-bra-020",
+      "syn-train-bra-021",
+      "syn-train-bra-022",
+      "syn-train-bra-023",
+      "syn-train-bra-024",
+      "syn-train-bra-025",
+      "syn-train-men-001",
+      "syn-train-men-002",
+      "syn-train-men-003",
+      "syn-train-men-004",
+      "syn-train-men-005",
+      "syn-train-men-006",
+      "syn-train-men-007",
+      "syn-train-men-008",
+      "syn-train-men-009",
+      "syn-train-men-010",
+      "syn-train-men-011",
+      "syn-train-men-012",
+      "syn-train-women-001",
+      "syn-train-women-002",
+      "syn-train-women-003",
+      "syn-train-women-004",
+      "syn-train-women-005",
+      "syn-train-women-006",
+      "syn-train-women-007",
+      "syn-train-women-008",
+      "syn-train-women-009",
+      "syn-train-women-010",
+      "syn-train-women-011",
+      "syn-train-women-012",
+      "syn-train-women-013"
+    ],
+    "dev": [
+      "syn-dev-bra-001",
+      "syn-dev-bra-002",
+      "syn-dev-bra-003",
+      "syn-dev-bra-004",
+      "syn-dev-bra-005",
+      "syn-dev-men-001",
+      "syn-dev-men-002",
+      "syn-dev-women-001",
+      "syn-dev-women-002",
+      "syn-dev-women-003"
+    ],
+    "test": [
+      "02f13823-8b5c-417d-a8de-6a84822acce7",
+      "66230168-c391-4b3e-9696-32da61c65003",
+      "8cf85890-8b31-4eb3-bdf4-05338c6d38c0",
+      "fd7c6e28-2ab8-42ab-86e9-a91f60815c27",
+      "syn-test-bra-001",
+      "syn-test-bra-002",
+      "syn-test-bra-003",
+      "syn-test-bra-004",
+      "syn-test-bra-005",
+      "syn-test-men-001",
+      "syn-test-men-002",
+      "syn-test-men-003",
+      "syn-test-men-004",
+      "syn-test-women-001",
+      "syn-test-women-002",
+      "syn-test-women-003",
+      "syn-test-women-004"
+    ]
+  },
+  "reproduce": {
+    "command": "apps/api/.venv/bin/python apps/api/scripts/kg/make_dataset.py --seed 20261216 --bio",
+    "check_command": "apps/api/.venv/bin/python apps/api/scripts/kg/make_dataset.py --check-only",
+    "python": "stdlib only"
+  }
+}
