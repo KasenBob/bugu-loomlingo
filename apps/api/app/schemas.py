@@ -646,6 +646,103 @@ class AnnotationStats(BaseModel):
     reviewed: int
 
 
+# ==================== 知识图谱训练语料（t128） ====================
+class KGTextEntity(BaseModel):
+    """抽取语料里的一个实体；start/end 是 Python 字符偏移（左闭右开）。"""
+
+    id: str = Field(min_length=1, max_length=64)
+    type: str
+    text: str
+    start: int
+    end: int
+
+
+class KGTextRelation(BaseModel):
+    """实体间关系；head/tail 引用同一份 entities 的 id。"""
+
+    head: str
+    relation: str
+    tail: str
+
+
+class KGTextSampleCreate(BaseModel):
+    """从商品创建语料草稿；text 可先留空，后续 PATCH 再写。"""
+
+    product_id: str
+    text: str | None = Field(default=None, max_length=300)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class KGTextSampleUpdate(BaseModel):
+    """保存语料草稿；只更新请求里出现的字段，草稿阶段允许半成品。"""
+
+    text: str | None = Field(default=None, max_length=300)
+    entities: list[KGTextEntity] | None = None
+    relations: list[KGTextRelation] | None = None
+    negative: bool | None = None
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class KGTextSampleReview(BaseModel):
+    """复核决定；rejected 时 note 必填（路由检查）。"""
+
+    decision: Literal["approved", "rejected"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class KGTextSampleOut(BaseModel):
+    """语料样本响应；账号显示名和商品标题由路由补齐，方便队列直接展示。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_id: str
+    category: str
+    text: str
+    entities: list[KGTextEntity] = Field(default_factory=list)
+    relations: list[KGTextRelation] = Field(default_factory=list)
+    negative: bool = False
+    note: str | None = None
+    review_note: str | None = None
+    status: str
+    labeler_id: str | None = None
+    labeler_username: str | None = None
+    labeler_display_name: str | None = None
+    reviewer_id: str | None = None
+    reviewer_username: str | None = None
+    reviewer_display_name: str | None = None
+    reviewed_at: datetime | None = None
+    split: str
+    source: str
+    created_at: datetime
+    updated_at: datetime
+    product_title: str | None = None
+    product_sku: str | None = None
+    product_image_url: str | None = None
+
+
+class KGTextSampleStats(BaseModel):
+    """可见范围内的语料统计；reviewer 只看到 submitted/reviewed。"""
+
+    total: int
+    draft: int
+    submitted: int
+    reviewed: int
+    rejected: int
+
+
+class KGTextSampleList(BaseModel):
+    """语料队列；stats 是可见范围总口径，顶层计数为兼容旧前端。"""
+
+    items: list[KGTextSampleOut]
+    stats: KGTextSampleStats
+    total: int
+    draft: int
+    submitted: int
+    reviewed: int
+    rejected: int
+
+
 # ==================== 账号 / 认证 / 翻译 ====================
 class UserOut(BaseModel):
     """用户响应；只暴露 id/username/display_name/role/is_active/created_at，绝不返回密码哈希。"""

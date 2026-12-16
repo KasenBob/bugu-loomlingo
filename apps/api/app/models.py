@@ -314,3 +314,48 @@ class Annotation(Base):
     )
 
     product: Mapped[Product] = relationship(back_populates="annotation")
+
+
+class KGTextSample(Base):
+    """知识图谱抽取模型的“真实语料”样本（独立于 Annotation 标注表）。
+
+    为什么单独建表：Annotation 服务的是八属性结构化标注，而这里是
+    “学生手写文案 + 实体/关系抽取”的金标，字段、状态机和导出方式都不同；
+    共用表会把 150 条合成集与真实语料混在一起。
+
+    status 状态机：draft → submitted → reviewed / rejected；
+    rejected 后修改会回到 draft。split 在创建时按 product_id 哈希固定，
+    同一商品永远落在同一 split，test 一旦分出就不再回流到 train/dev。
+    """
+    __tablename__ = "kg_text_samples"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    product_id: Mapped[str] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+    # bra / women_panty / men_panty，创建时从 Product.garment_type 快照。
+    category: Mapped[str] = mapped_column(String(32))
+    text: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # 实体: [{id,type,text,start,end}]；关系: [{head,relation,tail}]。
+    # 这里不校验内容，完整校验在提交时由 services/kg_text.py 完成。
+    entities: Mapped[list] = mapped_column(JSONB, default=list)
+    relations: Mapped[list] = mapped_column(JSONB, default=list)
+    # 无关系负例；true 时要求 relations 为空并在 note/review_note 写明原因。
+    negative: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
+    labeler_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reviewer_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    split: Mapped[str] = mapped_column(String(8), default="train", server_default="train")
+    # real=真实卖家/学生手写语料；synthetic 的 150 条合成集不经过本表。
+    source: Mapped[str] = mapped_column(String(16), default="real", server_default="real")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

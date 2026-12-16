@@ -1,0 +1,360 @@
+"""t128：知识图谱真实语料接口（草稿→提交→复核→导出）的集成测试。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from app.db import SessionLocal
+from app.models import Product
+from app.services.kg_text import split_for_product
+
+
+def _product(garment_type: str = "bra", product_id: str | None = None) -> Product:
+    with SessionLocal() as db:
+        product = Product(
+            id=product_id or str(uuid4()),
+            sku=f"KG-{uuid4().hex[:10]}",
+            title="测试文胸",
+            image_url="/media/test.jpg",
+            garment_type=garment_type,
+            status="confirmed",
+            attributes={},
+            dataset_type="workflow",
+        )
+        db.add(product)
+        db.commit()
+        db.refresh(product)
+        return product
+
+
+def _valid_payload(product_id: str) -> dict:
+    return {
+        "text": "无钢圈3/4杯文胸，锦纶82%氨纶18%，果冻条支撑，适合通勤穿着。",
+        "entities": [
+            {"id": "e1", "type": "Product", "text": "文胸", "start": 7, "end": 9},
+            {"id": "e2", "type": "Craft", "text": "无钢圈", "start": 0, "end": 3},
+            {"id": "e3", "type": "Cup", "text": "3/4杯", "start": 3, "end": 7},
+            {"id": "e4", "type": "Fabric", "text": "锦纶82%氨纶18%", "start": 10, "end": 20},
+            {"id": "e5", "type": "Scenario", "text": "通勤", "start": 29, "end": 31},
+        ],
+        "relations": [
+            {"head": "e1", "relation": "HAS_CRAFT", "tail": "e2"},
+            {"head": "e1", "relation": "HAS_CUP", "tail": "e3"},
+            {"head": "e1", "relation": "HAS_FABRIC", "tail": "e4"},
+            {"head": "e1", "relation": "SUITABLE_FOR", "tail": "e5"},
+        ],
+        "negative": False,
+    }
+
+
+def _make_sample(client, headers: dict, product_id: str) -> dict:
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": product_id},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _submit_valid(client, headers: dict, product_id: str) -> dict:
+    sample = _make_sample(client, headers, product_id)
+    response = client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json=_valid_payload(product_id),
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _test_product_id() -> str:
+    index = 0
+    while True:
+        candidate = f"kg-test-{index}"
+        if split_for_product(candidate) == "test":
+            return candidate
+        index += 1
+
+
+def test_create_draft_patch_submit_and_review(client, auth, users):
+    product = _product("bra")
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": product.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 201
+    draft = response.json()
+    assert draft["status"] == "draft"
+    assert draft["text"] == ""
+    assert draft["split"] == split_for_product(product.id)
+    assert draft["source"] == "real"
+    assert draft["category"] == "bra"
+
+    # 草稿可半成品，不校验 offset。
+    response = client.patch(
+        f"/api/v1/kg-text-samples/{draft['id']}",
+        json={"text": "短文案", "entities": [{"id": "e1", "type": "Product", "text": "文胸", "start": 99, "end": 101}]},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 200
+    response = client.post(
+        f"/api/v1/kg-text-samples/{draft['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 422
+    assert "offset" in response.json()["detail"] or "越界" in response.json()["detail"]
+
+    response = client.patch(
+        f"/api/v1/kg-text-samples/{draft['id']}",
+        json=_valid_payload(product.id),
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 200
+    response = client.post(
+        f"/api/v1/kg-text-samples/{draft['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 200
+    submitted = response.json()
+    assert submitted["status"] == "submitted"
+
+    # 提交后不能再改
+    response = client.patch(
+        f"/api/v1/kg-text-samples/{draft['id']}",
+        json={"note": "改不了"},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 409
+
+    response = client.post(
+        f"/api/v1/kg-text-samples/{draft['id']}/review",
+        json={"decision": "approved", "note": "结构正确"},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 200
+    reviewed = response.json()
+    assert reviewed["status"] == "reviewed"
+    assert reviewed["reviewer_id"] == users["reviewer"]["id"]
+    assert reviewed["review_note"] == "结构正确"
+
+
+def test_submit_validation_negative_and_relation(client, auth):
+    product = _product("women_panty")
+    sample = _make_sample(client, auth["labeler"], product.id)
+
+    # 非法关系类型
+    payload = _valid_payload(product.id)
+    payload["text"] = "高腰女裤采用纯棉面料，适合日常通勤穿着，弹力舒适不紧绷。"
+    payload["entities"] = [
+        {"id": "e1", "type": "Product", "text": "女裤", "start": 2, "end": 4},
+        {"id": "e2", "type": "Fabric", "text": "纯棉面料", "start": 8, "end": 12},
+    ]
+    payload["relations"] = [{"head": "e1", "relation": "MADE_OF", "tail": "e2"}]
+    client.patch(f"/api/v1/kg-text-samples/{sample['id']}", json=payload, headers=auth["labeler"])
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 422
+    assert "关系类型" in response.json()["detail"]
+
+    # 端点类型不匹配（Product → Fabric 只能用 HAS_FABRIC）
+    payload["relations"] = [{"head": "e1", "relation": "HAS_CRAFT", "tail": "e2"}]
+    client.patch(f"/api/v1/kg-text-samples/{sample['id']}", json=payload, headers=auth["labeler"])
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 422
+    assert "端点类型" in response.json()["detail"]
+
+    # 负例必须 relations 为空且有备注
+    negative = _valid_payload(product.id)
+    negative["negative"] = True
+    client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json={**negative, "note": None},
+        headers=auth["labeler"],
+    )
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 422
+    assert "relations 必须为空" in response.json()["detail"]
+    assert "负例原因" in response.json()["detail"]
+
+    # 合法负例（只有实体、无关系，备注说明）
+    payload = _valid_payload(product.id)
+    payload["negative"] = True
+    payload["relations"] = []
+    payload["note"] = "文案只是标题堆砌，没有可抽取关系"
+    client.patch(f"/api/v1/kg-text-samples/{sample['id']}", json=payload, headers=auth["labeler"])
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "submitted"
+
+
+def test_review_rbac_reject_resubmit_and_self_review(client, auth):
+    product = _product("men_panty")
+    sample = _make_sample(client, auth["labeler"], product.id)
+    client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json=_valid_payload(product.id),
+        headers=auth["labeler"],
+    )
+    client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+
+    # 其他标注员不能看/改
+    response = client.get(
+        f"/api/v1/kg-text-samples/{sample['id']}", headers=auth["labeler2"]
+    )
+    assert response.status_code == 403
+    response = client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json={"note": "越权"},
+        headers=auth["labeler2"],
+    )
+    assert response.status_code == 403
+    # 普通卖家不在 KG 角色里
+    response = client.get("/api/v1/kg-text-samples", headers={"Authorization": ""})
+    assert response.status_code == 401
+    response = client.get("/api/v1/kg-text-samples", headers=auth["admin"])
+    assert response.status_code == 200
+
+    # reviewer 不能自审：让 reviewer 自己创建（admin 才能创建？reviewer 不允许创建）
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": product.id},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 403
+
+    # 驳回必须写意见
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/review",
+        json={"decision": "rejected"},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 422
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/review",
+        json={"decision": "rejected", "note": "关系端点写反了"},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 200
+    rejected = response.json()
+    assert rejected["status"] == "rejected"
+    assert rejected["review_note"] == "关系端点写反了"
+
+    # rejected 修改保存会回到 draft，并清复核信息
+    response = client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json={"note": "已修改"},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 200
+    reset = response.json()
+    assert reset["status"] == "draft"
+    assert reset["reviewer_id"] is None
+    assert reset["review_note"] is None
+    assert reset["reviewed_at"] is None
+
+
+def test_list_stats_and_role_visibility(client, auth, users):
+    product = _product("bra")
+    sample = _make_sample(client, auth["labeler"], product.id)
+    # admin 可见、reviewer 看不到草稿
+    response = client.get("/api/v1/kg-text-samples", headers=auth["admin"])
+    assert response.status_code == 200
+    body = response.json()
+    assert body["stats"]["total"] == 1 and body["stats"]["draft"] == 1
+    assert body["total"] == 1
+    response = client.get("/api/v1/kg-text-samples", headers=auth["reviewer"])
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["stats"]["total"] == 0
+
+    # labeler 只看自己的
+    response = client.get("/api/v1/kg-text-samples", headers=auth["labeler"])
+    assert len(response.json()["items"]) == 1
+    response = client.get("/api/v1/kg-text-samples", headers=auth["labeler2"])
+    assert response.json()["items"] == []
+
+    # 提交后 reviewer 可见
+    client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json=_valid_payload(product.id),
+        headers=auth["labeler"],
+    )
+    client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+    response = client.get("/api/v1/kg-text-samples?status=pending", headers=auth["reviewer"])
+    assert len(response.json()["items"]) == 1
+    assert response.json()["stats"]["submitted"] == 1
+
+
+def test_export_only_reviewed_and_test_excluded_from_training(client, auth):
+    # 三组商品：train/dev/test；商品 ID 用确定性搜索确保三个 split 都覆盖。
+    train_product = None
+    for index in range(1000):
+        candidate = f"kg-train-{index}"
+        if split_for_product(candidate) == "train":
+            train_product = _product("bra", candidate)
+            break
+    assert train_product is not None
+    dev_product = None
+    for index in range(1000):
+        candidate = f"kg-dev-{index}"
+        if split_for_product(candidate) == "dev":
+            dev_product = _product("women_panty", candidate)
+            break
+    assert dev_product is not None
+    test_product = _product("men_panty", _test_product_id())
+
+    train_sample = _submit_valid(client, auth["labeler"], train_product.id)
+    dev_sample = _submit_valid(client, auth["labeler"], dev_product.id)
+    test_sample = _submit_valid(client, auth["labeler"], test_product.id)
+    for sample in (train_sample, dev_sample, test_sample):
+        response = client.post(
+            f"/api/v1/kg-text-samples/{sample['id']}/review",
+            json={"decision": "approved"},
+            headers=auth["reviewer"],
+        )
+        assert response.status_code == 200
+
+    # 另加一条未复核的草稿，不应进入导出
+    draft = _make_sample(client, auth["labeler"], train_product.id)
+    # 审核员不能导出
+    response = client.post("/api/v1/kg-text-samples/export", headers=auth["reviewer"])
+    assert response.status_code == 403
+    response = client.post("/api/v1/kg-text-samples/export", headers=auth["admin"])
+    assert response.status_code == 200
+    body = response.json()
+    assert body["counts"]["train"] == 1
+    assert body["counts"]["dev"] == 1
+    assert body["counts"]["test"] == 1
+    assert body["total"] == 3
+    assert body["counts"]["total"] == 3
+    assert body["test_frozen"] is True
+    export_dir = Path(body["path"])
+    assert export_dir.is_dir()
+    train_lines = [json.loads(line) for line in (export_dir / "train.jsonl").read_text().splitlines()]
+    dev_lines = [json.loads(line) for line in (export_dir / "dev.jsonl").read_text().splitlines()]
+    test_lines = [json.loads(line) for line in (export_dir / "frozen" / "test.jsonl").read_text().splitlines()]
+    assert {item["id"] for item in train_lines} == {train_sample["id"]}
+    assert {item["id"] for item in dev_lines} == {dev_sample["id"]}
+    assert {item["id"] for item in test_lines} == {test_sample["id"]}
+    assert draft["id"] not in {item["id"] for item in train_lines + dev_lines + test_lines}
+    # 同一 product 多条样本 split 一致
+    second = _make_sample(client, auth["labeler"], train_product.id)
+    assert second["split"] == train_sample["split"]
+    # 导出后 test 仍只在冻结目录，不回流 train/dev
+    assert not any(item["split"] == "test" for item in train_lines + dev_lines)

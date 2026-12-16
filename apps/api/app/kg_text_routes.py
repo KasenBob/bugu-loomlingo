@@ -1,0 +1,374 @@
+"""知识图谱抽取语料 API（t128）：独立于 Annotation 的文本标注/复核链路。
+
+【职责】
+- 从商品创建“真实语料”草稿，保存 text/entities/relations/negative；
+- 提交时做 ontology + offset + 关系校验，复核后进入 reviewed；
+- 只把 reviewed 样本导出为 JSONL：train/dev 进训练文件，test 单独冻结。
+
+【权限矩阵】
+admin：全部读写 + 导出；labeler：自己样本的创建/修改/提交；reviewer：仅
+submitted/reviewed 的查看与复核（不能自审）。与 routes.py 的标注接口分开，
+不改 Annotation 表，也不影响 150 条合成集。
+"""
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.auth import require_roles
+from app.config import get_settings
+from app.db import get_db
+from app.models import KGTextSample, Product, User
+from app.schemas import (
+    KGTextSampleCreate,
+    KGTextSampleList,
+    KGTextSampleOut,
+    KGTextSampleReview,
+    KGTextSampleStats,
+    KGTextSampleUpdate,
+)
+from app.services.kg_text import (
+    ALLOWED_CATEGORIES,
+    SPLITS,
+    split_for_product,
+    validate_for_submit,
+)
+
+router = APIRouter(prefix="/api/v1")
+
+# 队列/详情的可见范围：
+# - admin 全部；labeler 只看自己创建的；reviewer 只看 submitted/reviewed。
+# 复核员不能看到草稿/驳回，避免未完成标注提前进入评审视野。
+_REVIEWER_VISIBLE = ("submitted", "reviewed")
+
+
+def _can_view(sample: KGTextSample, user: User) -> bool:
+    """判断当前账号是否可查看该样本（列表口径与详情共用）。"""
+    if user.role == "admin":
+        return True
+    if user.role == "labeler":
+        return sample.labeler_id == user.id
+    if user.role == "reviewer":
+        return sample.status in _REVIEWER_VISIBLE
+    return False
+
+
+def _scope_query(db: Session, user: User):
+    """返回按角色限定后的 KGTextSample 查询（统计与队列共用）。"""
+    query = db.query(KGTextSample)
+    if user.role == "labeler":
+        query = query.filter(KGTextSample.labeler_id == user.id)
+    elif user.role == "reviewer":
+        query = query.filter(KGTextSample.status.in_(_REVIEWER_VISIBLE))
+    return query
+
+
+def _load_sample(sample_id: str, db: Session, user: User) -> KGTextSample:
+    """查样本并做可见性判断：不存在 404，存在但不可见 403。"""
+    sample = db.get(KGTextSample, sample_id)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="语料样本不存在")
+    if not _can_view(sample, user):
+        raise HTTPException(status_code=403, detail="没有权限访问该语料样本")
+    return sample
+
+
+def _assert_can_edit(sample: KGTextSample, user: User) -> None:
+    """修改/提交的归属校验：管理员可代操作，标注员只能改自己的。"""
+    if user.role != "admin" and sample.labeler_id != user.id:
+        raise HTTPException(status_code=403, detail="只能操作自己的语料样本")
+
+
+def _user_names(db: Session, user_id: str | None) -> tuple[str | None, str | None]:
+    """把账号 id 转成 (username, display_name)；账号已删除时返回空。"""
+    if not user_id:
+        return None, None
+    user = db.get(User, user_id)
+    if user is None:
+        return None, None
+    return user.username, user.display_name
+
+
+def _out(sample: KGTextSample, db: Session) -> KGTextSampleOut:
+    """ORM → 响应：补齐标注员/复核员用户名、显示名和商品摘要。"""
+    payload = KGTextSampleOut.model_validate(sample)
+    labeler_username, labeler_name = _user_names(db, sample.labeler_id)
+    reviewer_username, reviewer_name = _user_names(db, sample.reviewer_id)
+    product = db.get(Product, sample.product_id)
+    return payload.model_copy(
+        update={
+            "labeler_username": labeler_username,
+            "labeler_display_name": labeler_name,
+            "reviewer_username": reviewer_username,
+            "reviewer_display_name": reviewer_name,
+            "product_title": product.title if product else None,
+            "product_sku": product.sku if product else None,
+            "product_image_url": product.image_url if product else None,
+        }
+    )
+
+
+def _counts(rows: list[tuple[str]]) -> dict[str, int]:
+    """把状态行统计成 total/draft/submitted/reviewed/rejected 五元组。"""
+    counts = {"draft": 0, "submitted": 0, "reviewed": 0, "rejected": 0}
+    for (status,) in rows:
+        if status in counts:
+            counts[status] += 1
+    counts["total"] = sum(counts.values())
+    return counts
+
+
+@router.post("/kg-text-samples", response_model=KGTextSampleOut, status_code=201)
+def create_kg_text_sample(
+    payload: KGTextSampleCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> KGTextSampleOut:
+    """从商品创建语料草稿；类别从商品品类快照，split 按 product_id 固定。
+
+    权限：admin/labeler；labeler 若商品有 owner_id 只能用它自己的商品
+    （标注数据集 owner 为空，不受限制）。商品品类不是三种内衣品类时 422。
+    """
+    product = db.get(Product, payload.product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    if user.role == "labeler" and product.owner_id and product.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="没有权限为该样衣创建语料")
+    if product.garment_type not in ALLOWED_CATEGORIES:
+        raise HTTPException(status_code=422, detail="该商品品类不适用于知识图谱语料")
+    sample = KGTextSample(
+        id=str(uuid4()),
+        product_id=product.id,
+        category=product.garment_type,
+        text=payload.text or "",
+        entities=[],
+        relations=[],
+        negative=False,
+        note=payload.note,
+        status="draft",
+        labeler_id=user.id,
+        split=split_for_product(product.id),
+        source="real",
+    )
+    db.add(sample)
+    db.commit()
+    db.refresh(sample)
+    return _out(sample, db)
+
+
+@router.get("/kg-text-samples", response_model=KGTextSampleList)
+def list_kg_text_samples(
+    status: str = "all",
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler", "reviewer")),
+) -> KGTextSampleList:
+    """语料队列 + 可见范围统计。
+
+    status:
+      - all：全部可见；
+      - pending：标注员/admin 为 draft+rejected，reviewer 为 submitted；
+      - draft/submitted/reviewed/rejected：精确过滤。
+    reviewer 只可见 submitted/reviewed；过滤 draft/rejected 时返回空列表。
+    limit 夹在 1..200，防止一次拉全库；统计始终按可见范围全量计算。
+    """
+    visibility = _scope_query(db, user)
+    # 统计不随 status 过滤变化，避免列表筛选后“总数”跳变。
+    stats = _counts(visibility.with_entities(KGTextSample.status).all())
+    query = visibility
+
+    if status == "pending":
+        if user.role == "reviewer":
+            query = query.filter(KGTextSample.status == "submitted")
+        else:
+            query = query.filter(KGTextSample.status.in_(("draft", "rejected")))
+    elif status in {"draft", "submitted", "reviewed", "rejected"}:
+        query = query.filter(KGTextSample.status == status)
+    elif status != "all":
+        raise HTTPException(status_code=422, detail="status 取值不合法")
+
+    rows = (
+        query.order_by(KGTextSample.updated_at.desc(), KGTextSample.created_at.desc())
+        .limit(max(1, min(limit, 200)))
+        .all()
+    )
+    items = [_out(item, db) for item in rows]
+    return KGTextSampleList(
+        items=items,
+        stats=KGTextSampleStats(**stats),
+        **stats,
+    )
+
+
+@router.post("/kg-text-samples/export")
+def export_kg_text_samples(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin")),
+) -> dict:
+    """导出 reviewed 语料到 storage/kg_text/export/<时间戳>/。
+
+    只导出 status=reviewed；按创建时固定 split 写文件：
+      - train.jsonl / dev.jsonl 供训练；
+      - frozen/test.jsonl 是冻结测试集，绝不混入 train/dev（同一商品同 split）；
+      - manifest.json 记录条数、文件、test_frozen 和导出时间。
+    返回 output_dir（相对 storage）、path（绝对）、files（绝对路径）、counts。
+    """
+    visibility = db.query(KGTextSample).filter(KGTextSample.status == "reviewed")
+    samples = (
+        visibility.order_by(
+            KGTextSample.split, KGTextSample.product_id, KGTextSample.id
+        ).all()
+    )
+    grouped: dict[str, list[KGTextSample]] = {split: [] for split in SPLITS}
+    for sample in samples:
+        grouped.setdefault(sample.split, []).append(sample)
+
+    now = datetime.now(UTC)
+    storage = Path(get_settings().storage_dir)
+    relative_dir = Path("kg_text") / "export" / now.strftime("%Y%m%d-%H%M%S-%f")
+    export_dir = storage / relative_dir
+    frozen_dir = export_dir / "frozen"
+    frozen_dir.mkdir(parents=True, exist_ok=True)
+
+    paths = {
+        "train": export_dir / "train.jsonl",
+        "dev": export_dir / "dev.jsonl",
+        "test": frozen_dir / "test.jsonl",
+    }
+    for split, path in paths.items():
+        with path.open("w", encoding="utf-8") as handle:
+            for sample in grouped[split]:
+                payload = _out(sample, db).model_dump(mode="json")
+                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+    counts = {split: len(grouped[split]) for split in SPLITS}
+    total = sum(counts.values())
+    counts["total"] = total
+    manifest = {
+        "exported_at": now.isoformat(),
+        "counts": counts,
+        "total": total,
+        "training_total": counts["train"] + counts["dev"],
+        "test_frozen": True,
+        "split_rule": "sha256(product_id) modulo 10: 0-6 train / 7-8 dev / 9 test",
+        "files": {split: str(path) for split, path in paths.items()},
+    }
+    (export_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "output_dir": str(relative_dir),
+        "path": str(export_dir),
+        **manifest,
+    }
+
+
+@router.get("/kg-text-samples/{sample_id}", response_model=KGTextSampleOut)
+def get_kg_text_sample(
+    sample_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler", "reviewer")),
+) -> KGTextSampleOut:
+    """语料详情；可见范围与队列一致，不可见 403。"""
+    return _out(_load_sample(sample_id, db, user), db)
+
+
+@router.patch("/kg-text-samples/{sample_id}", response_model=KGTextSampleOut)
+def update_kg_text_sample(
+    sample_id: str,
+    payload: KGTextSampleUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> KGTextSampleOut:
+    """保存草稿（仅 draft/rejected，仅 labeler/admin 且只能改自己的）。
+
+    草稿允许半成品，不在这里校验 offset/ontology；提交时才统一校验。
+    rejected 的样本再次保存会回到 draft，并清空上一轮复核信息。
+    """
+    sample = _load_sample(sample_id, db, user)
+    _assert_can_edit(sample, user)
+    if sample.status not in {"draft", "rejected"}:
+        raise HTTPException(status_code=409, detail="已提交或已复核的样本不能直接修改")
+    data = payload.model_dump(exclude_unset=True)
+    if "text" in data:
+        sample.text = data["text"] or ""
+    if "entities" in data:
+        sample.entities = [item.model_dump() for item in (payload.entities or [])]
+    if "relations" in data:
+        sample.relations = [item.model_dump() for item in (payload.relations or [])]
+    if "negative" in data and data["negative"] is not None:
+        sample.negative = bool(data["negative"])
+    if "note" in data:
+        sample.note = data["note"]
+    if sample.status == "rejected":
+        sample.status = "draft"
+        sample.reviewer_id = None
+        sample.review_note = None
+        sample.reviewed_at = None
+    db.commit()
+    db.refresh(sample)
+    return _out(sample, db)
+
+
+@router.post("/kg-text-samples/{sample_id}/submit", response_model=KGTextSampleOut)
+def submit_kg_text_sample(
+    sample_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> KGTextSampleOut:
+    """提交语料进入复核；校验长度/offset/重叠/ontology/关系/负例备注。
+
+    校验失败 422（中文错误列表用“；”拼接），状态不对 409；
+    提交成功清空上一轮复核字段，等待 reviewer 复核。
+    """
+    sample = _load_sample(sample_id, db, user)
+    _assert_can_edit(sample, user)
+    if sample.status not in {"draft", "rejected"}:
+        raise HTTPException(status_code=409, detail="该语料已提交或已复核，无需重复提交")
+    errors = validate_for_submit(
+        text=sample.text or "",
+        entities=sample.entities or [],
+        relations=sample.relations or [],
+        negative=sample.negative,
+        note=sample.note,
+        review_note=sample.review_note,
+    )
+    if errors:
+        raise HTTPException(status_code=422, detail="；".join(errors))
+    sample.status = "submitted"
+    sample.reviewer_id = None
+    sample.review_note = None
+    sample.reviewed_at = None
+    db.commit()
+    db.refresh(sample)
+    return _out(sample, db)
+
+
+@router.post("/kg-text-samples/{sample_id}/review", response_model=KGTextSampleOut)
+def review_kg_text_sample(
+    sample_id: str,
+    payload: KGTextSampleReview,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "reviewer")),
+) -> KGTextSampleOut:
+    """复核语料：approved→reviewed，rejected→rejected 且 note 必填；禁止自审。"""
+    sample = _load_sample(sample_id, db, user)
+    if sample.labeler_id == user.id:
+        raise HTTPException(status_code=403, detail="不能复核自己标注的语料")
+    if sample.status != "submitted":
+        raise HTTPException(status_code=409, detail="只有待复核（submitted）的语料可以复核")
+    note = (payload.note or "").strip()
+    if payload.decision == "rejected" and not note:
+        raise HTTPException(status_code=422, detail="驳回必须填写复核意见")
+    sample.status = "reviewed" if payload.decision == "approved" else "rejected"
+    sample.reviewer_id = user.id
+    sample.reviewed_at = datetime.now(UTC)
+    sample.review_note = payload.note
+    db.commit()
+    db.refresh(sample)
+    return _out(sample, db)

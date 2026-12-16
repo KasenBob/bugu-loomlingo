@@ -1706,3 +1706,189 @@ export function translateBatch(texts: string[], targetLanguage = "zh") {
     body: JSON.stringify({ texts, target_language: targetLanguage }),
   });
 }
+
+// ---------------------------------------------------------------------------
+// 知识图谱训练语料（/kg-data，独立于样衣 8 属性标注）
+//
+// 与 t128 后端契约一一对应：
+// - 样本是“原文 + 实体 span + 关系三元组”，不是属性表；
+// - 训练标签层是 ontology 的 training_only 类型，不是生产图谱节点；
+// - 状态机：draft -> submitted -> reviewed / rejected，rejected 保存后回到 draft；
+// - split（train/dev/test）由后端按 product_id 哈希固定，前端只读。
+// ---------------------------------------------------------------------------
+
+export type KgSampleStatus = "draft" | "submitted" | "reviewed" | "rejected";
+export type KgQueueStatus = "all" | "pending" | "draft" | "submitted" | "reviewed" | "rejected";
+export type KgSplit = "train" | "dev" | "test" | string;
+
+/**
+ * 实体 span：start/end 是 Python 字符偏移（半开区间），必须与 text.slice 完全一致。
+ * 注意 JS 的 length 是 UTF-16 code unit，中文汉字与后端一致；不要混用代理对偏移。
+ */
+export type KgEntity = {
+  id: string;
+  type: string;
+  text: string;
+  start: number;
+  end: number;
+};
+
+/**
+ * 关系三元组：head/tail 引用同一条样本里的 entity.id，
+ * relation 必须来自 ontology training_only 关系类型。
+ */
+export type KgRelation = {
+  head: string;
+  relation: string;
+  tail: string;
+};
+
+export type KgTextSample = {
+  id: string;
+  product_id: string;
+  category: string;
+  text: string;
+  entities: KgEntity[];
+  relations: KgRelation[];
+  negative: boolean;
+  note: string | null;
+  review_note: string | null;
+  status: KgSampleStatus;
+  labeler_id: string | null;
+  labeler_username: string | null;
+  labeler_display_name: string | null;
+  reviewer_id: string | null;
+  reviewer_username: string | null;
+  reviewer_display_name: string | null;
+  reviewed_at: string | null;
+  split: KgSplit;
+  source: string;
+  created_at: string;
+  updated_at: string;
+  /** 后端为队列展示补齐的商品摘要，商品被删时为空。 */
+  product_title?: string | null;
+  product_sku?: string | null;
+  product_image_url?: string | null;
+};
+
+/**
+ * 队列统计按“当前登录角色的可见范围”返回：
+ * labeler 仅自己的；reviewer 仅 submitted/reviewed（rejected 不在视野内）；admin 全部。
+ */
+export type KgStats = {
+  total: number;
+  draft: number;
+  submitted: number;
+  reviewed: number;
+  rejected: number;
+};
+
+/**
+ * 队列响应。顶层 total/draft/... 是旧兼容字段，页面统一读 `stats` 避免口径漂移。
+ */
+export type KgSampleListResponse = {
+  items: KgTextSample[];
+  stats: KgStats;
+  total: number;
+  draft: number;
+  submitted: number;
+  reviewed: number;
+  rejected: number;
+};
+
+/** 草稿保存只传需要更新的子集；rejected 样本保存后后端会清空复核记录并回到 draft。 */
+export type KgSampleUpdateInput = Partial<{
+  text: string;
+  entities: KgEntity[];
+  relations: KgRelation[];
+  negative: boolean;
+  note: string;
+}>;
+
+/** 复核决定：approved -> reviewed；rejected -> rejected 且后端要求 note 非空。 */
+export type KgReviewInput = {
+  decision: "approved" | "rejected";
+  note?: string;
+};
+
+/** 管理员导出只导出 reviewed 样本；test 单独成文件且不回流入 train/dev。 */
+export type KgExportResponse = {
+  output_dir: string;
+  path: string;
+  files: Record<string, string>;
+  counts: { train: number; dev: number; test: number; total: number };
+  total: number;
+  test_frozen: boolean;
+};
+
+/**
+ * 创建一条训练语料草稿（admin/labeler 可调用）。
+ * 只传 product_id 时后端创建空白草稿；text 可选但上限 300 字。
+ */
+export function createKgTextSample(input: { product_id: string; text?: string }) {
+  return request<KgTextSample>("/api/v1/kg-text-samples", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/**
+ * 拉取训练语料队列 + 统计。
+ * reviewer 的 pending 等价于 submitted；labeler/admin 的 pending 等价于 draft/rejected。
+ * 注意：reviewer 不能传 draft/rejected（后端会按可见范围返回或拒绝），页面只提供
+ * pending/reviewed/all 三个筛选。
+ */
+export function listKgTextSamples(status: KgQueueStatus = "all") {
+  return request<KgSampleListResponse>(
+    `/api/v1/kg-text-samples?status=${encodeURIComponent(status)}&limit=100`,
+  );
+}
+
+/** 读取单条语料；labeler 只能读自己的，reviewer 只能读 submitted/reviewed。 */
+export function getKgTextSample(id: string) {
+  return request<KgTextSample>(`/api/v1/kg-text-samples/${id}`);
+}
+
+/**
+ * 保存草稿（PATCH 语义，只改传入字段）。
+ * 注意：保存 rejected 样本会让后端回到 draft 并清空 reviewer/review_note/reviewed_at；
+ * 页面在审核后被驳回的样本上点“保存草稿”时要提示这一点。
+ */
+export function updateKgTextSample(id: string, input: KgSampleUpdateInput) {
+  return request<KgTextSample>(`/api/v1/kg-text-samples/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+/**
+ * 提交样本（submitted）。提交接口无 body，提交前必须先 PATCH 保存最新编辑内容。
+ * 后端会校验：20–300 字、至少 1 个实体、span 一致且不重叠、关系端点合法、
+ * 负例无关系且备注非空；前端在调用前做同样的校验以给出即时中文提示。
+ */
+export function submitKgTextSample(id: string) {
+  return request<KgTextSample>(`/api/v1/kg-text-samples/${id}/submit`, {
+    method: "POST",
+  });
+}
+
+/**
+ * 复核已提交样本。reviewer 或 admin 可调用，但不能复核自己标注的样本。
+ * 驳回时 note 必填（422 detail 为中文）；通过后样本进入 reviewed，可被导出。
+ */
+export function reviewKgTextSample(id: string, input: KgReviewInput) {
+  return request<KgTextSample>(`/api/v1/kg-text-samples/${id}/review`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/**
+ * 管理员导出已复核语料（只导出 reviewed，test 独立文件）。
+ * 后端返回的是输出目录/文件路径元信息，不是文件二进制；本页不直接下载。
+ */
+export function exportKgSamples() {
+  return request<KgExportResponse>("/api/v1/kg-text-samples/export", {
+    method: "POST",
+  });
+}

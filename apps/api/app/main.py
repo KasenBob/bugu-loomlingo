@@ -39,6 +39,7 @@ from app.auth import ensure_admin
 from app.auth_routes import auth_router, users_router
 from app.config import get_settings
 from app.db import Base, SessionLocal, check_db, engine, init_db
+from app.kg_text_routes import router as kg_text_router
 from app.routes import router
 from app.schemas import HealthResponse
 
@@ -100,6 +101,7 @@ app.mount("/media", StaticFiles(directory=settings.storage_dir), name="media")
 app.include_router(router)
 app.include_router(auth_router)
 app.include_router(users_router)
+app.include_router(kg_text_router)
 
 
 def _health() -> HealthResponse:

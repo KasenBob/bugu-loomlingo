@@ -1,0 +1,591 @@
+"use client";
+
+/**
+ * 知识图谱训练语料队列（/kg-data）
+ *
+ * 位置：面向标注员/复核员/管理员的独立训练语料入口，与样衣 8 属性“标注”页分开；
+ * 导航由 site-header 按角色控制，普通用户看不到入口，直接访问会被送回 /my。
+ *
+ * 输入：后端 `GET /kg-text-samples?status=...` 返回的队列与 stats；商品列表用于
+ *       卡片缩略图与“新建语料”时选择商品。
+ * 输出：统计卡、状态筛选、语料卡片；标注员/管理员可创建空白草稿并跳转详情页。
+ *
+ * 依赖：useAuth（仅做页面级守卫）、listKgTextSamples/createKgTextSample、listProducts、
+ *       lib/kg-data 的状态/品类展示工具。
+ *
+ * 阅读顺序：角色守卫 effect -> 队列加载 effect -> 商品加载 effect -> 创建动作 -> 渲染。
+ *
+ * 坑 1：统计卡必须直接用后端 `stats`（已按角色可见范围计算）。复核员看不到草稿/驳回，
+ *       响应里的 draft/rejected 会是 0；不要用前端自己从 items 重新推算，否则和队列口径不一致。
+ * 坑 2：复核员只能筛 pending/reviewed/all（pending 等价于 submitted），不要给他展示
+ *       “草稿/已驳回”筛选项，否则后端按可见范围返回空集，看起来像丢数据。
+ * 坑 3：`pending` 对标注员/管理员意味着“草稿 + 已驳回（待处理）”，对复核员意味着
+ *       “已提交待复核”。同一个 key，文案要按角色切换。
+ * 坑 4：创建接口只收 product_id；创建成功后样本是空白草稿，需要跳详情页填写原文/实体/关系。
+ */
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+
+import { SiteHeader } from "@/components/site-header";
+import { useAuth } from "@/components/auth-provider";
+import {
+  API_BASE,
+  createKgTextSample,
+  listKgTextSamples,
+  listProducts,
+  type KgQueueStatus,
+  type KgSampleListResponse,
+  type KgStats,
+  type KgTextSample,
+  type Product,
+} from "@/lib/api";
+import { garmentLabel } from "@/lib/api";
+import { kgSplitLabel, kgStatusLabel } from "@/lib/kg-data";
+
+const EMPTY_STATS: KgStats = { total: 0, draft: 0, submitted: 0, reviewed: 0, rejected: 0 };
+
+type FilterOption = { key: KgQueueStatus; label: string };
+
+// 标注员/管理员：pending = 草稿 + 已驳回（待处理），再分别提供精准筛选。
+const EDITOR_FILTERS: FilterOption[] = [
+  { key: "pending", label: "待处理" },
+  { key: "draft", label: "草稿" },
+  { key: "submitted", label: "已提交" },
+  { key: "reviewed", label: "已复核" },
+  { key: "rejected", label: "已驳回" },
+  { key: "all", label: "全部" },
+];
+
+// 复核员：rejected 不在可见范围，且 pending 只等于 submitted。
+const REVIEWER_FILTERS: FilterOption[] = [
+  { key: "pending", label: "待复核" },
+  { key: "reviewed", label: "已复核" },
+  { key: "all", label: "全部" },
+];
+
+function imageSrc(url: string | null | undefined) {
+  if (!url) return null;
+  return url.startsWith("http") ? url : `${API_BASE}${url}`;
+}
+
+function errorMessage(err: unknown, fallback: string) {
+  return err instanceof Error ? err.message : fallback;
+}
+
+/** 状态徽章配色：草稿/驳回是待办色，提交是进行色，复核是完成色。 */
+function statusClass(status: string) {
+  if (status === "draft") {
+    return "border-[#d9e2e0] bg-[#f4f7f6] text-[#5b6b6b]";
+  }
+  if (status === "rejected") {
+    return "border-[#f0c9c0] bg-[#fdf0ed] text-[#a4452e]";
+  }
+  if (status === "submitted") {
+    return "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]";
+  }
+  if (status === "reviewed") {
+    return "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]";
+  }
+  return "border-[#d9e2e0] bg-white text-[#5b6b6b]";
+}
+
+function categoryOf(sample: KgTextSample, product?: Product) {
+  // 后端 category 与商品 garment_type 同源；优先用商品实时品类，失败时回退样本字段。
+  return garmentLabel(product?.garment_type ?? sample.category);
+}
+
+export default function KgDataPage() {
+  const { user, loading, isAdmin } = useAuth();
+  const router = useRouter();
+  const isReviewer = user?.role === "reviewer";
+  const canEdit = user?.role === "admin" || user?.role === "labeler";
+
+  const [items, setItems] = useState<KgTextSample[]>([]);
+  const [stats, setStats] = useState<KgStats>(EMPTY_STATS);
+  const [filter, setFilter] = useState<KgQueueStatus>("pending");
+  const [itemsLoading, setItemsLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [productsError, setProductsError] = useState("");
+  const [productsReloadKey, setProductsReloadKey] = useState(0);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [productQuery, setProductQuery] = useState("");
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+
+  // 普通用户没有语料权限，送回“我的记录”。用 replace，避免返回键再次触发重定向。
+  useEffect(() => {
+    if (!loading && user?.role === "user") {
+      router.replace("/my");
+    }
+  }, [loading, user, router]);
+
+  // 角色通过后才拉队列；未登录/普通用户不会预拉任何业务数据。
+  // 每次筛选、登录用户或手动重试变化都重新请求，并用 cancelled 防止旧请求回写。
+  useEffect(() => {
+    if (loading || !user || user.role === "user") return;
+    let cancelled = false;
+    listKgTextSamples(filter)
+      .then((response: KgSampleListResponse) => {
+        if (cancelled) return;
+        setItems(response.items ?? []);
+        setStats(response.stats ?? EMPTY_STATS);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(errorMessage(err, "加载训练语料失败"));
+      })
+      .finally(() => {
+        if (!cancelled) setItemsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filter, user, loading, reloadKey]);
+
+  // 商品列表用于卡片缩略图和创建弹窗；失败不阻塞队列，只在需要缩略图/创建时提示。
+  useEffect(() => {
+    if (loading || !user || user.role === "user") return;
+    let cancelled = false;
+    listProducts()
+      .then((nextProducts) => {
+        if (cancelled) return;
+        setProducts(nextProducts);
+        setProductsError("");
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setProductsError(errorMessage(err, "商品列表加载失败"));
+      })
+      .finally(() => {
+        if (!cancelled) setProductsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, user, productsReloadKey]);
+
+  const productMap = useMemo(
+    () => new Map(products.map((product) => [product.id, product])),
+    [products],
+  );
+
+  const filteredProducts = useMemo(() => {
+    const query = productQuery.trim().toLowerCase();
+    if (!query) return products;
+    return products.filter((product) => {
+      const haystack = [
+        product.title,
+        product.sku,
+        garmentLabel(product.garment_type),
+        product.id,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [products, productQuery]);
+
+  function openCreate() {
+    setProductQuery("");
+    setSelectedProductId("");
+    setCreateError("");
+    setCreateOpen(true);
+  }
+
+  async function handleCreate() {
+    if (!selectedProductId) {
+      setCreateError("请先选择一条商品。");
+      return;
+    }
+    setCreating(true);
+    setCreateError("");
+    try {
+      const sample = await createKgTextSample({ product_id: selectedProductId });
+      setCreateOpen(false);
+      router.push(`/kg-data/${sample.id}`);
+    } catch (err) {
+      setCreateError(errorMessage(err, "创建语料失败"));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16 text-sm text-[#5b6b6b]">加载中…</div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <h1 className="text-xl font-bold">请先登录</h1>
+          <p className="mt-2 text-sm text-[#5b6b6b]">
+            训练语料标注与复核需要账号；请用老师分配的标注员、复核员或管理员账号登录。
+          </p>
+          <Link
+            className="mt-6 inline-block text-sm text-[#0f6b5c] hover:underline"
+            href="/login?next=%2Fkg-data"
+          >
+            去登录 →
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  if (user.role === "user") {
+    return (
+      <main className="min-h-screen bg-[#f2f5f6]">
+        <SiteHeader />
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <h1 className="text-xl font-bold">普通用户无法访问训练语料</h1>
+          <p className="mt-2 text-sm text-[#5b6b6b]">
+            正在返回“我的记录”… 如果页面没有跳转，请点击
+            <Link className="ml-1 text-[#0f6b5c] hover:underline" href="/my">
+              我的记录
+            </Link>
+            。
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  const filters = isReviewer ? REVIEWER_FILTERS : EDITOR_FILTERS;
+  const scopeHint = isReviewer
+    ? "仅统计你可见的已提交/已复核语料；待复核 = 已提交。"
+    : isAdmin
+      ? "统计全部训练语料；待处理 = 草稿 + 已驳回。"
+      : "仅统计你本人创建的语料；待处理 = 草稿 + 已驳回。";
+  const emptyHint = isReviewer
+    ? "当前筛选下没有你可见的语料；可通过“待复核 / 已复核 / 全部”切换。"
+    : "当前筛选下还没有语料；可以切换筛选，或点击右上角“新建语料”创建第一条。";
+
+  return (
+    <main className="min-h-screen bg-[#f2f5f6]">
+      <SiteHeader />
+      <div className="mx-auto max-w-6xl px-6 py-10">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <p className="text-[11px] font-semibold tracking-[0.18em] text-[#8a9a9a]">
+              KNOWLEDGE GRAPH · TRAINING CORPUS
+            </p>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#173b36]">
+              知识图谱训练语料
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b6b6b]">
+              给真实商品文案标注“实体 + 关系”，用于训练中文 BERT 抽取模型；与样衣 8 属性标注分开。
+              只有复核通过的样本才会被管理员导出，split（train/dev/test）由后端按商品固定分配。
+            </p>
+          </div>
+          {canEdit ? (
+            <button
+              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+              onClick={openCreate}
+              type="button"
+            >
+              + 新建语料
+            </button>
+          ) : null}
+        </div>
+
+        {error ? (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c9c0] bg-[#fdf0ed] px-4 py-3 text-sm text-[#a4452e]">
+            <span>{error}</span>
+            <button
+              className="rounded-lg border border-[#e2b1a5] bg-white px-3 py-1 text-xs font-medium text-[#a4452e] hover:bg-[#fbe4de]"
+              onClick={() => {
+                setItemsLoading(true);
+                setReloadKey((key) => key + 1);
+              }}
+              type="button"
+            >
+              重试
+            </button>
+          </div>
+        ) : null}
+
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {[
+            ["总计", stats.total, "条语料"],
+            ["草稿", stats.draft, isReviewer ? "复核员不可见" : "未提交"],
+            ["已提交", stats.submitted, isReviewer ? "待你复核" : "等待复核"],
+            ["已复核", stats.reviewed, "可用于导出"],
+            ["已驳回", stats.rejected, isReviewer ? "复核员不可见" : "需修改重提"],
+          ].map(([label, value, hint]) => (
+            <div
+              className="rounded-2xl border border-[#d9e2e0] bg-white px-4 py-4"
+              key={String(label)}
+            >
+              <div className="text-xs text-[#8a9a9a]">{label}</div>
+              <div className="mt-1 text-2xl font-bold text-[#173b36]">{value ?? 0}</div>
+              <div className="mt-1 text-[11px] text-[#8a9a9a]">{hint}</div>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-[11px] text-[#8a9a9a]">{scopeHint}</p>
+
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          {filters.map((option) => (
+            <button
+              className={`rounded-lg px-3 py-1.5 text-sm transition ${
+                filter === option.key
+                  ? "bg-[#0f6b5c] font-medium text-white"
+                  : "border border-[#d9e2e0] bg-white text-[#5b6b6b] hover:border-[#0f6b5c]/40 hover:text-[#173b36]"
+              }`}
+              key={option.key}
+              onClick={() => {
+                setItemsLoading(true);
+                setFilter(option.key);
+              }}
+              type="button"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
+        {itemsLoading ? (
+          <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {[0, 1, 2].map((index) => (
+              <div
+                className="h-36 animate-pulse rounded-2xl border border-[#d9e2e0] bg-white"
+                key={index}
+              />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="mt-6 rounded-2xl border border-dashed border-[#c9d6d3] bg-white px-6 py-16 text-center">
+            <p className="text-sm font-medium text-[#173b36]">还没有符合条件的训练语料</p>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#8a9a9a]">{emptyHint}</p>
+          </div>
+        ) : (
+          <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {items.map((item) => {
+              const product = productMap.get(item.product_id);
+              const title = product?.title ?? item.product_title ?? item.product_id;
+              const sku = product?.sku ?? item.product_sku ?? item.id;
+              const thumb = imageSrc(
+                product?.image_url ?? item.product_image_url ?? null,
+              );
+              const labeler =
+                item.labeler_display_name || item.labeler_username || "—";
+              const reviewer =
+                item.reviewer_display_name || item.reviewer_username || "—";
+              return (
+                <Link
+                  className="group flex flex-col rounded-2xl border border-[#d9e2e0] bg-white p-4 transition hover:border-[#0f6b5c]/40 hover:shadow-sm"
+                  href={`/kg-data/${item.id}`}
+                  key={item.id}
+                >
+                  <div className="flex items-start gap-3">
+                    {thumb ? (
+                      // 商品缩略图来自后端静态文件，尺寸在列表内固定，避免用 Next Image 增加配置负担。
+                      <img
+                        alt={product?.title || item.product_id}
+                        className="h-16 w-16 shrink-0 rounded-xl border border-[#eef2f0] object-cover"
+                        src={thumb}
+                      />
+                    ) : (
+                      <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-[#eef2f0] bg-[#f4f7f6] text-xs text-[#8a9a9a]">
+                        无语图
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md border border-[#d9e2e0] bg-[#f4f7f6] px-1.5 py-0.5 text-[10px] text-[#5b6b6b]">
+                          {categoryOf(item, product)}
+                        </span>
+                        <span
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${statusClass(item.status)}`}
+                        >
+                          {kgStatusLabel(item.status)}
+                        </span>
+                        <span className="rounded-md border border-[#d9e2e0] px-1.5 py-0.5 text-[10px] text-[#8a9a9a]">
+                          {kgSplitLabel(item.split)}
+                        </span>
+                      </div>
+                      <h3 className="mt-2 line-clamp-1 text-sm font-semibold text-[#173b36]">
+                        {title}
+                      </h3>
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-[#8a9a9a]">
+                        {sku}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p
+                    className={`mt-3 line-clamp-2 min-h-10 text-xs leading-5 ${
+                      item.text?.trim() ? "text-[#3b4b4a]" : "text-[#8a9a9a]"
+                    }`}
+                  >
+                    {item.text?.trim() || "（空白草稿，进入后填写真实商品描述）"}
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#eef2f0] pt-3 text-[11px] text-[#8a9a9a]">
+                    <span>标注员：{labeler}</span>
+                    {item.reviewer_id || item.reviewer_display_name || item.reviewer_username ? (
+                      <span>复核员：{reviewer}</span>
+                    ) : null}
+                    <span className="ml-auto text-[#0f6b5c] group-hover:underline">
+                      {canEdit && (item.status === "draft" || item.status === "rejected")
+                        ? "继续编辑 →"
+                        : "查看 →"}
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {createOpen ? (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#173b36]/40 px-4 py-8"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !creating) setCreateOpen(false);
+          }}
+          role="dialog"
+        >
+          <div
+            className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#eef2f0] px-5 py-4">
+              <div>
+                <h2 className="text-base font-bold text-[#173b36]">新建训练语料</h2>
+                <p className="mt-1 text-xs leading-5 text-[#8a9a9a]">
+                  先选一条商品，创建空白草稿后会进入标注页；split 由后端按商品固定分配，创建后不可修改。
+                </p>
+              </div>
+              <button
+                aria-label="关闭"
+                className="rounded-lg px-2 py-1 text-lg leading-none text-[#8a9a9a] hover:bg-[#f4f7f6]"
+                disabled={creating}
+                onClick={() => setCreateOpen(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <label className="block text-xs font-medium text-[#5b6b6b]">
+                搜索商品
+                <input
+                  className="mt-1 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
+                  onChange={(event) => setProductQuery(event.target.value)}
+                  placeholder="按标题 / SKU / 品类搜索"
+                  type="search"
+                  value={productQuery}
+                />
+              </label>
+
+              {productsError ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#f0c9c0] bg-[#fdf0ed] px-3 py-2 text-xs text-[#a4452e]">
+                  <span>商品加载失败：{productsError}</span>
+                  <button
+                    className="rounded-md border border-[#e2b1a5] bg-white px-2 py-1 text-xs"
+                    onClick={() => {
+                      setProductsLoading(true);
+                      setProductsReloadKey((key) => key + 1);
+                    }}
+                    type="button"
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : null}
+
+              {productsLoading ? (
+                <p className="mt-6 text-center text-xs text-[#8a9a9a]">商品加载中…</p>
+              ) : filteredProducts.length === 0 ? (
+                <p className="mt-6 text-center text-xs text-[#8a9a9a]">
+                  {products.length === 0 ? "暂无可用于训练语料的商品" : "没有匹配的商品"}
+                </p>
+              ) : (
+                <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                  {filteredProducts.map((product) => {
+                    const thumb = imageSrc(product.image_url);
+                    const selected = selectedProductId === product.id;
+                    return (
+                      <button
+                        aria-pressed={selected}
+                        className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                          selected
+                            ? "border-[#0f6b5c] bg-[#eaf4f0]"
+                            : "border-[#e3eae8] bg-white hover:border-[#0f6b5c]/40"
+                        }`}
+                        key={product.id}
+                        onClick={() => setSelectedProductId(product.id)}
+                        type="button"
+                      >
+                        {thumb ? (
+                          <img
+                            alt={product.title}
+                            className="h-11 w-11 shrink-0 rounded-lg border border-[#eef2f0] object-cover"
+                            src={thumb}
+                          />
+                        ) : (
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#f4f7f6] text-[10px] text-[#8a9a9a]">
+                            无语图
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium text-[#173b36]">
+                            {product.title}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[10px] text-[#8a9a9a]">
+                            {product.sku} · {garmentLabel(product.garment_type)}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {createError ? (
+                <div className="mt-3 rounded-lg border border-[#f0c9c0] bg-[#fdf0ed] px-3 py-2 text-xs text-[#a4452e]">
+                  {createError}
+                </div>
+              ) : null}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-[#eef2f0] px-5 py-3">
+              <button
+                className="rounded-lg border border-[#d9e2e0] px-3 py-1.5 text-sm text-[#5b6b6b] hover:bg-[#f4f7f6]"
+                disabled={creating}
+                onClick={() => setCreateOpen(false)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="rounded-lg bg-[#0f6b5c] px-4 py-1.5 text-sm font-medium text-white hover:bg-[#0c5a4d] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!selectedProductId || creating}
+                onClick={() => void handleCreate()}
+                type="button"
+              >
+                {creating ? "创建中…" : "创建并开始标注"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </main>
+  );
+}

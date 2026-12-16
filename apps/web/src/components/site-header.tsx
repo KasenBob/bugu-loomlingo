@@ -53,6 +53,11 @@ const REVIEWER_NAV: NavItem[] = [
     match: (path: string) => path.startsWith("/label"),
   },
   {
+    href: "/kg-data",
+    label: "语料",
+    match: (path: string) => path.startsWith("/kg-data"),
+  },
+  {
     href: "/eval",
     label: "评测",
     match: (path: string) => path.startsWith("/eval"),
@@ -70,6 +75,11 @@ const NAV: NavItem[] = [
     href: "/label",
     label: "标注",
     match: (path: string) => path.startsWith("/label"),
+  },
+  {
+    href: "/kg-data",
+    label: "语料",
+    match: (path: string) => path.startsWith("/kg-data"),
   },
   {
     href: "/eval",
