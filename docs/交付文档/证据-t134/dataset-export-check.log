@@ -1,0 +1,31 @@
+数据集校验失败（32 项）:
+  - 总条数应为 150，实际 6
+  - train 条数应为 100，实际 2
+  - dev 条数应为 20，实际 2
+  - test 条数应为 30，实际 2
+  - train: 负例比例 0.000 不在 20%~30%
+  - dev: 负例比例 0.050 不在 20%~30%
+  - test: 负例比例 0.000 不在 20%~30%
+  - train: 缺少实体类型覆盖 Craft
+  - train: 缺少实体类型覆盖 Feature
+  - train: 缺少实体类型覆盖 Gusset
+  - train: 缺少关系类型覆盖 HAS_CRAFT
+  - train: 缺少关系类型覆盖 HAS_FEATURE
+  - train: 缺少关系类型覆盖 HAS_GUSSET
+  - train: 缺少别名覆盖 无钢圈
+  - train: 缺少别名覆盖 无刚圈
+  - train: 缺少别名覆盖 无铁圈
+  - dev: 缺少实体类型覆盖 Fit
+  - dev: 缺少实体类型覆盖 Gusset
+  - dev: 缺少关系类型覆盖 HAS_FIT
+  - dev: 缺少关系类型覆盖 HAS_GUSSET
+  - dev: 缺少别名覆盖 无刚圈
+  - dev: 缺少别名覆盖 无铁圈
+  - test: 缺少实体类型覆盖 Craft
+  - test: 缺少实体类型覆盖 Cup
+  - test: 缺少实体类型覆盖 Fit
+  - test: 缺少关系类型覆盖 HAS_CRAFT
+  - test: 缺少关系类型覆盖 HAS_CUP
+  - test: 缺少关系类型覆盖 HAS_FIT
+  - test: 缺少别名覆盖 无钢圈
+  - test: 缺少别名覆盖 无刚圈

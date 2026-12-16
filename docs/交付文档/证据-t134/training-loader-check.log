@@ -1,0 +1,12 @@
+$ cd apps/api && uv run python - <<'PY'
+... read_jsonl / load_ontology_labels on /tmp/t131-dataset (copy of export)
+train 2
+dev 2
+test 2
+training loader OK total 6 entities 8 relations 7
+$ uv run --with torch --with transformers --with numpy python scripts/kg/train_kg_model.py \
+  --data-dir /tmp/t131-dataset --ner-epochs 1 --rel-epochs 1 --device cpu --batch-size 2 \
+  --output-dir /tmp/t131-model --artifact-dir /tmp/t131-artifacts
+[DATA] train=2 dev=2 test=2 | 实体类型=8 关系类型=7
+[DONE] 耗时 10.3s
+exit=0 (full log: training-script-run.log)

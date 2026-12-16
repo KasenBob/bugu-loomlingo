@@ -1,0 +1,6 @@
+pytest: 280 passed, 2 warnings in 51.22s
+ruff: FAIL 2 errors in pre-existing scripts/kg/make_dataset.py (F401 sys unused at :56, F841 all_entities at :1233)
+lint: 0 errors, 4 warnings (no-img on kg-data page)
+tsc: exit 0
+build: exit 0
+git diff --check: exit 0
