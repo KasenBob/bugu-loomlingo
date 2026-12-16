@@ -1,0 +1,36 @@
+{
+  "checked_at": "2026-12-16",
+  "release": "979e3d0 / 2026-12-16 19:35 CST / t126",
+  "base_url": "http://117.72.106.67",
+  "routes": {
+    "/api/v1/health": 200,
+    "/api/v1/readyz": 200,
+    "/": 200,
+    "/login": 200,
+    "/eval": 200,
+    "/lab/kg-model": 200,
+    "/products": 200
+  },
+  "lab_content": {
+    "离线实验": true,
+    "未接生产": true,
+    "模型卡": true,
+    "test 实体 micro F1": true,
+    "test 关系 micro F1": true,
+    "0.9939": true,
+    "0.9884526558891455": true,
+    "错误分析": true,
+    "3 条 test": true,
+    "kg-test-bra-001-a": true,
+    "kg-test-aug-01": true,
+    "kg-test-men-001-b": true,
+    "\"synthetic\":146": true,
+    "\"real\":0": true,
+    "不调用模型": true,
+    "静态 JSON": true
+  },
+  "eval_entry": {
+    "KG 自训模型（离线实验）": true,
+    "/lab/kg-model": true
+  }
+}

@@ -1,0 +1,4 @@
+3530b3dd21760a6295774ad193c7c076817231b289ae2464f8deae374c407989  deploy/nginx.conf
+1e8820b4e71c8d113eb90720ab51a1ada3b6223d06a92b6fe45ada774cb8a6aa  deploy/nginx-docker.conf
+f1aa8b2f82f2aecefee81feb9284e9588f18759727fe255d9d69c386fd697bf1  deploy/Dockerfile.nginx
+60d52c16f8d41c9b1ed0537ad2dbcd50c0721c082dc389c4cf0779f06cc49402  docker-compose.prod.yml
