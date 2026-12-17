@@ -10,10 +10,13 @@
 import assert from "node:assert/strict";
 
 import {
+  KG_TEACHER_STYLE_KEYS,
   kgHighlightSegments,
   kgRelationAllows,
   kgRelationOptionsForHead,
+  kgSourceLabel,
   kgTailTypesForRelation,
+  kgTeacherStyleLabel,
   nextKgEntityId,
   reconcileEntitiesAfterTextChange,
   validateKgSample,
@@ -119,4 +122,17 @@ assert.equal(segments.map((segment) => segment.text).join(""), text);
 assert.equal(segments.filter((segment) => segment.entity).length, 4);
 assert.equal(nextKgEntityId(entities), "e5");
 
-console.log("check-kg-data: 15 assertions passed");
+// 5) t134 教师合成语料的来源/风格标签：默认三种风格顺序固定，未知来源原样展示不冒充。
+assert.deepEqual([...KG_TEACHER_STYLE_KEYS], [
+  "listing_short",
+  "detail_long",
+  "buyer_colloquial",
+]);
+assert.equal(kgSourceLabel("real"), "真实语料");
+assert.equal(kgSourceLabel("teacher_synthetic"), "教师合成");
+assert.equal(kgSourceLabel("mystery"), "mystery");
+assert.equal(kgTeacherStyleLabel("listing_short"), "短标题");
+assert.equal(kgTeacherStyleLabel("detail_long"), "详情长描述");
+assert.equal(kgTeacherStyleLabel("buyer_colloquial"), "口语评价");
+
+console.log("check-kg-data: all assertions passed");

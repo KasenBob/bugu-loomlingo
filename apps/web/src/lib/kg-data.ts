@@ -5,7 +5,7 @@
  * 因此可以直接被 Node 的 `--experimental-strip-types` 最小检查脚本 import。
  *
  * 这里的 ontology 常量镜像 `docs/知识图谱/ontology.json` 的 training_only 标签层
- * （实体 8 类、关系 7 类）与 `t128` 后端允许的头尾端点。
+ * （实体 10 类、关系 9 类）与 `t128` 后端允许的头尾端点。
  * 为什么前端要镜像一份：后端提交时才校验，编辑器需要即时过滤“这个头实体能连哪些关系、
  * 尾实体能选哪些类型”。如果以后 ontology 变更，必须同步这里与后端；页面上的报错只是
  * 提前提示，最终仍以后端 422 校验为准。
@@ -17,13 +17,21 @@
  * 4. 文本编辑后实体偏移的自动修复、高亮切片。
  */
 
-import type { KgEntity, KgRelation, KgSampleStatus, KgSplit } from "./api";
+import type {
+  KgEntity,
+  KgRelation,
+  KgSampleStatus,
+  KgSplit,
+  KgTeacherStyle,
+} from "./api";
 
 export const KG_ENTITY_TYPES = [
   "Product",
   "Craft",
   "Cup",
+  "Strap",
   "Fabric",
+  "Trim",
   "Feature",
   "Scenario",
   "Fit",
@@ -35,7 +43,9 @@ export type KgEntityType = (typeof KG_ENTITY_TYPES)[number];
 export const KG_RELATION_TYPES = [
   "HAS_CRAFT",
   "HAS_CUP",
+  "HAS_STRAP",
   "HAS_FABRIC",
+  "HAS_TRIM",
   "HAS_FEATURE",
   "HAS_FIT",
   "HAS_GUSSET",
@@ -49,7 +59,9 @@ export const KG_ENTITY_LABELS: Record<KgEntityType, string> = {
   Product: "商品/品类",
   Craft: "工艺",
   Cup: "杯型",
+  Strap: "肩带",
   Fabric: "面料",
+  Trim: "花边/边饰",
   Feature: "特征/卖点",
   Scenario: "适用场景",
   Fit: "版型",
@@ -60,7 +72,9 @@ export const KG_ENTITY_LABELS: Record<KgEntityType, string> = {
 export const KG_RELATION_LABELS: Record<KgRelationType, string> = {
   HAS_CRAFT: "工艺",
   HAS_CUP: "杯型",
+  HAS_STRAP: "肩带",
   HAS_FABRIC: "面料",
+  HAS_TRIM: "花边/边饰",
   HAS_FEATURE: "特征/卖点",
   HAS_FIT: "版型",
   HAS_GUSSET: "裆部/囊袋",
@@ -78,7 +92,9 @@ export const KG_RELATION_ENDPOINTS: Record<
 > = {
   HAS_CRAFT: { from: ["Product"], to: ["Craft"] },
   HAS_CUP: { from: ["Product"], to: ["Cup"] },
+  HAS_STRAP: { from: ["Product"], to: ["Strap"] },
   HAS_FABRIC: { from: ["Product"], to: ["Fabric"] },
+  HAS_TRIM: { from: ["Product"], to: ["Trim"] },
   HAS_FEATURE: { from: ["Product", "Craft"], to: ["Feature"] },
   HAS_FIT: { from: ["Product"], to: ["Fit"] },
   HAS_GUSSET: { from: ["Product"], to: ["Gusset"] },
@@ -94,6 +110,46 @@ export const KG_STATUS_LABELS: Record<KgSampleStatus, string> = {
 
 export function kgStatusLabel(status: string): string {
   return KG_STATUS_LABELS[status as KgSampleStatus] ?? status;
+}
+
+/** 教师生成语料的三种风格；value 是 t133 后端风格枚举，label 是页面展示。 */
+export const KG_TEACHER_STYLES: ReadonlyArray<{
+  key: KgTeacherStyle;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: "listing_short",
+    label: "短标题",
+    description: "商品短标题，适合列表/搜索场景，简洁概括品类与核心属性。",
+  },
+  {
+    key: "detail_long",
+    label: "详情长描述",
+    description: "详情页长描述，完整说明 8 属性事实与使用场景。",
+  },
+  {
+    key: "buyer_colloquial",
+    label: "口语评价",
+    description: "买家口吻的口语评价，仍只使用已标注事实，不新增卖点。",
+  },
+];
+
+export const KG_TEACHER_STYLE_KEYS: readonly KgTeacherStyle[] =
+  KG_TEACHER_STYLES.map((style) => style.key);
+
+export function kgTeacherStyleLabel(style?: string | null): string {
+  if (!style) return "";
+  return (
+    KG_TEACHER_STYLES.find((item) => item.key === style)?.label ?? style
+  );
+}
+
+/** 来源标签：真实手写语料 / 教师合成语料（未知值原样展示，避免静默误标）。 */
+export function kgSourceLabel(source?: string | null): string {
+  if (!source || source === "real") return "真实语料";
+  if (source === "teacher_synthetic") return "教师合成";
+  return source;
 }
 
 export function kgSplitLabel(split: KgSplit): string {

@@ -24,7 +24,7 @@ WorkflowStepOut.status、AnnotationReview.decision）是前后端契约的一部
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # 品类枚举：文胸是历史默认值，女裤/男裤是新增分支。写成 Literal 让 FastAPI
 # 在进入业务前就把非法值变成 422，也作为前后端契约。
@@ -690,6 +690,37 @@ class KGTextSampleReview(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
 
 
+KGTeacherStyle = Literal["listing_short", "detail_long", "buyer_colloquial"]
+KG_TEACHER_STYLES: tuple[str, ...] = (
+    "listing_short",
+    "detail_long",
+    "buyer_colloquial",
+)
+
+
+class KGGenerateCorpusRequest(BaseModel):
+    """教师语料生成请求：styles 省略时生成三种，force=true 覆盖已有同风格草稿。"""
+
+    styles: list[KGTeacherStyle] = Field(
+        default_factory=lambda: list(KG_TEACHER_STYLES), min_length=1, max_length=3
+    )
+    force: bool = False
+
+    @field_validator("styles")
+    @classmethod
+    def styles_unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("styles 不能重复")
+        return value
+
+
+class KGGenerateCorpusFailure(BaseModel):
+    """单个风格生成失败；不阻断其他风格，失败的样式不写库。"""
+
+    style: str
+    reason: str
+
+
 class KGTextSampleOut(BaseModel):
     """语料样本响应；账号显示名和商品标题由路由补齐，方便队列直接展示。"""
 
@@ -714,11 +745,24 @@ class KGTextSampleOut(BaseModel):
     reviewed_at: datetime | None = None
     split: str
     source: str
+    style: str | None = None
+    annotation_id: str | None = None
+    teacher_model: str | None = None
     created_at: datetime
     updated_at: datetime
     product_title: str | None = None
     product_sku: str | None = None
     product_image_url: str | None = None
+
+
+class KGGenerateCorpusOut(BaseModel):
+    """生成结果：created 为本次新增/覆盖的样本数组，warnings 为可展示提示。"""
+
+    annotation_id: str
+    created: list[KGTextSampleOut] = Field(default_factory=list)
+    created_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
+    failed: list[KGGenerateCorpusFailure] = Field(default_factory=list)
 
 
 class KGTextSampleStats(BaseModel):

@@ -23,8 +23,11 @@ from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.config import get_settings
 from app.db import get_db
-from app.models import KGTextSample, Product, User
+from app.models import Annotation, KGTextSample, Product, User
 from app.schemas import (
+    KGGenerateCorpusFailure,
+    KGGenerateCorpusOut,
+    KGGenerateCorpusRequest,
     KGTextSampleCreate,
     KGTextSampleList,
     KGTextSampleOut,
@@ -38,6 +41,8 @@ from app.services.kg_text import (
     split_for_product,
     validate_for_submit,
 )
+from app.services import kg_teacher
+from app.services.kg_teacher import TeacherCorpusError, TeacherInputError, build_facts
 
 router = APIRouter(prefix="/api/v1")
 
@@ -164,6 +169,9 @@ def create_kg_text_sample(
 @router.get("/kg-text-samples", response_model=KGTextSampleList)
 def list_kg_text_samples(
     status: str = "all",
+    annotation_id: str | None = None,
+    source: str | None = None,
+    style: str | None = None,
     limit: int = 100,
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "labeler", "reviewer")),
@@ -181,6 +189,12 @@ def list_kg_text_samples(
     # 统计不随 status 过滤变化，避免列表筛选后“总数”跳变。
     stats = _counts(visibility.with_entities(KGTextSample.status).all())
     query = visibility
+    if annotation_id:
+        query = query.filter(KGTextSample.annotation_id == annotation_id)
+    if source:
+        query = query.filter(KGTextSample.source == source)
+    if style:
+        query = query.filter(KGTextSample.style == style)
 
     if status == "pending":
         if user.role == "reviewer":
@@ -202,6 +216,127 @@ def list_kg_text_samples(
         items=items,
         stats=KGTextSampleStats(**stats),
         **stats,
+    )
+
+
+@router.post(
+    "/annotations/{annotation_id}/generate-corpus",
+    response_model=KGGenerateCorpusOut,
+)
+def generate_corpus_from_annotation(
+    annotation_id: str,
+    payload: KGGenerateCorpusRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> KGGenerateCorpusOut:
+    """从 reviewed 标注生成教师语料草稿（最多三种风格）。
+
+    - 只允许 admin/labeler，reviewer/user 403；标注不存在 404；
+    - 只接受 status=reviewed，未复核 422；
+    - 事实不足 422；单风格 LLM/校验失败只记 failed/warning，不写该风格；
+    - force=false 已有风格跳过，force=true 覆盖同 (annotation_id, style)；
+    - 全部请求风格都失败且一条也没生成 → 502，事务回滚不写库。
+    """
+    annotation = db.get(Annotation, annotation_id)
+    if annotation is None:
+        raise HTTPException(status_code=404, detail="标注不存在")
+    if annotation.status != "reviewed":
+        raise HTTPException(status_code=422, detail="只有已复核（reviewed）的标注可以生成语料")
+    product = db.get(Product, annotation.product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="标注关联的样衣不存在")
+    if product.garment_type not in {"bra", "women_panty", "men_panty"}:
+        raise HTTPException(status_code=422, detail="该商品品类不适用于知识图谱语料")
+    try:
+        facts = build_facts(annotation.labels or {}, product.garment_type)
+    except TeacherInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    existing_rows = (
+        db.query(KGTextSample)
+        .filter(
+            KGTextSample.annotation_id == annotation.id,
+            KGTextSample.source == "teacher_synthetic",
+        )
+        .all()
+    )
+    existing = {row.style: row for row in existing_rows if row.style}
+    created: list[KGTextSample] = []
+    warnings: list[str] = []
+    failed: list[KGGenerateCorpusFailure] = []
+
+    for style in payload.styles:
+        row = existing.get(style)
+        if row is not None and not payload.force:
+            warnings.append(f"{style} 已存在，已跳过；force=true 可覆盖")
+            continue
+        try:
+            text, entities, relations, model = kg_teacher.generate_for_style(
+                style, facts
+            )
+        except TeacherCorpusError as exc:
+            reason = str(exc)
+            failed.append(KGGenerateCorpusFailure(style=style, reason=reason))
+            warnings.append(f"{style} 生成失败：{reason}")
+            continue
+
+        if row is None:
+            row = KGTextSample(
+                id=str(uuid4()),
+                product_id=product.id,
+                category=product.garment_type,
+                text=text,
+                entities=entities,
+                relations=relations,
+                negative=False,
+                note=f"教师模型依据标注 {annotation.id} 生成",
+                status="draft",
+                labeler_id=user.id,
+                split=split_for_product(product.id),
+                source="teacher_synthetic",
+                annotation_id=annotation.id,
+                style=style,
+                teacher_model=model,
+            )
+            db.add(row)
+        else:
+            # force=true：覆盖同一草稿并重置复核状态，保留原 id 与 split。
+            row.text = text
+            row.entities = entities
+            row.relations = relations
+            row.negative = False
+            row.note = f"教师模型依据标注 {annotation.id} 重新生成"
+            row.status = "draft"
+            row.labeler_id = user.id
+            row.reviewer_id = None
+            row.review_note = None
+            row.reviewed_at = None
+            row.teacher_model = model
+            row.split = split_for_product(product.id)
+        created.append(row)
+
+    if not created and failed:
+        db.rollback()
+        raise HTTPException(
+            status_code=502,
+            detail="教师模型生成失败，未写入任何语料：" + "；".join(
+                f"{item.style}: {item.reason}" for item in failed
+            ),
+        )
+    if created:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        for row in created:
+            db.refresh(row)
+    return KGGenerateCorpusOut(
+        annotation_id=annotation.id,
+        created=[_out(row, db) for row in created],
+        created_count=len(created),
+        warnings=warnings,
+        failed=failed,
     )
 
 

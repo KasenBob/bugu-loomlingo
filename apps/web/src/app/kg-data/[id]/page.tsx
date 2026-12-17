@@ -57,8 +57,10 @@ import {
   kgRelationAllows,
   kgRelationLabel,
   kgRelationOptionsForHead,
+  kgSourceLabel,
   kgSplitLabel,
   kgStatusLabel,
+  kgTeacherStyleLabel,
   nextKgEntityId,
   reconcileEntitiesAfterTextChange,
   validateKgSample,
@@ -684,11 +686,31 @@ function KgDataDetailView() {
             <span className="rounded-md border border-[#cfe0da] bg-[#eaf4f0] px-2 py-1 text-[#0f6b5c]">
               split：{kgSplitLabel(sample.split)}（只读）
             </span>
-            <span className="rounded-md border border-[#d9e2e0] bg-white px-2 py-1">
-              来源：{sample.source === "real" || !sample.source ? "真实语料" : sample.source}
+            <span
+              className={`rounded-md border px-2 py-1 ${
+                sample.source === "teacher_synthetic"
+                  ? "border-[#d9c6f0] bg-[#f4effc] text-[#5b3b84]"
+                  : "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
+              }`}
+            >
+              来源：{kgSourceLabel(sample.source)}
             </span>
+            {sample.style ? (
+              <span className="rounded-md border border-[#efd3a3] bg-[#fdf1de] px-2 py-1 text-[#9a6512]">
+                风格：{kgTeacherStyleLabel(sample.style)}
+              </span>
+            ) : null}
           </div>
         </div>
+        {sample.annotation_id ? (
+          <p className="mt-2 break-all text-[11px] text-[#8a9a9a]">
+            来源标注（annotation_id）：{sample.annotation_id}
+            {sample.teacher_model ? ` · 教师模型：${sample.teacher_model}` : ""}
+            {sample.source === "teacher_synthetic"
+              ? " · 教师合成语料，仍需人工复核，不代表真实手写语料"
+              : ""}
+          </p>
+        ) : null}
 
         {/* 桌面端三栏：左商品参考（只读）、中原文标注、右实体/关系；窄屏自动单栏堆叠。 */}
         <div className="mt-6 grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)_minmax(0,1fr)]">

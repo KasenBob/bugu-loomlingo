@@ -39,14 +39,34 @@ import {
   type KgSampleListResponse,
   type KgStats,
   type KgTextSample,
+  type KgTeacherStyle,
   type Product,
 } from "@/lib/api";
 import { garmentLabel } from "@/lib/api";
-import { kgSplitLabel, kgStatusLabel } from "@/lib/kg-data";
+import {
+  KG_TEACHER_STYLES,
+  kgSourceLabel,
+  kgSplitLabel,
+  kgStatusLabel,
+  kgTeacherStyleLabel,
+} from "@/lib/kg-data";
 
 const EMPTY_STATS: KgStats = { total: 0, draft: 0, submitted: 0, reviewed: 0, rejected: 0 };
 
 type FilterOption = { key: KgQueueStatus; label: string };
+type SourceFilter = "all" | "real" | "teacher_synthetic";
+type StyleFilter = "all" | KgTeacherStyle;
+
+const SOURCE_FILTERS: Array<{ key: SourceFilter; label: string }> = [
+  { key: "all", label: "全部来源" },
+  { key: "real", label: "真实语料" },
+  { key: "teacher_synthetic", label: "教师合成" },
+];
+
+const STYLE_FILTERS: Array<{ key: StyleFilter; label: string }> = [
+  { key: "all", label: "全部风格" },
+  ...KG_TEACHER_STYLES.map((style) => ({ key: style.key, label: style.label })),
+];
 
 // 标注员/管理员：pending = 草稿 + 已驳回（待处理），再分别提供精准筛选。
 const EDITOR_FILTERS: FilterOption[] = [
@@ -105,6 +125,10 @@ export default function KgDataPage() {
   const [items, setItems] = useState<KgTextSample[]>([]);
   const [stats, setStats] = useState<KgStats>(EMPTY_STATS);
   const [filter, setFilter] = useState<KgQueueStatus>("pending");
+  // 来源/风格筛选只在当前角色可见列表上做前端过滤（t134 最小实现）。
+  // 统计卡仍用后端 stats（不受这两个筛选影响），避免出现“统计数比列表多”的误解。
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [styleFilter, setStyleFilter] = useState<StyleFilter>("all");
   const [itemsLoading, setItemsLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -192,6 +216,15 @@ export default function KgDataPage() {
     });
   }, [products, productQuery]);
 
+  const displayedItems = useMemo(() => {
+    return items.filter((item) => {
+      const source = item.source || "real";
+      if (sourceFilter !== "all" && source !== sourceFilter) return false;
+      if (styleFilter !== "all" && item.style !== styleFilter) return false;
+      return true;
+    });
+  }, [items, sourceFilter, styleFilter]);
+
   function openCreate() {
     setProductQuery("");
     setSelectedProductId("");
@@ -273,6 +306,7 @@ export default function KgDataPage() {
   const emptyHint = isReviewer
     ? "当前筛选下没有你可见的语料；可通过“待复核 / 已复核 / 全部”切换。"
     : "当前筛选下还没有语料；可以切换筛选，或点击右上角“新建语料”创建第一条。";
+  const hasSourceStyleFilter = sourceFilter !== "all" || styleFilter !== "all";
 
   return (
     <main className="min-h-screen bg-[#f2f5f6]">
@@ -358,6 +392,52 @@ export default function KgDataPage() {
           ))}
         </div>
 
+        {/* t134：来源/风格是前端列表过滤，不改变后端 stats 与角色可见范围。 */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#5b6b6b]">
+          <span className="text-[11px] text-[#8a9a9a]">来源与风格：</span>
+          <select
+            aria-label="按来源筛选"
+            className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#0f6b5c]"
+            onChange={(event) => setSourceFilter(event.target.value as SourceFilter)}
+            value={sourceFilter}
+          >
+            {SOURCE_FILTERS.map((option) => (
+              <option key={option.key} value={option.key}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="按风格筛选"
+            className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#0f6b5c]"
+            onChange={(event) => setStyleFilter(event.target.value as StyleFilter)}
+            value={styleFilter}
+          >
+            {STYLE_FILTERS.map((option) => (
+              <option key={option.key} value={option.key}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {hasSourceStyleFilter ? (
+            <>
+              <span className="text-[11px] text-[#8a9a9a]">
+                当前列表 {displayedItems.length} / {items.length} 条
+              </span>
+              <button
+                className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-1.5 text-xs text-[#5b6b6b] hover:border-[#0f6b5c]/40 hover:text-[#173b36]"
+                onClick={() => {
+                  setSourceFilter("all");
+                  setStyleFilter("all");
+                }}
+                type="button"
+              >
+                清除来源/风格筛选
+              </button>
+            </>
+          ) : null}
+        </div>
+
         {itemsLoading ? (
           <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {[0, 1, 2].map((index) => (
@@ -367,14 +447,18 @@ export default function KgDataPage() {
               />
             ))}
           </div>
-        ) : items.length === 0 ? (
+        ) : displayedItems.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-[#c9d6d3] bg-white px-6 py-16 text-center">
             <p className="text-sm font-medium text-[#173b36]">还没有符合条件的训练语料</p>
-            <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#8a9a9a]">{emptyHint}</p>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#8a9a9a]">
+              {hasSourceStyleFilter
+                ? "当前来源/风格筛选下没有匹配语料；可以清除筛选或切换状态。"
+                : emptyHint}
+            </p>
           </div>
         ) : (
           <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {items.map((item) => {
+            {displayedItems.map((item) => {
               const product = productMap.get(item.product_id);
               const title = product?.title ?? item.product_title ?? item.product_id;
               const sku = product?.sku ?? item.product_sku ?? item.id;
@@ -417,6 +501,20 @@ export default function KgDataPage() {
                         <span className="rounded-md border border-[#d9e2e0] px-1.5 py-0.5 text-[10px] text-[#8a9a9a]">
                           {kgSplitLabel(item.split)}
                         </span>
+                        <span
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                            item.source === "teacher_synthetic"
+                              ? "border-[#d9c6f0] bg-[#f4effc] text-[#5b3b84]"
+                              : "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
+                          }`}
+                        >
+                          {kgSourceLabel(item.source)}
+                        </span>
+                        {item.style ? (
+                          <span className="rounded-md border border-[#efd3a3] bg-[#fdf1de] px-1.5 py-0.5 text-[10px] text-[#9a6512]">
+                            {kgTeacherStyleLabel(item.style)}
+                          </span>
+                        ) : null}
                       </div>
                       <h3 className="mt-2 line-clamp-1 text-sm font-semibold text-[#173b36]">
                         {title}
@@ -437,6 +535,11 @@ export default function KgDataPage() {
 
                   <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#eef2f0] pt-3 text-[11px] text-[#8a9a9a]">
                     <span>标注员：{labeler}</span>
+                    {item.annotation_id ? (
+                      <span className="break-all">
+                        来源标注：{item.annotation_id}
+                      </span>
+                    ) : null}
                     {item.reviewer_id || item.reviewer_display_name || item.reviewer_username ? (
                       <span>复核员：{reviewer}</span>
                     ) : null}

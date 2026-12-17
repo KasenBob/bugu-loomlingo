@@ -25,17 +25,29 @@ import { Suspense, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { useAuth } from "@/components/auth-provider";
 import {
+  ApiError,
   API_BASE,
   deleteProduct,
+  generateCorpusFromAnnotation,
   getAnnotation,
   getAnnotationFields,
+  listKgTextSamples,
   reviewAnnotation,
   saveAnnotation,
   submitAnnotation,
   type AnnotationField,
   type AnnotationRecord,
+  type KgGenerateFailure,
+  type KgTeacherStyle,
+  type KgTextSample,
   type Product,
 } from "@/lib/api";
+import {
+  KG_TEACHER_STYLES,
+  KG_TEACHER_STYLE_KEYS,
+  kgStatusLabel,
+  kgTeacherStyleLabel,
+} from "@/lib/kg-data";
 
 // 后端图片可能是相对路径（/uploads/...）或绝对 URL，统一补全。
 function imageSrc(url: string | null) {
@@ -90,6 +102,23 @@ function LabelDetailView() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  // t134：已复核标注 → 教师合成多风格语料。以下状态只服务生成面板/弹窗。
+  const [corpusOpen, setCorpusOpen] = useState(false);
+  const [corpusStyles, setCorpusStyles] = useState<KgTeacherStyle[]>([
+    ...KG_TEACHER_STYLE_KEYS,
+  ]);
+  const [corpusForce, setCorpusForce] = useState(false);
+  const [corpusExisting, setCorpusExisting] = useState<KgTextSample[]>([]);
+  const [corpusExistingLoading, setCorpusExistingLoading] = useState(true);
+  const [corpusExistingError, setCorpusExistingError] = useState("");
+  const [corpusGenerating, setCorpusGenerating] = useState(false);
+  const [corpusError, setCorpusError] = useState("");
+  const [corpusResult, setCorpusResult] = useState<{
+    createdCount: number;
+    warnings: string[];
+    failed: KgGenerateFailure[];
+  } | null>(null);
+
   // 普通用户没有标注权限；等 authLoading 结束再判断，避免刷新时误跳。
   useEffect(() => {
     if (!authLoading && user?.role === "user") {
@@ -129,6 +158,47 @@ function LabelDetailView() {
   // 注意 selling_points 是多选，但已有值时仍只算 1 项，与后端口径一致。
   const progress = requiredFields.filter((field) => labels[field.key]?.trim()).length;
   const status = annotation?.status ?? "draft";
+  // 只有 labeler/admin 能从已复核图片标注生成语料；reviewer 不触发生成。
+  const canGenerateCorpus =
+    status === "reviewed" &&
+    (user?.role === "labeler" || isAdmin);
+
+  // 进入已复核页面时回显“这个 annotation 已有哪几种风格”：
+  // 用后端 annotation_id/source 过滤，避免拉全量后再猜；返回结果再按字段过滤一次，
+  // 兼容 t133 列表筛选参数尚未上线的中间态，也不会把别人的语料算进来。
+  useEffect(() => {
+    if (!canGenerateCorpus || !annotation?.id) return;
+    let cancelled = false;
+    listKgTextSamples("all", {
+      annotationId: annotation.id,
+      source: "teacher_synthetic",
+      limit: 200,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setCorpusExistingError("");
+        setCorpusExisting(
+          (res.items ?? []).filter(
+            (sample) =>
+              sample.annotation_id === annotation.id &&
+              sample.source === "teacher_synthetic",
+          ),
+        );
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setCorpusExistingError(
+            err instanceof Error ? err.message : "加载已生成语料失败",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCorpusExistingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canGenerateCorpus, annotation?.id]);
 
   // 修改任意字段时清空顶部提示，避免“已保存”文案在用户继续编辑后仍然显示。
   function setField(key: string, value: string) {
@@ -269,12 +339,125 @@ function LabelDetailView() {
         note: reviewNote || undefined,
       });
       setAnnotation(saved);
+      if (decision === "reviewed") {
+        setCorpusExistingLoading(true);
+        setCorpusExistingError("");
+      }
       setMessage(decision === "reviewed" ? "复核通过，可用于评测" : "已驳回，标注员可修改后重新提交");
     } catch (err) {
       setMessage("");
       setError(err instanceof Error ? err.message : "复核失败");
     } finally {
       setSaving(false);
+    }
+  }
+
+  // t134：已有风格只有在 force=true 时才重新进入可提交列表；
+  // 否则即便 checkbox state 仍是“全选”，也不会悄悄覆盖已有草稿。
+  function selectedCorpusStyles(): KgTeacherStyle[] {
+    return corpusStyles.filter((style) => {
+      const exists = corpusExisting.some((sample) => sample.style === style);
+      return corpusForce || !exists;
+    });
+  }
+
+  async function reloadCorpusExisting(annotationId: string) {
+    setCorpusExistingLoading(true);
+    setCorpusExistingError("");
+    try {
+      const res = await listKgTextSamples("all", {
+        annotationId,
+        source: "teacher_synthetic",
+        limit: 200,
+      });
+      setCorpusExisting(
+        (res.items ?? []).filter(
+          (sample) =>
+            sample.annotation_id === annotationId &&
+            sample.source === "teacher_synthetic",
+        ),
+      );
+    } catch (err: unknown) {
+      setCorpusExistingError(
+        err instanceof Error ? err.message : "加载已生成语料失败",
+      );
+    } finally {
+      setCorpusExistingLoading(false);
+    }
+  }
+
+  function openCorpusModal() {
+    setCorpusOpen(true);
+    setCorpusStyles([...KG_TEACHER_STYLE_KEYS]);
+    setCorpusForce(false);
+    setCorpusError("");
+    setCorpusResult(null);
+    if (annotation) void reloadCorpusExisting(annotation.id);
+  }
+
+  function closeCorpusModal() {
+    if (corpusGenerating) return;
+    setCorpusOpen(false);
+  }
+
+  async function handleGenerateCorpus() {
+    if (!annotation || corpusGenerating) return;
+    const styles = selectedCorpusStyles();
+    if (styles.length === 0) {
+      setCorpusError("没有可生成的风格：已有风格默认跳过，需要重做请勾选“强制重新生成”。");
+      return;
+    }
+    setCorpusGenerating(true);
+    setCorpusError("");
+    setCorpusResult(null);
+    try {
+      const res = await generateCorpusFromAnnotation(annotation.id, {
+        styles,
+        force: corpusForce,
+      });
+      const createdList = res.created ?? [];
+      const createdCount = res.created_count ?? createdList.length;
+      const warnings = res.warnings ?? [];
+      const failed = res.failed ?? [];
+      setCorpusResult({ createdCount, warnings, failed });
+      if (createdCount > 0) {
+        setMessage(`已生成 ${createdCount} 条教师合成草稿，待复核`);
+      }
+      if (createdCount === 0) {
+        if (failed.length > 0) {
+          setCorpusError(
+            `未生成草稿：${failed
+              .map((item) => `${kgTeacherStyleLabel(item.style)}（${item.reason}）`)
+              .join("；")}`,
+          );
+        } else if (warnings.length > 0) {
+          setCorpusError(`未生成新草稿：${warnings.join("；")}`);
+        } else {
+          setCorpusError("未生成任何草稿，请稍后重试。");
+        }
+      } else if (failed.length > 0) {
+        setCorpusError(
+          `部分风格生成失败：${failed
+            .map((item) => `${kgTeacherStyleLabel(item.style)}（${item.reason}）`)
+            .join("；")}`,
+        );
+      }
+      await reloadCorpusExisting(annotation.id);
+    } catch (err: unknown) {
+      setCorpusResult(null);
+      if (err instanceof ApiError) {
+        if (err.status === 502) {
+          setCorpusError(
+            `生成服务暂时失败（502）：${err.message || "教师模型未返回结果"}；本次未生成任何草稿，请稍后重试。`,
+          );
+        } else {
+          setCorpusError(err.message || "生成语料失败");
+        }
+      } else {
+        setCorpusError("生成请求失败，未确认生成任何草稿，请稍后重试。");
+      }
+    } finally {
+      setCorpusGenerating(false);
     }
   }
 
@@ -716,6 +899,65 @@ function LabelDetailView() {
               </div>
             ) : null}
 
+            {canGenerateCorpus && annotation ? (
+              <div className="mt-5 rounded-xl border border-[#d9c6f0] bg-[#faf7ff] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[#4a3168]">训练语料（教师合成）</h3>
+                    <p className="mt-1 text-[11px] leading-5 text-[#5b6b6b]">
+                      从这条已复核标注生成短标题 / 详情长描述 / 口语评价 3 种风格草稿。
+                      它们会标记为“教师合成（teacher_synthetic）”，不冒充真实手写，进入语料队列后仍需提交并由复核员审核。
+                    </p>
+                  </div>
+                  <button
+                    className="rounded-lg bg-[#5b3b84] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+                    disabled={corpusGenerating || saving}
+                    onClick={openCorpusModal}
+                    type="button"
+                  >
+                    生成训练语料
+                  </button>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[#5b6b6b]">
+                  {corpusExistingLoading ? (
+                    <span>正在检查已生成风格…</span>
+                  ) : corpusExistingError ? (
+                    <>
+                      <span className="text-[#a4452e]">
+                        已生成风格检查失败：{corpusExistingError}
+                      </span>
+                      <button
+                        className="rounded-md border border-[#d9e2e0] bg-white px-2 py-1 text-[10px] text-[#0f6b5c] disabled:opacity-50"
+                        disabled={corpusExistingLoading}
+                        onClick={() => void reloadCorpusExisting(annotation.id)}
+                        type="button"
+                      >
+                        重试
+                      </button>
+                    </>
+                  ) : corpusExisting.length > 0 ? (
+                    <>
+                      <span>已生成风格：</span>
+                      {KG_TEACHER_STYLES.filter((style) =>
+                        corpusExisting.some((sample) => sample.style === style.key),
+                      ).map((style) => (
+                        <span
+                          className="rounded-md border border-[#d9c6f0] bg-white px-2 py-1 text-[10px] text-[#5b3b84]"
+                          key={style.key}
+                        >
+                          {style.label} · {kgStatusLabel(
+                            corpusExisting.find((sample) => sample.style === style.key)?.status ?? "draft",
+                          )}
+                        </span>
+                      ))}
+                    </>
+                  ) : (
+                    <span>尚未生成教师合成草稿。</span>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
             <div className="mt-6">
               <Link className="text-xs text-[#0f6b5c] hover:underline" href="/label">
                 ← 返回标注队列
@@ -724,6 +966,189 @@ function LabelDetailView() {
           </section>
         </div>
       </div>
+
+      {corpusOpen && canGenerateCorpus && annotation ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1f1c]/40 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeCorpusModal();
+          }}
+        >
+          <div
+            aria-label="生成训练语料"
+            aria-modal="true"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
+            role="dialog"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">生成训练语料</h2>
+                <p className="mt-1 text-[11px] leading-5 text-[#5b6b6b]">
+                  来源标注：<span className="break-all">{annotation.id}</span>
+                  <br />
+                  这是教师合成语料（teacher_synthetic），不是真实手写；生成后仍需人工核对、提交与复核。
+                </p>
+              </div>
+              <button
+                aria-label="关闭"
+                className="text-lg leading-none text-[#8a9a9a] disabled:opacity-40"
+                disabled={corpusGenerating}
+                onClick={closeCorpusModal}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {KG_TEACHER_STYLES.map((style) => {
+                const existing = corpusExisting.find((sample) => sample.style === style.key);
+                const disabled = corpusGenerating || Boolean(existing && !corpusForce);
+                const checked =
+                  corpusStyles.includes(style.key) && (!existing || corpusForce);
+                return (
+                  <label
+                    className={`flex items-start gap-3 rounded-xl border p-3 ${
+                      disabled
+                        ? "border-[#e1e9e6] bg-[#f7faf9] text-[#8a9a9a]"
+                        : "border-[#d9e2e0] bg-white"
+                    }`}
+                    key={style.key}
+                  >
+                    <input
+                      checked={checked}
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#5b3b84]"
+                      disabled={disabled}
+                      onChange={(event) => {
+                        setCorpusStyles((current) => {
+                          if (event.target.checked) {
+                            return current.includes(style.key)
+                              ? current
+                              : [...current, style.key];
+                          }
+                          return current.filter((item) => item !== style.key);
+                        });
+                        setCorpusError("");
+                        setCorpusResult(null);
+                      }}
+                      type="checkbox"
+                    />
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium text-[#173b36]">{style.label}</span>
+                        <span className="font-mono text-[10px] text-[#8a9a9a]">{style.key}</span>
+                        {existing ? (
+                          <span className="rounded-md border border-[#d9c6f0] bg-[#f4effc] px-1.5 py-0.5 text-[10px] text-[#5b3b84]">
+                            已生成 · {kgStatusLabel(existing.status)}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-5 text-[#5b6b6b]">
+                        {style.description}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            {corpusExisting.length > 0 ? (
+              <label className="mt-3 flex items-start gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[11px] text-[#9a6512]">
+                <input
+                  checked={corpusForce}
+                  className="mt-0.5 h-3.5 w-3.5"
+                  disabled={corpusGenerating}
+                  onChange={(event) => {
+                    setCorpusForce(event.target.checked);
+                    setCorpusError("");
+                    setCorpusResult(null);
+                  }}
+                  type="checkbox"
+                />
+                <span>
+                  强制重新生成已有风格（会覆盖原草稿，保留样本 id 并重置为草稿，之后仍需重新提交/复核）
+                </span>
+              </label>
+            ) : null}
+
+            {corpusExistingLoading ? (
+              <p className="mt-3 text-[11px] text-[#8a9a9a]">正在检查已生成风格…</p>
+            ) : null}
+            {corpusExistingError ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[11px] text-[#9a6512]">
+                <span>已生成风格检查失败：{corpusExistingError}</span>
+                <button
+                  className="rounded-md border border-[#d9e2e0] bg-white px-2 py-1 text-[10px] text-[#0f6b5c] disabled:opacity-50"
+                  disabled={corpusExistingLoading}
+                  onClick={() => void reloadCorpusExisting(annotation.id)}
+                  type="button"
+                >
+                  重试
+                </button>
+              </div>
+            ) : null}
+
+            {corpusResult && corpusResult.createdCount > 0 ? (
+              <div className="mt-3 rounded-lg border border-[#cfe0da] bg-[#eaf4f0] px-3 py-3 text-[11px] text-[#0f6b5c]">
+                <p className="font-medium">
+                  已生成 {corpusResult.createdCount} 条草稿，待复核
+                </p>
+                <p className="mt-1 leading-5">
+                  来源已标记为“教师合成（teacher_synthetic）”，不会冒充真实手写；草稿已进入语料队列的“待处理”状态，仍需提交并由复核员审核。
+                </p>
+                {corpusResult.warnings.length > 0 ? (
+                  <p className="mt-1 leading-5 text-[#9a6512]">
+                    提示：{corpusResult.warnings.join("；")}
+                  </p>
+                ) : null}
+                <Link
+                  className="mt-2 inline-block font-medium underline"
+                  href="/kg-data"
+                >
+                  去语料队列 →
+                </Link>
+              </div>
+            ) : null}
+
+            {corpusError ? (
+              <div
+                className="mt-3 rounded-lg border border-[#f0c9c0] bg-[#fdf0ed] px-3 py-2 text-[11px] leading-5 text-[#a4452e]"
+                role="alert"
+              >
+                {corpusError}
+              </div>
+            ) : null}
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e1e9e6] pt-4">
+              <span className="text-[10px] text-[#8a9a9a]">
+                默认全选 3 种风格；已有风格默认跳过，可用“强制重新生成”覆盖。
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  className="rounded-lg border border-[#d9e2e0] bg-white px-4 py-2 text-xs text-[#5b6b6b] disabled:opacity-50"
+                  disabled={corpusGenerating}
+                  onClick={closeCorpusModal}
+                  type="button"
+                >
+                  取消
+                </button>
+                <button
+                  className="rounded-lg bg-[#0f6b5c] px-4 py-2 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={corpusGenerating || selectedCorpusStyles().length === 0}
+                  onClick={() => void handleGenerateCorpus()}
+                  type="button"
+                >
+                  {corpusGenerating
+                    ? "生成中…"
+                    : selectedCorpusStyles().length > 0
+                      ? `生成 ${selectedCorpusStyles().length} 种风格草稿`
+                      : "已有风格已生成"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

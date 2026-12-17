@@ -1763,12 +1763,44 @@ export type KgTextSample = {
   reviewed_at: string | null;
   split: KgSplit;
   source: string;
+  /** t133：教师合成风格；真实手写语料为空字符串/null。 */
+  style?: KgTeacherStyle | string | null;
+  /** t133：从哪条图片标注生成；真实手写语料为空。 */
+  annotation_id?: string | null;
+  /** t133：生成使用的教师模型名。 */
+  teacher_model?: string | null;
   created_at: string;
   updated_at: string;
   /** 后端为队列展示补齐的商品摘要，商品被删时为空。 */
   product_title?: string | null;
   product_sku?: string | null;
   product_image_url?: string | null;
+};
+
+/** t133 教师合成语料的三种目标风格；顺序也作为页面默认勾选顺序。 */
+export type KgTeacherStyle = "listing_short" | "detail_long" | "buyer_colloquial";
+
+export type KgGenerateCorpusInput = {
+  styles?: KgTeacherStyle[];
+  force?: boolean;
+};
+
+export type KgGenerateFailure = {
+  style: string;
+  reason: string;
+};
+
+/**
+ * t133 生成接口响应：全量 LLM 失败返回 502 且不写库；其他情况统一 200。
+ * `created` 是本次新增或 force 覆盖的样本数组，数量看 `created_count`；
+ * 重复风格 force=false 时 `created=[]` 并在 `warnings` 说明，不能当成成功生成。
+ */
+export type KgGenerateCorpusResponse = {
+  annotation_id: string;
+  created: KgTextSample[];
+  created_count: number;
+  warnings: string[];
+  failed: KgGenerateFailure[];
 };
 
 /**
@@ -1821,6 +1853,14 @@ export type KgExportResponse = {
   test_frozen: boolean;
 };
 
+/** `listKgTextSamples` 的服务端可选过滤；t133 起支持 annotation_id/source/style。 */
+export type KgSampleListOptions = {
+  annotationId?: string;
+  source?: "real" | "teacher_synthetic";
+  style?: KgTeacherStyle;
+  limit?: number;
+};
+
 /**
  * 创建一条训练语料草稿（admin/labeler 可调用）。
  * 只传 product_id 时后端创建空白草稿；text 可选但上限 300 字。
@@ -1838,9 +1878,34 @@ export function createKgTextSample(input: { product_id: string; text?: string })
  * 注意：reviewer 不能传 draft/rejected（后端会按可见范围返回或拒绝），页面只提供
  * pending/reviewed/all 三个筛选。
  */
-export function listKgTextSamples(status: KgQueueStatus = "all") {
-  return request<KgSampleListResponse>(
-    `/api/v1/kg-text-samples?status=${encodeURIComponent(status)}&limit=100`,
+export function listKgTextSamples(
+  status: KgQueueStatus = "all",
+  options: KgSampleListOptions = {},
+) {
+  const query = new URLSearchParams({
+    status,
+    limit: String(Math.max(1, Math.min(options.limit ?? 100, 200))),
+  });
+  if (options.annotationId) query.set("annotation_id", options.annotationId);
+  if (options.source) query.set("source", options.source);
+  if (options.style) query.set("style", options.style);
+  return request<KgSampleListResponse>(`/api/v1/kg-text-samples?${query.toString()}`);
+}
+
+/**
+ * 从已复核的图片标注生成教师合成语料（admin/labeler 可调用，reviewer 403）。
+ * 后端只写 draft，不会自动提交或通过；重复风格由 force 控制是否覆盖。
+ */
+export function generateCorpusFromAnnotation(
+  annotationId: string,
+  input: KgGenerateCorpusInput = {},
+) {
+  return request<KgGenerateCorpusResponse>(
+    `/api/v1/annotations/${encodeURIComponent(annotationId)}/generate-corpus`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
   );
 }
 

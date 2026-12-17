@@ -1,18 +1,18 @@
 {
   "format": "bugu-kg-ontology-document",
-  "schema_version": "0.2.0",
+  "schema_version": "0.2.1",
   "name": "布谷织译知识图谱 ontology",
   "status": "draft-contract",
-  "updated_at": "2026-12-16",
+  "updated_at": "2026-12-17",
   "language": "zh-CN",
-  "scope_note": "设计与契约文件，不引入业务代码改动。ontology 定义节点、边、字段、受控词表、证据链和标注 JSONL 映射；三元组生成脚本与入库表结构属于后续任务。v0.2.0 增补 BERT KG 抽取训练标签层（Cup/Fabric/Feature/Scenario/Fit/Gusset 与 HAS_*/SUITABLE_FOR），训练标签不等同于生产图谱节点/边，build_triples 不生成这些类型。",
+  "scope_note": "设计与契约文件，不引入业务代码改动。ontology 定义节点、边、字段、受控词表、证据链和标注 JSONL 映射；三元组生成脚本与入库表结构属于后续任务。v0.2.0 增补 BERT KG 抽取训练标签层（Cup/Fabric/Feature/Scenario/Fit/Gusset 与 HAS_*/SUITABLE_FOR），v0.2.1 增补 Strap/Trim 与 HAS_STRAP/HAS_TRIM（肩带/花边不再误标成卖点/面料）；训练标签不等同于生产图谱节点/边，build_triples 不生成这些类型。",
   "extraction_training": {
-    "version": "0.1",
+    "version": "0.2",
     "description": "路线 A（中文 BERT/RoBERTa 实体识别 + 关系抽取）训练数据使用的实体/关系标签层；仅供训练数据 schema 校验与读取，不属于 build_triples 的生产图谱产物。",
-    "entity_types": ["Product", "Craft", "Cup", "Fabric", "Feature", "Scenario", "Fit", "Gusset"],
-    "relation_types": ["HAS_CRAFT", "HAS_CUP", "HAS_FABRIC", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR"],
+    "entity_types": ["Product", "Craft", "Cup", "Strap", "Fabric", "Trim", "Feature", "Scenario", "Fit", "Gusset"],
+    "relation_types": ["HAS_CRAFT", "HAS_CUP", "HAS_STRAP", "HAS_FABRIC", "HAS_TRIM", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR"],
     "data_spec": "docs/知识图谱/model/数据规范.md",
-    "notes": "8 个实体类型中 Product/Craft 复用生产节点 type 名称；其余 6 类为本层新增。训练样本可带 negated 标记，生产三元组契约不使用该字段。"
+    "notes": "10 个实体类型中 Product/Craft 复用生产节点 type 名称；其余 8 类为本层新增。Strap 承载肩带结构/类型（固定、可拆卸、交叉、无肩带），Trim 承载花边/边饰/表面处理（蕾丝、网纱、光面、无痕冰丝），不再分别映射到 Feature/Fabric。训练样本可带 negated 标记，生产三元组契约不使用该字段。"
   },
   "source_of_truth": {
     "annotation_fields": "apps/api/app/services/annotation.py（ANNOTATION_FIELDS / WOMEN_PANTY_FIELDS / MEN_PANTY_FIELDS / FIELDS_BY_GARMENT）",
@@ -332,11 +332,23 @@
       "training_only": true,
       "example": {"type": "Cup", "name": "3/4杯", "aliases": ["3/4 杯"], "value": "3/4杯"}
     },
+    "Strap": {
+      "name_zh": "肩带",
+      "description": "抽取训练标签（非生产图谱节点）：肩带结构/类型，如 固定、可拆卸、交叉、无肩带；不等于卖点。",
+      "training_only": true,
+      "example": {"type": "Strap", "name": "固定", "aliases": ["固定肩带"], "value": "固定"}
+    },
     "Fabric": {
       "name_zh": "面料",
       "description": "抽取训练标签（非生产图谱节点）：面料名称或成分，如 棉95%、锦纶82%、纯棉、莫代尔95%；数字与单位一起标。",
       "training_only": true,
       "example": {"type": "Fabric", "name": "锦纶82%", "aliases": [], "value": "锦纶82%"}
+    },
+    "Trim": {
+      "name_zh": "花边/边饰",
+      "description": "抽取训练标签（非生产图谱节点）：花边/边饰/表面处理，如 蕾丝、网纱、光面、无痕冰丝；不等于面料成分。",
+      "training_only": true,
+      "example": {"type": "Trim", "name": "光面", "aliases": ["光面花边"], "value": "光面"}
     },
     "Feature": {
       "name_zh": "卖点/特征",
@@ -505,11 +517,25 @@
       "description": "抽取训练关系（非生产图谱边）：文胸的杯型，如 3/4杯、全罩杯。",
       "training_only": true
     },
+    "HAS_STRAP": {
+      "name_zh": "商品—肩带",
+      "from": "Product",
+      "to": "Strap",
+      "description": "抽取训练关系（非生产图谱边）：商品的肩带结构/类型，如 固定、可拆卸、交叉、无肩带。",
+      "training_only": true
+    },
     "HAS_FABRIC": {
       "name_zh": "商品—面料",
       "from": "Product",
       "to": "Fabric",
       "description": "抽取训练关系（非生产图谱边）：商品的面料/成分，如 锦纶82%、棉95%。",
+      "training_only": true
+    },
+    "HAS_TRIM": {
+      "name_zh": "商品—花边/边饰",
+      "from": "Product",
+      "to": "Trim",
+      "description": "抽取训练关系（非生产图谱边）：商品的花边/边饰/表面处理，如 蕾丝、网纱、光面、无痕冰丝。",
       "training_only": true
     },
     "HAS_FEATURE": {

@@ -468,6 +468,72 @@ def generate_copy(
     raise CopyGenerationError(f"DeepSeek 文案生成失败：{last_error}") from last_error
 
 
+TEACHER_STYLE_GUIDE = {
+    "listing_short": "短商品 listing：像电商标题+短卖点，40–120 个中文字符，信息密度高但不堆砌关键词。",
+    "detail_long": "详情页长文案：120–260 个中文字符，分句介绍品类、材质、工艺、版型/穿着场景，语气客观。",
+    "buyer_colloquial": "买家口语分享：50–160 个中文字符，第一人称、像真实买家评价，口语自然，不夸张、不做医疗或绝对化承诺。",
+}
+
+
+def generate_teacher_text(
+    style: str,
+    facts: list[dict[str, str]],
+    feedback: str | None = None,
+) -> tuple[str, str]:
+    """调用 DeepSeek 生成一条教师语料正文（只生成自然语言，不生成实体/关系）。
+
+    参数:
+        style: listing_short / detail_long / buyer_colloquial；
+        facts: 由标注属性确定性抽出的 [{"label": "杯型", "value": "3/4 杯"}, ...]；
+        feedback: 上一次生成缺事实/校验失败时，作为重试提示追加给模型。
+    返回:
+        (text, model_name)。
+    异常:
+        未配置 key、网络/JSON/空文本失败统一抛 CopyGenerationError，调用方按
+        “单条失败不写库；全失败 502”处理，绝不返回假文本。
+    """
+    settings = get_settings()
+    if not settings.deepseek_api_key.strip():
+        raise CopyGenerationError("DEEPSEEK_API_KEY 未配置")
+    guide = TEACHER_STYLE_GUIDE.get(style)
+    if guide is None:
+        raise CopyGenerationError(f"未知教师语料风格：{style}")
+    fact_lines = "\n".join(
+        f"{index}. {item['label']}：{item['value']}"
+        for index, item in enumerate(facts, start=1)
+    )
+    prompt = f"""你是知识图谱抽取语料的教师模型，只负责写一条中文自然语言正文。
+风格要求：{guide}
+
+必须遵守：
+1. 只写自然语言文本，不要输出 JSON 之外的解释。
+2. 下列事实值必须完整出现在正文里，数字、字母和关键词不得改写；事实值中的空格/斜杠可以按中文习惯省略或调整（例如“3/4 杯”写成“3/4杯”也算覆盖）。禁止新增未列出的属性、卖点、认证、数字或品牌。
+3. 文本长度必须控制在 20–300 个中文字符之间。
+4. 不要编造商家的联系方式、价格、促销或平台认证。
+
+事实清单（必须全部覆盖）：
+{fact_lines}
+
+只输出 JSON：{{"text": "最终文案"}}"""
+    if feedback:
+        prompt += f"\n\n上一次生成不合格：{feedback}\n请严格覆盖全部事实值后重写。"
+    body: dict[str, Any] = {
+        "model": settings.deepseek_model,
+        "messages": [
+            {"role": "system", "content": "你是严谨的教师语料生成器，只输出 JSON。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.7,
+        "response_format": {"type": "json_object"},
+    }
+    payload = _post(body, settings)
+    parsed = _parse_json(_message_content(payload))
+    text = parsed.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise CopyGenerationError("教师模型返回缺少 text")
+    return text.strip(), settings.deepseek_model
+
+
 # 翻译入口只在两种“译文必然等于原文”的情况下本地直通：
 # ① 空文本；② 目标就是中文且源文已以中文为主（回译中文时）——都标 model="local"。
 # 不能因为“源文不含中文”就断定不用翻译：源文可能是印尼语/泰语/英语，

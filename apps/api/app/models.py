@@ -23,12 +23,14 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -328,6 +330,19 @@ class KGTextSample(Base):
     同一商品永远落在同一 split，test 一旦分出就不再回流到 train/dev。
     """
     __tablename__ = "kg_text_samples"
+    __table_args__ = (
+        # 一个评审通过的标注、一种教师风格只允许生成一条合成语料；
+        # 只约束 teacher_synthetic，手工真实语料（source=real）不受影响。
+        Index(
+            "uq_kg_text_samples_teacher_style",
+            "annotation_id",
+            "style",
+            unique=True,
+            postgresql_where=text(
+                "source = 'teacher_synthetic' AND annotation_id IS NOT NULL"
+            ),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     product_id: Mapped[str] = mapped_column(
@@ -353,8 +368,15 @@ class KGTextSample(Base):
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     split: Mapped[str] = mapped_column(String(8), default="train", server_default="train")
-    # real=真实卖家/学生手写语料；synthetic 的 150 条合成集不经过本表。
-    source: Mapped[str] = mapped_column(String(16), default="real", server_default="real")
+    # real=真实卖家/学生手写语料；teacher_synthetic=教师模型基于 reviewed 标注生成。
+    # synthetic 的 150 条合成集不经过本表。
+    source: Mapped[str] = mapped_column(String(32), default="real", server_default="real")
+    # 教师语料专用：来源标注、风格与模型名；手工语料这三列为空。
+    annotation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("annotations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    style: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    teacher_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

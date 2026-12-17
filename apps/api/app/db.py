@@ -151,6 +151,12 @@ def init_db() -> None:
             "alter table if exists product_images add column if not exists height_px integer",
             "alter table if exists product_images add column if not exists video_meta jsonb",
             "alter table if exists generations add column if not exists market_region varchar(16)",
+            # t133：教师语料字段。旧库可能已有 t128 的 kg_text_samples 表，
+            # create_all 不会补列，必须先 ALTER；source 从 16 扩到 32。
+            "alter table if exists kg_text_samples alter column source type varchar(32)",
+            "alter table if exists kg_text_samples add column if not exists style varchar(32)",
+            "alter table if exists kg_text_samples add column if not exists annotation_id varchar(36)",
+            "alter table if exists kg_text_samples add column if not exists teacher_model varchar(64)",
         ):
             conn.execute(text(statement))
         conn.execute(
@@ -202,6 +208,49 @@ def init_db() -> None:
 # 补完列之后才 create_all：新库会一次建全表，旧库只补缺失的表。
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
+        # t133：教师语料按 annotation_id + style 唯一（仅 teacher_synthetic），
+        # 同时补查询索引和外键；create_all 新建表时这些对象已存在，IF NOT EXISTS 保幂等。
+        conn.execute(
+            text(
+                "create unique index if not exists uq_kg_text_samples_teacher_style "
+                "on kg_text_samples (annotation_id, style) "
+                "where source = 'teacher_synthetic' and annotation_id is not null"
+            )
+        )
+        conn.execute(
+            text(
+                "create index if not exists ix_kg_text_samples_style "
+                "on kg_text_samples (style)"
+            )
+        )
+        conn.execute(
+            text(
+                "create index if not exists ix_kg_text_samples_annotation_id "
+                "on kg_text_samples (annotation_id)"
+            )
+        )
+        conn.execute(
+            text(
+                """
+                do $$
+                begin
+                  if to_regclass('public.kg_text_samples') is not null
+                     and to_regclass('public.annotations') is not null
+                     and not exists (
+                       select 1 from pg_constraint
+                       where conname = 'fk_kg_text_samples_annotation_id'
+                         and conrelid = 'kg_text_samples'::regclass
+                     ) then
+                    alter table kg_text_samples
+                      add constraint fk_kg_text_samples_annotation_id
+                      foreign key (annotation_id)
+                      references annotations (id)
+                      on delete set null;
+                  end if;
+                end $$;
+                """
+            )
+        )
         conn.execute(
             text(
 # 索引单独建：create_all 不会给已存在的表补索引；

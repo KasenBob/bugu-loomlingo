@@ -65,16 +65,18 @@
 
 商品资料边（`PRODUCT_HAS_ORIGIN`、`PRODUCT_TARGETS_MARKET`、`PRODUCT_HAS_IMAGE`）如果在标注集之外构建，也必须先按同一份测试集清单和 manifest 校验，不能绕过“测试集不回流”。
 
-## 2.1 抽取训练标签层（v0.2.0 增补，非生产图谱）
+## 2.1 抽取训练标签层（v0.2.0 增补，v0.2.1 扩肩带/花边，非生产图谱）
 
 路线 A（中文 BERT/RoBERTa 实体识别 + 关系抽取）的数据规范 `docs/知识图谱/model/数据规范.md` 使用一套更细的 token 级标签。为满足“标签必须来自 ontology”的约束，`ontology.json` 在原有生产节点/边之外新增以下 `training_only` 类型；`build_triples.py` 不读取、不生成它们，生产图谱的 13 类节点与 12 条边不变。
 
 | 层 | 类型 |
 |---|---|
-| 实体（8） | `Product`、`Craft`、`Cup`、`Fabric`、`Feature`、`Scenario`、`Fit`、`Gusset` |
-| 关系（7） | `HAS_CRAFT`、`HAS_CUP`、`HAS_FABRIC`、`HAS_FEATURE`、`HAS_FIT`、`HAS_GUSSET`、`SUITABLE_FOR` |
+| 实体（10） | `Product`、`Craft`、`Cup`、`Strap`、`Fabric`、`Trim`、`Feature`、`Scenario`、`Fit`、`Gusset` |
+| 关系（9） | `HAS_CRAFT`、`HAS_CUP`、`HAS_STRAP`、`HAS_FABRIC`、`HAS_TRIM`、`HAS_FEATURE`、`HAS_FIT`、`HAS_GUSSET`、`SUITABLE_FOR` |
 
-其中 `Product`、`Craft` 复用生产节点名称；其余 6 个实体类型与 7 个关系类型为训练抽取层新增。训练 JSONL 的实体偏移、`negated` 标记与负样例约定见数据规范与 `docs/知识图谱/model/sample.jsonl`。`Cup` 受控词表仍以 `controlled_vocab.cup` 为准，`无钢圈/无刚圈/无铁圈` 是 `cup=无钢圈` 的别名，训练时可用实体 `value` 存规范值、`text` 保留原文别名。
+其中 `Product`、`Craft` 复用生产节点名称；其余 8 个实体类型与 9 个关系类型为训练抽取层新增。训练 JSONL 的实体偏移、`negated` 标记与负样例约定见数据规范与 `docs/知识图谱/model/sample.jsonl`。`Cup` 受控词表仍以 `controlled_vocab.cup` 为准，`无钢圈/无刚圈/无铁圈` 是 `cup=无钢圈` 的别名，训练时可用实体 `value` 存规范值、`text` 保留原文别名。
+
+v0.2.1 新增 `Strap`（肩带：固定/可拆卸/交叉/无肩带，`Product --HAS_STRAP--> Strap`）与 `Trim`（花边/边饰/表面处理：蕾丝/网纱/光面/无痕冰丝，`Product --HAS_TRIM--> Trim`）。两者是结构/材质风格标签，不占用 `Feature`（卖点）或 `Fabric`（面料成分），避免“固定肩带”被标成卖点、“光面”被标成面料。生产图谱 `node_types` 的 13 类核心节点、`edge_types` 的 12 条核心边不变，新增项均 `training_only=true`。
 
 ## 3. 字段表
 
