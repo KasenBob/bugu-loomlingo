@@ -1,0 +1,654 @@
+{
+  "labeler_hidden_create": [
+    403,
+    {
+      "detail": "只能为自己可标注的标注样衣创建语料"
+    }
+  ],
+  "labeler_hidden_get_annotation": [
+    403,
+    {
+      "detail": "只能查看自己标注的样本"
+    }
+  ],
+  "labeler_own_create": [
+    201,
+    {
+      "id": "882d616e-c3a7-4609-b4ba-59409d728fab",
+      "product_id": "fd7c6e28-2ab8-42ab-86e9-a91f60815c27",
+      "category": "bra",
+      "text": "",
+      "entities": [],
+      "relations": [],
+      "negative": false,
+      "note": null,
+      "review_note": null,
+      "status": "draft",
+      "labeler_id": "1ddca7a4-4a91-4c8f-9c23-9921a977055a",
+      "labeler_username": "qa_t102_labeler",
+      "labeler_display_name": "QA t102 labeler",
+      "reviewer_id": null,
+      "reviewer_username": null,
+      "reviewer_display_name": null,
+      "reviewed_at": null,
+      "split": "train",
+      "source": "real",
+      "style": null,
+      "annotation_id": null,
+      "teacher_model": null,
+      "created_at": "2026-12-18T09:32:10.826513Z",
+      "updated_at": "2026-12-18T09:32:10.826513Z",
+      "product_title": "t105标注测试-t102",
+      "product_sku": "PN-20261215-DD6B",
+      "product_image_url": "/media/fadec9ce89844d0384a8ebaf6f53f510.jpeg"
+    }
+  ],
+  "admin_hidden_create": [
+    201,
+    {
+      "id": "6b88ed5d-2824-472f-b5ec-e589a2dd93d1",
+      "product_id": "53a4ea38-bf2c-4f0a-ad49-e77d1f12a677",
+      "category": "bra",
+      "text": "",
+      "entities": [],
+      "relations": [],
+      "negative": false,
+      "note": null,
+      "review_note": null,
+      "status": "draft",
+      "labeler_id": "be559b30-9fd6-457d-ae90-713fb341f8b2",
+      "labeler_username": "ops_e2e",
+      "labeler_display_name": "运维E2E",
+      "reviewer_id": null,
+      "reviewer_username": null,
+      "reviewer_display_name": null,
+      "reviewed_at": null,
+      "split": "train",
+      "source": "real",
+      "style": null,
+      "annotation_id": null,
+      "teacher_model": null,
+      "created_at": "2026-12-18T09:32:10.840968Z",
+      "updated_at": "2026-12-18T09:32:10.840968Z",
+      "product_title": "IMG_4653",
+      "product_sku": "PN-20261218-5289",
+      "product_image_url": "/media/normalized/64c37feb8efd4aaa9d84b316123f643a.jpg"
+    }
+  ],
+  "reviewer_create": [
+    403,
+    {
+      "detail": "没有权限执行此操作"
+    }
+  ],
+  "workflow_product": [
+    201,
+    {
+      "id": "1c0596b0-2a39-4fbe-9026-9fdf9b81a0c1",
+      "sku": "PN-20261218-89DF",
+      "title": "t145临时-六步",
+      "image_url": null,
+      "original_image_url": null,
+      "status": "draft",
+      "attributes": {},
+      "garment_type": "bra",
+      "market_region": "GLOBAL",
+      "dataset_type": "workflow",
+      "brand": null,
+      "brand_authorized": null,
+      "brand_authorization_document": null,
+      "price": null,
+      "sale_price": null,
+      "shipping_fee": null,
+      "tax": null,
+      "currency": null,
+      "certifications": null,
+      "ocr_text": null,
+      "visual_analysis": null,
+      "contact_name": null,
+      "contact_phone": null,
+      "contact_email": null,
+      "contact_address": null,
+      "response_time": null,
+      "origin_country": null,
+      "imported_goods": null,
+      "price_history": null,
+      "market_reference_price": null,
+      "activity_record": null,
+      "owner_id": null,
+      "active_generation_id": null,
+      "created_at": "2026-12-18T09:32:10.854758Z"
+    }
+  ],
+  "workflow_create": [
+    422,
+    {
+      "detail": "语料来源必须是标注样衣，不是六步流程样衣"
+    }
+  ],
+  "unannotated_product": [
+    201,
+    {
+      "id": "01fcccab-0153-4478-b75a-ecbfcad42f0e",
+      "sku": "PN-20261218-C152",
+      "title": "t145临时-未标注",
+      "image_url": null,
+      "original_image_url": null,
+      "status": "draft",
+      "attributes": {},
+      "garment_type": "bra",
+      "market_region": "GLOBAL",
+      "dataset_type": "annotation",
+      "brand": null,
+      "brand_authorized": null,
+      "brand_authorization_document": null,
+      "price": null,
+      "sale_price": null,
+      "shipping_fee": null,
+      "tax": null,
+      "currency": null,
+      "certifications": null,
+      "ocr_text": null,
+      "visual_analysis": null,
+      "contact_name": null,
+      "contact_phone": null,
+      "contact_email": null,
+      "contact_address": null,
+      "response_time": null,
+      "origin_country": null,
+      "imported_goods": null,
+      "price_history": null,
+      "market_reference_price": null,
+      "activity_record": null,
+      "owner_id": null,
+      "active_generation_id": null,
+      "created_at": "2026-12-18T09:32:10.876730Z"
+    }
+  ],
+  "unannotated_labeler_create": [
+    201,
+    {
+      "id": "e23b793b-fe25-416c-b817-e74809926d24",
+      "product_id": "01fcccab-0153-4478-b75a-ecbfcad42f0e",
+      "category": "bra",
+      "text": "",
+      "entities": [],
+      "relations": [],
+      "negative": false,
+      "note": null,
+      "review_note": null,
+      "status": "draft",
+      "labeler_id": "1ddca7a4-4a91-4c8f-9c23-9921a977055a",
+      "labeler_username": "qa_t102_labeler",
+      "labeler_display_name": "QA t102 labeler",
+      "reviewer_id": null,
+      "reviewer_username": null,
+      "reviewer_display_name": null,
+      "reviewed_at": null,
+      "split": "train",
+      "source": "real",
+      "style": null,
+      "annotation_id": null,
+      "teacher_model": null,
+      "created_at": "2026-12-18T09:32:10.886462Z",
+      "updated_at": "2026-12-18T09:32:10.886462Z",
+      "product_title": "t145临时-未标注",
+      "product_sku": "PN-20261218-C152",
+      "product_image_url": null
+    }
+  ],
+  "teacher_generate": [
+    200,
+    {
+      "annotation_id": "deb446a3-066f-490f-ae91-953e2d5bb00f",
+      "created": [
+        {
+          "id": "03585c36-55e9-41c2-b30b-ca6e7c6e35a9",
+          "product_id": "815ff4c2-4cb0-42df-aee6-861dd4cc4ba3",
+          "category": "women_panty",
+          "text": "女裤高腰三角裤，棉/氨纶面料配蕾丝拼接，纯棉裆透气舒适，休闲高腰版型日常好穿。",
+          "entities": [
+            {
+              "id": "e1",
+              "type": "Product",
+              "text": "女裤",
+              "start": 0,
+              "end": 2
+            },
+            {
+              "id": "e2",
+              "type": "Fit",
+              "text": "高腰",
+              "start": 2,
+              "end": 4
+            },
+            {
+              "id": "e3",
+              "type": "Fit",
+              "text": "三角裤",
+              "start": 4,
+              "end": 7
+            },
+            {
+              "id": "e4",
+              "type": "Fabric",
+              "text": "棉/氨纶",
+              "start": 8,
+              "end": 12
+            },
+            {
+              "id": "e5",
+              "type": "Craft",
+              "text": "蕾丝拼接",
+              "start": 15,
+              "end": 19
+            },
+            {
+              "id": "e6",
+              "type": "Scenario",
+              "text": "休闲",
+              "start": 28,
+              "end": 30
+            },
+            {
+              "id": "e7",
+              "type": "Gusset",
+              "text": "纯棉裆",
+              "start": 20,
+              "end": 23
+            },
+            {
+              "id": "e8",
+              "type": "Feature",
+              "text": "透气",
+              "start": 23,
+              "end": 25
+            },
+            {
+              "id": "e9",
+              "type": "Feature",
+              "text": "舒适",
+              "start": 25,
+              "end": 27
+            }
+          ],
+          "relations": [
+            {
+              "head": "e1",
+              "relation": "HAS_FIT",
+              "tail": "e2"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FIT",
+              "tail": "e3"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FABRIC",
+              "tail": "e4"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_CRAFT",
+              "tail": "e5"
+            },
+            {
+              "head": "e1",
+              "relation": "SUITABLE_FOR",
+              "tail": "e6"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_GUSSET",
+              "tail": "e7"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FEATURE",
+              "tail": "e8"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FEATURE",
+              "tail": "e9"
+            }
+          ],
+          "negative": false,
+          "note": "教师模型依据标注 deb446a3-066f-490f-ae91-953e2d5bb00f 生成",
+          "review_note": null,
+          "status": "draft",
+          "labeler_id": "be559b30-9fd6-457d-ae90-713fb341f8b2",
+          "labeler_username": "ops_e2e",
+          "labeler_display_name": "运维E2E",
+          "reviewer_id": null,
+          "reviewer_username": null,
+          "reviewer_display_name": null,
+          "reviewed_at": null,
+          "split": "train",
+          "source": "teacher_synthetic",
+          "style": "listing_short",
+          "annotation_id": "deb446a3-066f-490f-ae91-953e2d5bb00f",
+          "teacher_model": "deepseek-v4.1-flash",
+          "created_at": "2026-12-18T09:32:10.896026Z",
+          "updated_at": "2026-12-18T09:32:10.896026Z",
+          "product_title": "t131 真实女裤 IMG_4734-0",
+          "product_sku": "PN-20261216-4E6E",
+          "product_image_url": "/media/normalized/c4dca410f0564473bf0873ed825bdc01.jpg"
+        },
+        {
+          "id": "03e63c59-325e-4e1a-9fa8-79f3a89b592b",
+          "product_id": "815ff4c2-4cb0-42df-aee6-861dd4cc4ba3",
+          "category": "women_panty",
+          "text": "这款女裤为高腰三角裤版型，腰线贴合身形，日常穿着不易下滑。面料采用棉/氨纶配比，兼顾柔软与弹性，搭配蕾丝拼接工艺，边缘细节更显轻盈。内裆为纯棉裆，亲肤贴合。整体风格偏休闲，适合居家、通勤等日常场景穿着。面料透气，久穿不闷，版型舒适，活动自如，是注重穿着感受的日常基础款。",
+          "entities": [
+            {
+              "id": "e1",
+              "type": "Product",
+              "text": "女裤",
+              "start": 2,
+              "end": 4
+            },
+            {
+              "id": "e2",
+              "type": "Fit",
+              "text": "高腰",
+              "start": 5,
+              "end": 7
+            },
+            {
+              "id": "e3",
+              "type": "Fit",
+              "text": "三角裤",
+              "start": 7,
+              "end": 10
+            },
+            {
+              "id": "e4",
+              "type": "Fabric",
+              "text": "棉/氨纶",
+              "start": 33,
+              "end": 37
+            },
+            {
+              "id": "e5",
+              "type": "Craft",
+              "text": "蕾丝拼接",
+              "start": 50,
+              "end": 54
+            },
+            {
+              "id": "e6",
+              "type": "Scenario",
+              "text": "休闲",
+              "start": 83,
+              "end": 85
+            },
+            {
+              "id": "e7",
+              "type": "Gusset",
+              "text": "纯棉裆",
+              "start": 69,
+              "end": 72
+            },
+            {
+              "id": "e8",
+              "type": "Feature",
+              "text": "透气",
+              "start": 103,
+              "end": 105
+            },
+            {
+              "id": "e9",
+              "type": "Feature",
+              "text": "舒适",
+              "start": 113,
+              "end": 115
+            }
+          ],
+          "relations": [
+            {
+              "head": "e1",
+              "relation": "HAS_FIT",
+              "tail": "e2"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FIT",
+              "tail": "e3"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FABRIC",
+              "tail": "e4"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_CRAFT",
+              "tail": "e5"
+            },
+            {
+              "head": "e1",
+              "relation": "SUITABLE_FOR",
+              "tail": "e6"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_GUSSET",
+              "tail": "e7"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FEATURE",
+              "tail": "e8"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FEATURE",
+              "tail": "e9"
+            }
+          ],
+          "negative": false,
+          "note": "教师模型依据标注 deb446a3-066f-490f-ae91-953e2d5bb00f 生成",
+          "review_note": null,
+          "status": "draft",
+          "labeler_id": "be559b30-9fd6-457d-ae90-713fb341f8b2",
+          "labeler_username": "ops_e2e",
+          "labeler_display_name": "运维E2E",
+          "reviewer_id": null,
+          "reviewer_username": null,
+          "reviewer_display_name": null,
+          "reviewed_at": null,
+          "split": "train",
+          "source": "teacher_synthetic",
+          "style": "detail_long",
+          "annotation_id": "deb446a3-066f-490f-ae91-953e2d5bb00f",
+          "teacher_model": "deepseek-v4.1-flash",
+          "created_at": "2026-12-18T09:32:10.896026Z",
+          "updated_at": "2026-12-18T09:32:10.896026Z",
+          "product_title": "t131 真实女裤 IMG_4734-0",
+          "product_sku": "PN-20261216-4E6E",
+          "product_image_url": "/media/normalized/c4dca410f0564473bf0873ed825bdc01.jpg"
+        },
+        {
+          "id": "0bf3878e-e869-409c-89fd-18bf87ff138f",
+          "product_id": "815ff4c2-4cb0-42df-aee6-861dd4cc4ba3",
+          "category": "women_panty",
+          "text": "买了几条女裤当日常换洗，高腰三角裤穿着不勒肚子，面料是棉/氨纶的，有点弹性。蕾丝拼接看着不土，休闲感刚好。内裆是纯棉裆，透气也舒适，夏天穿一下午也不闷。",
+          "entities": [
+            {
+              "id": "e1",
+              "type": "Product",
+              "text": "女裤",
+              "start": 4,
+              "end": 6
+            },
+            {
+              "id": "e2",
+              "type": "Fit",
+              "text": "高腰",
+              "start": 12,
+              "end": 14
+            },
+            {
+              "id": "e3",
+              "type": "Fit",
+              "text": "三角裤",
+              "start": 14,
+              "end": 17
+            },
+            {
+              "id": "e4",
+              "type": "Fabric",
+              "text": "棉/氨纶",
+              "start": 27,
+              "end": 31
+            },
+            {
+              "id": "e5",
+              "type": "Craft",
+              "text": "蕾丝拼接",
+              "start": 38,
+              "end": 42
+            },
+            {
+              "id": "e6",
+              "type": "Scenario",
+              "text": "休闲",
+              "start": 47,
+              "end": 49
+            },
+            {
+              "id": "e7",
+              "type": "Gusset",
+              "text": "纯棉裆",
+              "start": 56,
+              "end": 59
+            },
+            {
+              "id": "e8",
+              "type": "Feature",
+              "text": "透气",
+              "start": 60,
+              "end": 62
+            },
+            {
+              "id": "e9",
+              "type": "Feature",
+              "text": "舒适",
+              "start": 63,
+              "end": 65
+            }
+          ],
+          "relations": [
+            {
+              "head": "e1",
+              "relation": "HAS_FIT",
+              "tail": "e2"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FIT",
+              "tail": "e3"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FABRIC",
+              "tail": "e4"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_CRAFT",
+              "tail": "e5"
+            },
+            {
+              "head": "e1",
+              "relation": "SUITABLE_FOR",
+              "tail": "e6"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_GUSSET",
+              "tail": "e7"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FEATURE",
+              "tail": "e8"
+            },
+            {
+              "head": "e1",
+              "relation": "HAS_FEATURE",
+              "tail": "e9"
+            }
+          ],
+          "negative": false,
+          "note": "教师模型依据标注 deb446a3-066f-490f-ae91-953e2d5bb00f 生成",
+          "review_note": null,
+          "status": "draft",
+          "labeler_id": "be559b30-9fd6-457d-ae90-713fb341f8b2",
+          "labeler_username": "ops_e2e",
+          "labeler_display_name": "运维E2E",
+          "reviewer_id": null,
+          "reviewer_username": null,
+          "reviewer_display_name": null,
+          "reviewed_at": null,
+          "split": "train",
+          "source": "teacher_synthetic",
+          "style": "buyer_colloquial",
+          "annotation_id": "deb446a3-066f-490f-ae91-953e2d5bb00f",
+          "teacher_model": "deepseek-v4.1-flash",
+          "created_at": "2026-12-18T09:32:10.896026Z",
+          "updated_at": "2026-12-18T09:32:10.896026Z",
+          "product_title": "t131 真实女裤 IMG_4734-0",
+          "product_sku": "PN-20261216-4E6E",
+          "product_image_url": "/media/normalized/c4dca410f0564473bf0873ed825bdc01.jpg"
+        }
+      ],
+      "created_count": 3,
+      "warnings": [],
+      "failed": []
+    }
+  ],
+  "teacher_styles": [
+    "listing_short",
+    "detail_long",
+    "buyer_colloquial"
+  ],
+  "teacher_sources": [
+    "teacher_synthetic"
+  ],
+  "kg_count_before_cleanup": 17,
+  "cleanup": {
+    "samples": [
+      "882d616e-c3a7-4609-b4ba-59409d728fab",
+      "6b88ed5d-2824-472f-b5ec-e589a2dd93d1",
+      "e23b793b-fe25-416c-b817-e74809926d24",
+      "03585c36-55e9-41c2-b30b-ca6e7c6e35a9",
+      "03e63c59-325e-4e1a-9fa8-79f3a89b592b",
+      "0bf3878e-e869-409c-89fd-18bf87ff138f"
+    ],
+    "products": [
+      "1c0596b0-2a39-4fbe-9026-9fdf9b81a0c1",
+      "01fcccab-0153-4478-b75a-ecbfcad42f0e"
+    ],
+    "cleanup_note": "deleted 5 test KG samples via DB (no delete API); test products deleted 204"
+  },
+  "final": {
+    "queue": 12,
+    "kg": 11,
+    "workflow_products": 0
+  },
+  "ui_modal": {
+    "labeler_items": 10,
+    "labeler_has_53a4": false,
+    "admin_items": 12,
+    "admin_has_53a4": true,
+    "reviewer_create_button": false,
+    "screenshots": [
+      "t145-01-reviewer-no-create.png",
+      "t145-02-labeler-modal.png",
+      "t145-03-admin-modal.png"
+    ]
+  }
+}
