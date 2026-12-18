@@ -1,0 +1,85 @@
+{
+  "checked_at": "2026-12-18T16:41:56+08:00",
+  "release": "5578f7e / 2026-12-18 16:36 CST / t140",
+  "backup": "/opt/bugu/backups/deploy-5578f7e-20261218-1634",
+  "rollback_image": "bugu-prod-web:rollback-5578f7e-20261218-1634 (sha256:69dbdf203c59ac0853b5f178b7ad1713bdf025ddceb259a8da1fa169d5d069c4)",
+  "new_web_image": "sha256:8888efc879422ffe1a2d177fbebe60045dd9c0bbcdea3bff70c0c4cdbc5a28e6",
+  "release_archive_sha256": "bc4cdb74e439fa6e581cf1d89d06074872f271620e54138fbbc36c0b2f1ffb72",
+  "source_backup_sha256": "bfe4850f57dc5940b3784cd2358c3cd853b6c3df06f7679023ff7ed5c77c7afb",
+  "db_backup_sha256": "a262bebeb2f8e751c5210e7e0d87971fb49b17bf1628c21f0739f1463ee47506",
+  "api_checks": {
+    "/api/v1/health": {
+      "status": 200,
+      "body": "{\"status\":\"ok\",\"app\":\"布谷织译\",\"env\":\"production\",\"version\":\"0.1.0\",\"database\":\"ok\"}"
+    },
+    "/api/v1/readyz": {
+      "status": 200,
+      "body": "{\"status\":\"ready\",\"app\":\"布谷织译\",\"env\":\"production\",\"version\":\"0.1.0\",\"checks\":{\"database\":\"ok\",\"tables\":\"ok\",\"admin\":\"ok\",\"storage\":\"ok\"}}"
+    },
+    "/api/v1/products": {
+      "status": 200,
+      "len": 2
+    },
+    "/api/v1/annotations/stats": {
+      "status": 200,
+      "len": 73
+    },
+    "/api/v1/annotations/fields?garment_type=bra": {
+      "status": 200,
+      "len": 1265
+    }
+  },
+  "web_checks": {
+    "/": {
+      "status": 200,
+      "len": 8042
+    },
+    "/kg-data": {
+      "status": 200,
+      "len": 8416
+    },
+    "/label": {
+      "status": 200,
+      "len": 8412
+    },
+    "/eval": {
+      "status": 200,
+      "len": 8440
+    },
+    "/products": {
+      "status": 200,
+      "len": 8555
+    },
+    "/start": {
+      "status": 200,
+      "len": 8439
+    },
+    "/upload": {
+      "status": 200,
+      "len": 8439
+    }
+  },
+  "auth": {
+    "login_status": 200
+  },
+  "data_counts": {
+    "products": 0,
+    "generations": 0,
+    "product_images": 0,
+    "users": 5
+  },
+  "containers_before_and_after": {
+    "web": "recreated (new image)",
+    "api": "Up 30 hours (unchanged)",
+    "nginx": "Up 2 days (unchanged)",
+    "redis": "Up 2 days (unchanged)",
+    "db": "Up 2 days (unchanged)"
+  },
+  "client_nav": {
+    "flow": "/products -> click 语料 -> /kg-data; /kg-data -> /label; /label -> /eval; /eval -> /products; /products -> /start; /products -> /kg-data",
+    "result": "all 200, no error page, no \"页面已更新\" recovery trigger"
+  },
+  "login_ui": "logout -> login admin -> / 200",
+  "web_bundle_marker": "container chunk 0qa-f3kd_q4x6.js contains 页面已更新",
+  "limitation": "production has 0 products; six-step product flow not executable in production; t139 local + 291 backend tests cover. No API/DB changes."
+}
