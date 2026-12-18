@@ -6,14 +6,15 @@
  * 位置：面向标注员/复核员/管理员的独立训练语料入口，与样衣 8 属性“标注”页分开；
  * 导航由 site-header 按角色控制，普通用户看不到入口，直接访问会被送回 /my。
  *
- * 输入：后端 `GET /kg-text-samples?status=...` 返回的队列与 stats；商品列表用于
- *       卡片缩略图与“新建语料”时选择商品。
+ * 输入：后端 `GET /kg-text-samples?status=...` 返回的队列与 stats；
+ *       标注队列 `GET /annotations/queue?status=all` 里的标注样衣（dataset_type=annotation）
+ *       用于卡片缩略图与“新建语料”时选择来源样衣，不是六步流程商品。
  * 输出：统计卡、状态筛选、语料卡片；标注员/管理员可创建空白草稿并跳转详情页。
  *
- * 依赖：useAuth（仅做页面级守卫）、listKgTextSamples/createKgTextSample、listProducts、
- *       lib/kg-data 的状态/品类展示工具。
+ * 依赖：useAuth（仅做页面级守卫）、listKgTextSamples/createKgTextSample、
+ *       getAnnotationQueue、lib/kg-data 的状态/品类展示工具。
  *
- * 阅读顺序：角色守卫 effect -> 队列加载 effect -> 商品加载 effect -> 创建动作 -> 渲染。
+ * 阅读顺序：角色守卫 effect -> 队列加载 effect -> 标注样衣加载 effect -> 创建动作 -> 渲染。
  *
  * 坑 1：统计卡必须直接用后端 `stats`（已按角色可见范围计算）。复核员看不到草稿/驳回，
  *       响应里的 draft/rejected 会是 0；不要用前端自己从 items 重新推算，否则和队列口径不一致。
@@ -22,6 +23,9 @@
  * 坑 3：`pending` 对标注员/管理员意味着“草稿 + 已驳回（待处理）”，对复核员意味着
  *       “已提交待复核”。同一个 key，文案要按角色切换。
  * 坑 4：创建接口只收 product_id；创建成功后样本是空白草稿，需要跳详情页填写原文/实体/关系。
+ * 坑 5：语料来源必须是标注数据集样衣（/label 的标注任务），不能混入六步流程商品。
+ *       getAnnotationQueue 已按角色过滤（labeler 仅未标注+自己的；admin 全部），
+ *       这里再兜底过滤 dataset_type，避免后端/旧数据混入 workflow 商品。
  */
 
 import Link from "next/link";
@@ -33,8 +37,9 @@ import { useAuth } from "@/components/auth-provider";
 import {
   API_BASE,
   createKgTextSample,
+  getAnnotationQueue,
   listKgTextSamples,
-  listProducts,
+  type AnnotationQueueItem,
   type KgQueueStatus,
   type KgSampleListResponse,
   type KgStats,
@@ -111,8 +116,49 @@ function statusClass(status: string) {
   return "border-[#d9e2e0] bg-white text-[#5b6b6b]";
 }
 
+/**
+ * 标注队列里样衣的 8 属性标注状态（用于新建语料时判断来源是否已标注）。
+ * 注意：这里展示的是 /label 标注任务状态，不是语料样本的“草稿/已提交/已复核”状态。
+ */
+function annotationStatusMeta(item: AnnotationQueueItem) {
+  if (!item.annotation) {
+    return {
+      label: "未标注",
+      className: "border-[#efd3a3] bg-[#fdf1de] text-[#9a6512]",
+    };
+  }
+  if (item.annotation.status === "draft") {
+    return {
+      label: "草稿",
+      className: "border-[#d9e2e0] bg-[#f4f7f6] text-[#5b6b6b]",
+    };
+  }
+  if (item.annotation.status === "submitted") {
+    return {
+      label: "已提交",
+      className: "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]",
+    };
+  }
+  if (item.annotation.status === "reviewed") {
+    return {
+      label: "已复核",
+      className: "border-[#cfe0da] bg-[#e8f1ee] text-[#0f6b5c]",
+    };
+  }
+  if (item.annotation.status === "rejected") {
+    return {
+      label: "已驳回",
+      className: "border-[#f0c9c0] bg-[#fdf0ed] text-[#a4452e]",
+    };
+  }
+  return {
+    label: item.annotation.status || "未知状态",
+    className: "border-[#d9e2e0] bg-white text-[#5b6b6b]",
+  };
+}
+
 function categoryOf(sample: KgTextSample, product?: Product) {
-  // 后端 category 与商品 garment_type 同源；优先用商品实时品类，失败时回退样本字段。
+  // 后端 category 与标注样衣的 garment_type 同源；优先用样衣实时品类，失败时回退样本字段。
   return garmentLabel(product?.garment_type ?? sample.category);
 }
 
@@ -133,10 +179,11 @@ export default function KgDataPage() {
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [productsLoading, setProductsLoading] = useState(true);
-  const [productsError, setProductsError] = useState("");
-  const [productsReloadKey, setProductsReloadKey] = useState(0);
+  // 新建语料只能从 /label 的标注任务里选样衣；不再使用 listProducts 的六步流程商品。
+  const [sourceSamples, setSourceSamples] = useState<AnnotationQueueItem[]>([]);
+  const [sourceSamplesLoading, setSourceSamplesLoading] = useState(true);
+  const [sourceSamplesError, setSourceSamplesError] = useState("");
+  const [sourceSamplesReloadKey, setSourceSamplesReloadKey] = useState(0);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [productQuery, setProductQuery] = useState("");
@@ -174,36 +221,41 @@ export default function KgDataPage() {
     };
   }, [filter, user, loading, reloadKey]);
 
-  // 商品列表用于卡片缩略图和创建弹窗；失败不阻塞队列，只在需要缩略图/创建时提示。
+  // 标注样衣列表用于卡片缩略图和创建弹窗；失败不阻塞语料队列，只在需要缩略图/创建时提示。
+  // 角色可见范围由后端 getAnnotationQueue 保证：labeler 仅“未标注 + 自己的”，
+  // admin 全部，reviewer 仅已提交/已复核（且前端不显示新建按钮）。
   useEffect(() => {
     if (loading || !user || user.role === "user") return;
     let cancelled = false;
-    listProducts()
-      .then((nextProducts) => {
+    getAnnotationQueue("all")
+      .then((queue) => {
         if (cancelled) return;
-        setProducts(nextProducts);
-        setProductsError("");
+        // 防线：即使接口未来混入 workflow 商品，也不允许它出现在语料来源里。
+        setSourceSamples(queue.filter((item) => item.product.dataset_type === "annotation"));
+        setSourceSamplesError("");
       })
       .catch((err: unknown) => {
-        if (!cancelled) setProductsError(errorMessage(err, "商品列表加载失败"));
+        if (!cancelled) {
+          setSourceSamplesError(errorMessage(err, "标注样衣加载失败"));
+        }
       })
       .finally(() => {
-        if (!cancelled) setProductsLoading(false);
+        if (!cancelled) setSourceSamplesLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [loading, user, productsReloadKey]);
+  }, [loading, user, sourceSamplesReloadKey]);
 
-  const productMap = useMemo(
-    () => new Map(products.map((product) => [product.id, product])),
-    [products],
+  const sourceProductMap = useMemo(
+    () => new Map(sourceSamples.map((item) => [item.product.id, item.product])),
+    [sourceSamples],
   );
 
-  const filteredProducts = useMemo(() => {
+  const filteredSourceSamples = useMemo(() => {
     const query = productQuery.trim().toLowerCase();
-    if (!query) return products;
-    return products.filter((product) => {
+    if (!query) return sourceSamples;
+    return sourceSamples.filter(({ product }) => {
       const haystack = [
         product.title,
         product.sku,
@@ -214,7 +266,7 @@ export default function KgDataPage() {
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [products, productQuery]);
+  }, [sourceSamples, productQuery]);
 
   const displayedItems = useMemo(() => {
     return items.filter((item) => {
@@ -234,7 +286,7 @@ export default function KgDataPage() {
 
   async function handleCreate() {
     if (!selectedProductId) {
-      setCreateError("请先选择一条商品。");
+      setCreateError("请先选择一条标注样衣。");
       return;
     }
     setCreating(true);
@@ -321,8 +373,8 @@ export default function KgDataPage() {
               知识图谱训练语料
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b6b6b]">
-              给真实商品文案标注“实体 + 关系”，用于训练中文 BERT 抽取模型；与样衣 8 属性标注分开。
-              只有复核通过的样本才会被管理员导出，split（train/dev/test）由后端按商品固定分配。
+              给标注样衣的真实商品文案标注“实体 + 关系”，用于训练中文 BERT 抽取模型；与样衣 8 属性标注分开。
+              只有复核通过的样本才会被管理员导出，split（train/dev/test）由后端按样衣固定分配。
             </p>
           </div>
           {canEdit ? (
@@ -459,7 +511,7 @@ export default function KgDataPage() {
         ) : (
           <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {displayedItems.map((item) => {
-              const product = productMap.get(item.product_id);
+              const product = sourceProductMap.get(item.product_id);
               const title = product?.title ?? item.product_title ?? item.product_id;
               const sku = product?.sku ?? item.product_sku ?? item.id;
               const thumb = imageSrc(
@@ -477,7 +529,7 @@ export default function KgDataPage() {
                 >
                   <div className="flex items-start gap-3">
                     {thumb ? (
-                      // 商品缩略图来自后端静态文件，尺寸在列表内固定，避免用 Next Image 增加配置负担。
+                      // 标注样衣缩略图来自后端静态文件，尺寸在列表内固定，避免用 Next Image 增加配置负担。
                       <img
                         alt={product?.title || item.product_id}
                         className="h-16 w-16 shrink-0 rounded-xl border border-[#eef2f0] object-cover"
@@ -573,7 +625,8 @@ export default function KgDataPage() {
               <div>
                 <h2 className="text-base font-bold text-[#173b36]">新建训练语料</h2>
                 <p className="mt-1 text-xs leading-5 text-[#8a9a9a]">
-                  先选一条商品，创建空白草稿后会进入标注页；split 由后端按商品固定分配，创建后不可修改。
+                  先选一条来自“/label”标注任务的标注样衣（dataset_type=annotation），不是六步流程里的商品。
+                  创建空白草稿后会进入语料编辑页；split 由后端按样衣固定分配，创建后不可修改。
                 </p>
               </div>
               <button
@@ -587,8 +640,12 @@ export default function KgDataPage() {
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <p className="mb-3 rounded-lg border border-[#eef2f0] bg-[#f7f9f8] px-3 py-2 text-[11px] leading-5 text-[#5b6b6b]">
+                来源：标注数据集中的样衣（/label 的标注任务）。这里只展示标注样衣，不包含六步流程商品；
+                标注员只能看到自己可标注的样衣，管理员可以看到全部。
+              </p>
               <label className="block text-xs font-medium text-[#5b6b6b]">
-                搜索商品
+                搜索标注样衣
                 <input
                   className="mt-1 w-full rounded-lg border border-[#d9e2e0] px-3 py-2 text-sm outline-none focus:border-[#0f6b5c]"
                   onChange={(event) => setProductQuery(event.target.value)}
@@ -598,14 +655,14 @@ export default function KgDataPage() {
                 />
               </label>
 
-              {productsError ? (
+              {sourceSamplesError ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#f0c9c0] bg-[#fdf0ed] px-3 py-2 text-xs text-[#a4452e]">
-                  <span>商品加载失败：{productsError}</span>
+                  <span>标注样衣加载失败：{sourceSamplesError}</span>
                   <button
                     className="rounded-md border border-[#e2b1a5] bg-white px-2 py-1 text-xs"
                     onClick={() => {
-                      setProductsLoading(true);
-                      setProductsReloadKey((key) => key + 1);
+                      setSourceSamplesLoading(true);
+                      setSourceSamplesReloadKey((key) => key + 1);
                     }}
                     type="button"
                   >
@@ -614,17 +671,21 @@ export default function KgDataPage() {
                 </div>
               ) : null}
 
-              {productsLoading ? (
-                <p className="mt-6 text-center text-xs text-[#8a9a9a]">商品加载中…</p>
-              ) : filteredProducts.length === 0 ? (
+              {sourceSamplesLoading ? (
+                <p className="mt-6 text-center text-xs text-[#8a9a9a]">标注样衣加载中…</p>
+              ) : filteredSourceSamples.length === 0 ? (
                 <p className="mt-6 text-center text-xs text-[#8a9a9a]">
-                  {products.length === 0 ? "暂无可用于训练语料的商品" : "没有匹配的商品"}
+                  {sourceSamples.length === 0
+                    ? "暂无可用于训练语料的标注样衣（请先到 /label 上传标注样衣）"
+                    : "没有匹配的标注样衣"}
                 </p>
               ) : (
                 <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                  {filteredProducts.map((product) => {
+                  {filteredSourceSamples.map((item) => {
+                    const product = item.product;
                     const thumb = imageSrc(product.image_url);
                     const selected = selectedProductId === product.id;
+                    const annotationStatus = annotationStatusMeta(item);
                     return (
                       <button
                         aria-pressed={selected}
@@ -649,8 +710,15 @@ export default function KgDataPage() {
                           </span>
                         )}
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-medium text-[#173b36]">
-                            {product.title}
+                          <span className="flex items-center gap-1.5">
+                            <span className="block truncate text-xs font-medium text-[#173b36]">
+                              {product.title}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${annotationStatus.className}`}
+                            >
+                              {annotationStatus.label}
+                            </span>
                           </span>
                           <span className="mt-0.5 block truncate text-[10px] text-[#8a9a9a]">
                             {product.sku} · {garmentLabel(product.garment_type)}
@@ -683,7 +751,7 @@ export default function KgDataPage() {
                 onClick={() => void handleCreate()}
                 type="button"
               >
-                {creating ? "创建中…" : "创建并开始标注"}
+                {creating ? "创建中…" : "创建语料草稿"}
               </button>
             </div>
           </div>

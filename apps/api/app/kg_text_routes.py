@@ -134,16 +134,41 @@ def create_kg_text_sample(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "labeler")),
 ) -> KGTextSampleOut:
-    """从商品创建语料草稿；类别从商品品类快照，split 按 product_id 固定。
+    """从标注样衣创建语料草稿；类别从商品品类快照，split 按 product_id 固定。
 
-    权限：admin/labeler；labeler 若商品有 owner_id 只能用它自己的商品
-    （标注数据集 owner 为空，不受限制）。商品品类不是三种内衣品类时 422。
+    权限：admin 可创建任意标注样衣的语料；labeler 若商品有 owner_id 只能用
+    自己的商品；同时按 `GET /annotations/{product_id}` 的口径检查标注归属：
+    已有 annotation 且 labeler_id 非空、不等于当前用户时 403；尚未标注
+    （没有 annotation 行）或历史无 labeler_id 的样本仍可创建。
+    只有 dataset_type=annotation 的标注样衣可以进入语料库；六步流程样衣
+    dataset_type=workflow 返回 422。商品品类不是三种内衣品类时 422。
     """
     product = db.get(Product, payload.product_id)
     if product is None:
         raise HTTPException(status_code=404, detail="样衣不存在")
     if user.role == "labeler" and product.owner_id and product.owner_id != user.id:
         raise HTTPException(status_code=403, detail="没有权限为该样衣创建语料")
+    if product.dataset_type != "annotation":
+        raise HTTPException(
+            status_code=422,
+            detail="语料来源必须是标注样衣，不是六步流程样衣",
+        )
+    if user.role == "labeler":
+        annotation = (
+            db.query(Annotation).filter(Annotation.product_id == product.id).one_or_none()
+        )
+        # 与 GET /annotations/{product_id} 保持同一归属口径：有 labeler_id 且
+        # 不是自己时视为“他人样衣”；未标注行（annotation is None）仍允许，
+        # 这样 labeler 可以先建语料草稿，再进入标注流程。
+        if (
+            annotation is not None
+            and annotation.labeler_id is not None
+            and annotation.labeler_id != user.id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="只能为自己可标注的标注样衣创建语料",
+            )
     if product.garment_type not in ALLOWED_CATEGORIES:
         raise HTTPException(status_code=422, detail="该商品品类不适用于知识图谱语料")
     sample = KGTextSample(

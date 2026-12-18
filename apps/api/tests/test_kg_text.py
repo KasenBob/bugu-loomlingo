@@ -6,11 +6,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.db import SessionLocal
-from app.models import Product
+from app.models import Annotation, Product
 from app.services.kg_text import split_for_product
 
 
-def _product(garment_type: str = "bra", product_id: str | None = None) -> Product:
+def _product(
+    garment_type: str = "bra",
+    product_id: str | None = None,
+    *,
+    dataset_type: str = "annotation",
+    owner_id: str | None = None,
+) -> Product:
     with SessionLocal() as db:
         product = Product(
             id=product_id or str(uuid4()),
@@ -20,7 +26,8 @@ def _product(garment_type: str = "bra", product_id: str | None = None) -> Produc
             garment_type=garment_type,
             status="confirmed",
             attributes={},
-            dataset_type="workflow",
+            dataset_type=dataset_type,
+            owner_id=owner_id,
         )
         db.add(product)
         db.commit()
@@ -56,6 +63,142 @@ def _make_sample(client, headers: dict, product_id: str) -> dict:
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def _annotation(product_id: str, labeler_id: str | None) -> None:
+    """给标注样衣补一行 Annotation；labeler_id=None 模拟认证上线前的历史行。"""
+    with SessionLocal() as db:
+        db.add(
+            Annotation(
+                id=str(uuid4()),
+                product_id=product_id,
+                labeler_id=labeler_id,
+                labeler="测试标注员",
+                labels={},
+                status="draft",
+            )
+        )
+        db.commit()
+
+
+def test_create_sample_respects_annotation_labeler_ownership(client, auth, users):
+    """labeler 只能为队列中自己可标注的标注样衣建语料；admin/未标注/历史行例外。"""
+    # 1) 自己已标注的样衣：201
+    own = _product("bra")
+    _annotation(own.id, users["labeler"]["id"])
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": own.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 201, response.text
+
+    # 2) 他人已标注的样衣：labeler 403，detail 明确；标注人本人 201
+    others = _product("bra")
+    _annotation(others.id, users["labeler2"]["id"])
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": others.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "只能为自己可标注的标注样衣创建语料"
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": others.id},
+        headers=auth["labeler2"],
+    )
+    assert response.status_code == 201, response.text
+
+    # 3) admin 可为任意人的标注样衣创建（即使 labeler 队列隐藏）
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": others.id},
+        headers=auth["admin"],
+    )
+    assert response.status_code == 201, response.text
+
+    # 4) 尚未标注 annotation 的样衣：labeler 可创建
+    unannotated = _product("bra")
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": unannotated.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 201, response.text
+
+    # 5) 历史 annotation 行 labeler_id 为空：与 GET /annotations/{product_id}
+    #    一致，允许 labeler 首次认领/创建
+    legacy = _product("bra")
+    _annotation(legacy.id, None)
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": legacy.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 201, response.text
+
+    # 6) workflow 商品即使有他人的 annotation 仍先返回 422（不泄露归属）
+    workflow = _product("bra", dataset_type="workflow")
+    _annotation(workflow.id, users["labeler2"]["id"])
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": workflow.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "语料来源必须是标注样衣，不是六步流程样衣"
+
+    # 7) reviewer 仍由 require_roles 拒绝 403
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": unannotated.id},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 403
+
+
+def test_create_sample_only_accepts_annotation_products(client, auth, users):
+    """语料来源必须是标注样衣；六步 workflow 样衣 422，权限逻辑不变。"""
+    annotation_product = _product("bra")
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": annotation_product.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 201, response.text
+
+    workflow_product = _product("bra", dataset_type="workflow")
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": workflow_product.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "语料来源必须是标注样衣，不是六步流程样衣"
+    # admin 也不能绕过来源校验
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": workflow_product.id},
+        headers=auth["admin"],
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "语料来源必须是标注样衣，不是六步流程样衣"
+
+    # labeler 仍然只能给“自己的”标注样衣建语料
+    owned = _product("bra", owner_id=users["labeler2"]["id"])
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": owned.id},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 403
+    response = client.post(
+        "/api/v1/kg-text-samples",
+        json={"product_id": owned.id},
+        headers=auth["labeler2"],
+    )
+    assert response.status_code == 201
 
 
 def _submit_valid(client, headers: dict, product_id: str) -> dict:
