@@ -1,0 +1,238 @@
+{
+  "baseline": {
+    "stats": {
+      "total": 19,
+      "stats": {
+        "total": 19,
+        "draft": 7,
+        "submitted": 3,
+        "reviewed": 8,
+        "rejected": 1
+      }
+    },
+    "export": {
+      "tag": "baseline",
+      "counts": {
+        "train": 4,
+        "dev": 2,
+        "test": 2,
+        "total": 8
+      },
+      "ids": [
+        "2146ebe4-11db-4897-a356-1aab31ef060e",
+        "36c5c9cf-883e-4ce2-ba8c-6b64d8693cf3",
+        "4dc58bd7-f99f-4a1c-9dfd-52cf270214f3",
+        "7140e6e4-2a76-426a-aefe-c9b35c35c47c",
+        "7e998767-278e-421e-a76f-695811ff4412",
+        "a2d5cb82-9c20-415a-a4b4-8a69742f8fe3",
+        "eb802dab-84d9-4d05-ae82-874c3d3ecca2",
+        "f6c35710-55b2-456d-a4fc-f899591cdb46"
+      ],
+      "output_dir": "kg_text/export/20261219-013409-555945"
+    }
+  },
+  "labeler_delete_own_draft": {
+    "step": "delete own draft",
+    "expected": "204",
+    "status": 204,
+    "body": null,
+    "after_stats": {
+      "total": 18,
+      "stats": {
+        "total": 18,
+        "draft": 6,
+        "submitted": 3,
+        "reviewed": 8,
+        "rejected": 1
+      }
+    },
+    "export_after": {
+      "tag": "after_draft",
+      "counts": {
+        "train": 4,
+        "dev": 2,
+        "test": 2,
+        "total": 8
+      },
+      "ids": [
+        "2146ebe4-11db-4897-a356-1aab31ef060e",
+        "36c5c9cf-883e-4ce2-ba8c-6b64d8693cf3",
+        "4dc58bd7-f99f-4a1c-9dfd-52cf270214f3",
+        "7140e6e4-2a76-426a-aefe-c9b35c35c47c",
+        "7e998767-278e-421e-a76f-695811ff4412",
+        "a2d5cb82-9c20-415a-a4b4-8a69742f8fe3",
+        "eb802dab-84d9-4d05-ae82-874c3d3ecca2",
+        "f6c35710-55b2-456d-a4fc-f899591cdb46"
+      ],
+      "output_dir": "kg_text/export/20261219-013409-608058"
+    }
+  },
+  "labeler_delete_own_rejected": {
+    "step": "delete own rejected",
+    "expected": "204",
+    "status": 204,
+    "body": null,
+    "after_stats": {
+      "total": 17,
+      "stats": {
+        "total": 17,
+        "draft": 6,
+        "submitted": 3,
+        "reviewed": 8,
+        "rejected": 0
+      }
+    }
+  },
+  "labeler_delete_own_submitted": {
+    "step": "own submitted 403",
+    "expected": "403",
+    "status": 403,
+    "body": {
+      "detail": "只能删除草稿或被驳回的自己的语料"
+    }
+  },
+  "labeler_delete_own_reviewed": {
+    "step": "own reviewed 403",
+    "expected": "403",
+    "status": 403,
+    "body": {
+      "detail": "只能删除草稿或被驳回的自己的语料"
+    }
+  },
+  "labeler_delete_other_reviewed": {
+    "step": "other 403",
+    "expected": "403",
+    "status": 403,
+    "body": {
+      "detail": "没有权限访问该语料样本"
+    }
+  },
+  "teacher_ids": [
+    "981e7bc2-e360-4c6f-8ff0-c5fca905d686",
+    "652161ef-6085-49c0-96f0-ec1524602acc",
+    "7ff9cc91-9135-4044-927d-aed3763a5d95"
+  ],
+  "labeler_delete_teacher_owned_admin": {
+    "step": "teacher other 403",
+    "expected": "403",
+    "status": 403,
+    "body": {
+      "detail": "没有权限访问该语料样本"
+    }
+  },
+  "reviewer_delete_submitted": {
+    "step": "reviewer 403",
+    "expected": "403",
+    "status": 403,
+    "body": {
+      "detail": "没有权限执行此操作"
+    }
+  },
+  "user_delete_submitted": {
+    "step": "user 403",
+    "expected": "403",
+    "status": 403,
+    "body": {
+      "detail": "没有权限执行此操作"
+    }
+  },
+  "admin_delete_missing": {
+    "step": "missing 404",
+    "expected": "404",
+    "status": 404,
+    "body": {
+      "detail": "语料样本不存在"
+    }
+  },
+  "admin_delete_reviewed": {
+    "step": "admin delete reviewed",
+    "expected": "204",
+    "status": 204,
+    "body": null
+  },
+  "side_effects": {
+    "product_a": 200,
+    "annotation_a": 200,
+    "product_a_after": 200,
+    "annotation_a_after": 200,
+    "teacher_remaining": [
+      "7ff9cc91-9135-4044-927d-aed3763a5d95",
+      "981e7bc2-e360-4c6f-8ff0-c5fca905d686",
+      "652161ef-6085-49c0-96f0-ec1524602acc"
+    ],
+    "submitted_remaining": true,
+    "other_reviewed_remaining": true,
+    "stats_before": {
+      "total": 17,
+      "stats": {
+        "total": 17,
+        "draft": 6,
+        "submitted": 3,
+        "reviewed": 8,
+        "rejected": 0
+      }
+    },
+    "stats_after": {
+      "total": 16,
+      "stats": {
+        "total": 16,
+        "draft": 6,
+        "submitted": 3,
+        "reviewed": 7,
+        "rejected": 0
+      }
+    },
+    "export_ids_removed": [
+      "7e998767-278e-421e-a76f-695811ff4412"
+    ],
+    "export_before": {
+      "tag": "before_admin_reviewed_delete",
+      "counts": {
+        "train": 4,
+        "dev": 2,
+        "test": 2,
+        "total": 8
+      },
+      "ids": [
+        "2146ebe4-11db-4897-a356-1aab31ef060e",
+        "36c5c9cf-883e-4ce2-ba8c-6b64d8693cf3",
+        "4dc58bd7-f99f-4a1c-9dfd-52cf270214f3",
+        "7140e6e4-2a76-426a-aefe-c9b35c35c47c",
+        "7e998767-278e-421e-a76f-695811ff4412",
+        "a2d5cb82-9c20-415a-a4b4-8a69742f8fe3",
+        "eb802dab-84d9-4d05-ae82-874c3d3ecca2",
+        "f6c35710-55b2-456d-a4fc-f899591cdb46"
+      ],
+      "output_dir": "kg_text/export/20261219-013409-727262"
+    },
+    "export_after": {
+      "tag": "after_admin_reviewed_delete",
+      "counts": {
+        "train": 3,
+        "dev": 2,
+        "test": 2,
+        "total": 7
+      },
+      "ids": [
+        "2146ebe4-11db-4897-a356-1aab31ef060e",
+        "36c5c9cf-883e-4ce2-ba8c-6b64d8693cf3",
+        "4dc58bd7-f99f-4a1c-9dfd-52cf270214f3",
+        "7140e6e4-2a76-426a-aefe-c9b35c35c47c",
+        "a2d5cb82-9c20-415a-a4b4-8a69742f8fe3",
+        "eb802dab-84d9-4d05-ae82-874c3d3ecca2",
+        "f6c35710-55b2-456d-a4fc-f899591cdb46"
+      ],
+      "output_dir": "kg_text/export/20261219-013409-771245"
+    }
+  },
+  "admin_delete_teacher_draft": {
+    "step": "admin delete teacher draft",
+    "expected": "204",
+    "status": 204,
+    "body": null,
+    "remaining_teacher": [
+      "981e7bc2-e360-4c6f-8ff0-c5fca905d686",
+      "652161ef-6085-49c0-96f0-ec1524602acc"
+    ]
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "before": {
+    "kg_stats": {
+      "total": 16,
+      "draft": 4,
+      "submitted": 5,
+      "reviewed": 7,
+      "rejected": 0
+    },
+    "annotation_stats": {
+      "total": 14,
+      "pending": 1,
+      "draft": 1,
+      "rejected": 0,
+      "submitted": 1,
+      "reviewed": 12
+    },
+    "user_count": 32
+  },
+  "after": {
+    "kg_stats": {
+      "total": 11,
+      "draft": 3,
+      "submitted": 2,
+      "reviewed": 6,
+      "rejected": 0
+    },
+    "annotation_stats": {
+      "total": 12,
+      "pending": 0,
+      "draft": 0,
+      "rejected": 0,
+      "submitted": 1,
+      "reviewed": 11
+    },
+    "users": [
+      "admin",
+      "labeler1",
+      "reviewer1",
+      "frontend_qa",
+      "ops_e2e",
+      "factory1797062298",
+      "factory1797062341",
+      "ui1797062502109",
+      "t22_user_162041",
+      "ops_t23_user",
+      "ops_t23_labeler",
+      "ops_t23_reviewer",
+      "t31panty",
+      "t31bra",
+      "audit_reviewer",
+      "audit_user1",
+      "t68_reviewer",
+      "t68_labeler",
+      "t104_labeler",
+      "t104_reviewer",
+      "qa_t102_labeler",
+      "t102_labeler",
+      "qa_t102_reviewer",
+      "t102_reviewer",
+      "t131_labeler",
+      "t131_reviewer",
+      "t131_user",
+      "t131_admin"
+    ],
+    "products": 0
+  }
+}
