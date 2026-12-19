@@ -1969,3 +1969,83 @@ export function exportKgSamples() {
     method: "POST",
   });
 }
+
+function safeDownloadFilename(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  // 只取文件名本体，避免服务端错误地返回 ../ 或绝对路径时写出到意外位置。
+  const base = raw.trim().split(/[\\/]/).pop()?.trim() ?? "";
+  if (!base || base === "." || base === "..") return null;
+  return base;
+}
+
+function filenameFromContentDisposition(header: string | null): string | null {
+  if (!header) return null;
+  // 优先 RFC 5987 的 filename*=UTF-8''...，其次普通 filename="..." / filename=...
+  const encoded = header.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)/i);
+  if (encoded) {
+    try {
+      const decoded = safeDownloadFilename(decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, "")));
+      if (decoded) return decoded;
+    } catch {
+      // 非法百分号编码时退回普通 filename。
+    }
+  }
+  const quoted = header.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quoted) return safeDownloadFilename(quoted[1]);
+  const bare = header.match(/filename\s*=\s*([^;\s]+)/i);
+  return bare ? safeDownloadFilename(bare[1]) : null;
+}
+
+function fallbackKgExportFilename() {
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+  return `kg-export-${stamp}.zip`;
+}
+
+/**
+ * 管理员下载已复核语料训练包（ZIP）。
+ *
+ * 与 exportKgSamples 的区别：这里返回二进制 Blob，不走 request<T>（它会把响应读成文本）。
+ * 错误分支必须自己解析 detail 并广播 401；成功时优先用 Content-Disposition 的文件名，
+ * 跨域未暴露该响应头时退回 kg-export-YYYYMMDD.zip，空文件不能触发下载。
+ */
+export async function downloadKgExport(): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const response = await fetch(`${API_BASE}/api/v1/kg-text-samples/export/download`, {
+    method: "POST",
+    headers,
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    notifyAuthRequired(response.status);
+    const fallback =
+      response.status === 403
+        ? "没有权限下载训练包（仅管理员）"
+        : response.status === 422
+          ? "暂无可导出的已复核语料"
+          : response.status >= 500
+            ? "导出训练包失败，请稍后重试"
+            : `导出训练包失败（HTTP ${response.status}）`;
+    const raw = await response.text().catch(() => "");
+    let detail: unknown = null;
+    try {
+      detail = raw ? (JSON.parse(raw) as { detail?: unknown }).detail : null;
+    } catch {
+      detail = null;
+    }
+    throw new ApiError(detailMessage(detail, fallback), response.status);
+  }
+
+  const blob = await response.blob();
+  if (blob.size === 0) {
+    throw new ApiError("导出训练包为空，未下载，请稍后重试", 500);
+  }
+  const filename =
+    filenameFromContentDisposition(response.headers.get("Content-Disposition")) ??
+    fallbackKgExportFilename();
+  return { blob, filename };
+}

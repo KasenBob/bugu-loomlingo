@@ -39,6 +39,7 @@ import {
   API_BASE,
   createKgTextSample,
   deleteKgTextSample,
+  downloadKgExport,
   getAnnotationQueue,
   listKgTextSamples,
   type AnnotationQueueItem,
@@ -197,6 +198,9 @@ export default function KgDataPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const [exportNotice, setExportNotice] = useState("");
 
   // 普通用户没有语料权限，送回“我的记录”。用 replace，避免返回键再次触发重定向。
   useEffect(() => {
@@ -343,6 +347,31 @@ export default function KgDataPage() {
     }
   }
 
+  async function handleExport() {
+    if (exporting) return;
+    setExporting(true);
+    setExportError("");
+    setExportNotice("");
+    try {
+      const { blob, filename } = await downloadKgExport();
+      // 先创建 object URL 再触发隐藏 <a> 下载；延迟 revoke，避免 Safari 在下载开始前失效。
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setExportNotice("已下载训练包");
+    } catch (err) {
+      // 422/403/500 与空响应都在 API 层转成中文错误；失败时不触发下载。
+      setExportError(errorMessage(err, "导出训练包失败，请稍后重试"));
+    } finally {
+      setExporting(false);
+    }
+  }
+
   if (loading) {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">
@@ -418,16 +447,59 @@ export default function KgDataPage() {
               只有复核通过的样本才会被管理员导出，split（train/dev/test）由后端按样衣固定分配。
             </p>
           </div>
-          {canEdit ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {isAdmin ? (
+              <button
+                className="inline-flex items-center justify-center rounded-lg border border-[#b8d5cc] bg-white px-4 py-2 text-sm font-medium text-[#0f6b5c] hover:bg-[#eaf4f0] disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={exporting}
+                onClick={handleExport}
+                type="button"
+              >
+                {exporting ? "正在打包…" : "导出训练包"}
+              </button>
+            ) : null}
+            {canEdit ? (
+              <button
+                className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+                onClick={openCreate}
+                type="button"
+              >
+                + 新建语料
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {exportError ? (
+          <div
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c9c0] bg-[#fdf0ed] px-4 py-3 text-sm text-[#a4452e]"
+            role="alert"
+          >
+            <span>{exportError}</span>
             <button
-              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-              onClick={openCreate}
+              aria-label="关闭导出错误"
+              className="rounded px-1 text-base leading-none text-[#a4452e] hover:bg-[#fbe4de]"
+              onClick={() => setExportError("")}
               type="button"
             >
-              + 新建语料
+              ×
             </button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
+
+        {exportNotice ? (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cfe0da] bg-[#eaf4f0] px-4 py-3 text-sm text-[#0f6b5c]">
+            <span>{exportNotice}</span>
+            <button
+              aria-label="关闭导出提示"
+              className="rounded px-1 text-base leading-none text-[#0f6b5c] hover:bg-[#d7ebe4]"
+              onClick={() => setExportNotice("")}
+              type="button"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
 
         {error ? (
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c9c0] bg-[#fdf0ed] px-4 py-3 text-sm text-[#a4452e]">

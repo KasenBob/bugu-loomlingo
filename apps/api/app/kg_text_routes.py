@@ -14,8 +14,10 @@ reviewer：仅 submitted/reviewed 的查看与复核（不能自审），无删�
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -54,6 +56,7 @@ logger = logging.getLogger(__name__)
 # - admin 全部；labeler 只看自己创建的；reviewer 只看 submitted/reviewed。
 # 复核员不能看到草稿/驳回，避免未完成标注提前进入评审视野。
 _REVIEWER_VISIBLE = ("submitted", "reviewed")
+_SPLIT_RULE = "sha256(product_id) modulo 10: 0-6 train / 7-8 dev / 9 test"
 
 
 def _can_view(sample: KGTextSample, user: User) -> bool:
@@ -369,6 +372,92 @@ def generate_corpus_from_annotation(
     )
 
 
+def _reviewed_samples(db: Session) -> list[KGTextSample]:
+    """只取 reviewed 语料，按 split/product/id 稳定排序，供 JSON 与 ZIP 导出共用。"""
+    return (
+        db.query(KGTextSample)
+        .filter(KGTextSample.status == "reviewed")
+        .order_by(KGTextSample.split, KGTextSample.product_id, KGTextSample.id)
+        .all()
+    )
+
+
+def _group_by_split(
+    samples: list[KGTextSample],
+) -> dict[str, list[KGTextSample]]:
+    """把 reviewed 样本按固定 split 分组；JSONL 与 manifest 统计共用同一份分组。"""
+    grouped: dict[str, list[KGTextSample]] = {split: [] for split in SPLITS}
+    for sample in samples:
+        grouped.setdefault(sample.split, []).append(sample)
+    return grouped
+
+
+def _jsonl_text(db: Session, samples: list[KGTextSample]) -> str:
+    """一条 reviewed 语料一行 JSON；序列化字段与列表接口的 _out 保持一致。"""
+    return "".join(
+        json.dumps(_out(sample, db).model_dump(mode="json"), ensure_ascii=False) + "\n"
+        for sample in samples
+    )
+
+
+def _manifest_payload(
+    now: datetime,
+    grouped: dict[str, list[KGTextSample]],
+    files: dict[str, str],
+) -> dict:
+    """生成导出 manifest；files 由调用方决定绝对路径（落盘版）或 zip 相对路径。"""
+    counts = {split: len(grouped[split]) for split in SPLITS}
+    total = sum(counts.values())
+    counts["total"] = total
+    return {
+        "exported_at": now.isoformat(),
+        "counts": counts,
+        "total": total,
+        "training_total": counts["train"] + counts["dev"],
+        "test_frozen": True,
+        "split_rule": _SPLIT_RULE,
+        "files": files,
+    }
+
+
+@router.post("/kg-text-samples/export/download")
+def download_kg_text_samples(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin")),
+) -> Response:
+    """管理员下载训练包 ZIP；只在内存中打包，不写生产临时目录。
+
+    复用 reviewed 过滤与固定 split：train.jsonl、dev.jsonl、frozen/test.jsonl
+    和 manifest.json 四个文件。manifest 的 files 是 zip 内相对路径，避免把
+    服务器 storage 绝对路径带进下载包。没有任何 reviewed 语料时 422。
+    """
+    samples = _reviewed_samples(db)
+    if not samples:
+        raise HTTPException(status_code=422, detail="暂无可导出的已复核语料")
+    grouped = _group_by_split(samples)
+    now = datetime.now(UTC)
+    files = {
+        "train": "train.jsonl",
+        "dev": "dev.jsonl",
+        "test": "frozen/test.jsonl",
+    }
+    manifest = _manifest_payload(now, grouped, files)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for split, relative_path in files.items():
+            archive.writestr(relative_path, _jsonl_text(db, grouped[split]).encode("utf-8"))
+        archive.writestr(
+            "manifest.json",
+            json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
+    filename = f"kg-export-{now.strftime('%Y%m%d-%H%M%S')}.zip"
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/kg-text-samples/export")
 def export_kg_text_samples(
     db: Session = Depends(get_db),
@@ -382,16 +471,7 @@ def export_kg_text_samples(
       - manifest.json 记录条数、文件、test_frozen 和导出时间。
     返回 output_dir（相对 storage）、path（绝对）、files（绝对路径）、counts。
     """
-    visibility = db.query(KGTextSample).filter(KGTextSample.status == "reviewed")
-    samples = (
-        visibility.order_by(
-            KGTextSample.split, KGTextSample.product_id, KGTextSample.id
-        ).all()
-    )
-    grouped: dict[str, list[KGTextSample]] = {split: [] for split in SPLITS}
-    for sample in samples:
-        grouped.setdefault(sample.split, []).append(sample)
-
+    grouped = _group_by_split(_reviewed_samples(db))
     now = datetime.now(UTC)
     storage = Path(get_settings().storage_dir)
     relative_dir = Path("kg_text") / "export" / now.strftime("%Y%m%d-%H%M%S-%f")
@@ -406,22 +486,12 @@ def export_kg_text_samples(
     }
     for split, path in paths.items():
         with path.open("w", encoding="utf-8") as handle:
-            for sample in grouped[split]:
-                payload = _out(sample, db).model_dump(mode="json")
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-
-    counts = {split: len(grouped[split]) for split in SPLITS}
-    total = sum(counts.values())
-    counts["total"] = total
-    manifest = {
-        "exported_at": now.isoformat(),
-        "counts": counts,
-        "total": total,
-        "training_total": counts["train"] + counts["dev"],
-        "test_frozen": True,
-        "split_rule": "sha256(product_id) modulo 10: 0-6 train / 7-8 dev / 9 test",
-        "files": {split: str(path) for split, path in paths.items()},
-    }
+            handle.write(_jsonl_text(db, grouped[split]))
+    manifest = _manifest_payload(
+        now,
+        grouped,
+        {split: str(path) for split, path in paths.items()},
+    )
     (export_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )

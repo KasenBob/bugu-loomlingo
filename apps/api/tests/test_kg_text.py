@@ -1,8 +1,10 @@
 """t128：知识图谱真实语料接口（草稿→提交→复核→导出）的集成测试。"""
 from __future__ import annotations
 
+import io
 import json
 import logging
+import zipfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -502,6 +504,105 @@ def test_export_only_reviewed_and_test_excluded_from_training(client, auth):
     assert second["split"] == train_sample["split"]
     # 导出后 test 仍只在冻结目录，不回流 train/dev
     assert not any(item["split"] == "test" for item in train_lines + dev_lines)
+
+
+def _product_for_split(prefix: str, split: str, garment_type: str) -> Product:
+    for index in range(1000):
+        candidate = f"{prefix}-{index}"
+        if split_for_product(candidate) == split:
+            return _product(garment_type, candidate)
+    raise AssertionError(f"找不到 split={split} 的测试 product_id")
+
+
+def test_export_download_zip_admin_only_and_manifest(client, auth):
+    """训练包下载：空库 422、角色限制、内存 ZIP、reviewed+split 过滤、相对路径。"""
+    # 空库
+    response = client.post(
+        "/api/v1/kg-text-samples/export/download", headers=auth["admin"]
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "暂无可导出的已复核语料"
+    # 仅 admin
+    for role in ("labeler", "reviewer"):
+        response = client.post(
+            "/api/v1/kg-text-samples/export/download", headers=auth[role]
+        )
+        assert response.status_code == 403
+
+    train_product = _product_for_split("kg-dl-train", "train", "bra")
+    dev_product = _product_for_split("kg-dl-dev", "dev", "women_panty")
+    test_product = _product_for_split("kg-dl-test", "test", "men_panty")
+
+    # 只有未复核草稿时也不能下载
+    draft = _make_sample(client, auth["labeler"], train_product.id)
+    response = client.post(
+        "/api/v1/kg-text-samples/export/download", headers=auth["admin"]
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "暂无可导出的已复核语料"
+
+    reviewed = {}
+    for split, product in (
+        ("train", train_product),
+        ("dev", dev_product),
+        ("test", test_product),
+    ):
+        sample = _submit_valid(client, auth["labeler"], product.id)
+        response = client.post(
+            f"/api/v1/kg-text-samples/{sample['id']}/review",
+            json={"decision": "approved"},
+            headers=auth["reviewer"],
+        )
+        assert response.status_code == 200
+        reviewed[split] = sample
+
+    response = client.post(
+        "/api/v1/kg-text-samples/export/download", headers=auth["admin"]
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/zip")
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="kg-export-')
+    assert disposition.endswith('.zip"')
+
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert sorted(archive.namelist()) == sorted(
+            ["train.jsonl", "dev.jsonl", "frozen/test.jsonl", "manifest.json"]
+        )
+
+        def ids(name: str) -> list[str]:
+            lines = archive.read(name).decode("utf-8").splitlines()
+            return [json.loads(line)["id"] for line in lines]
+
+        assert ids("train.jsonl") == [reviewed["train"]["id"]]
+        assert ids("dev.jsonl") == [reviewed["dev"]["id"]]
+        assert ids("frozen/test.jsonl") == [reviewed["test"]["id"]]
+        assert draft["id"] not in (
+            ids("train.jsonl") + ids("dev.jsonl") + ids("frozen/test.jsonl")
+        )
+        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        assert manifest["files"] == {
+            "train": "train.jsonl",
+            "dev": "dev.jsonl",
+            "test": "frozen/test.jsonl",
+        }
+        assert all(not path.startswith("/") for path in manifest["files"].values())
+        assert "storage" not in json.dumps(manifest["files"])
+        assert manifest["counts"] == {"train": 1, "dev": 1, "test": 1, "total": 3}
+        assert manifest["total"] == 3
+        assert manifest["training_total"] == 2
+        assert manifest["test_frozen"] is True
+        assert "sha256(product_id)" in manifest["split_rule"]
+        assert manifest["exported_at"]
+
+    # 原 JSON 落盘导出仍然可用，不因下载接口改变
+    response = client.post("/api/v1/kg-text-samples/export", headers=auth["admin"])
+    assert response.status_code == 200
+    body = response.json()
+    assert body["counts"]["train"] == 1
+    assert body["counts"]["dev"] == 1
+    assert body["counts"]["test"] == 1
+    assert body["total"] == 3
 
 
 def test_delete_kg_sample_rbac_and_no_side_effects(client, auth, users, caplog):
