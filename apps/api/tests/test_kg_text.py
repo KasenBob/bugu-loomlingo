@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from uuid import uuid4
 
 from app.db import SessionLocal
-from app.models import Annotation, Product
+from app.models import Annotation, Product, ProductImage
 from app.services.kg_text import split_for_product
 
 
@@ -501,3 +502,138 @@ def test_export_only_reviewed_and_test_excluded_from_training(client, auth):
     assert second["split"] == train_sample["split"]
     # 导出后 test 仍只在冻结目录，不回流 train/dev
     assert not any(item["split"] == "test" for item in train_lines + dev_lines)
+
+
+def test_delete_kg_sample_rbac_and_no_side_effects(client, auth, users, caplog):
+    """删除权限矩阵：admin 任意；labeler 仅自己 draft/rejected；reviewer 403。"""
+    product = _product("bra")
+    _annotation(product.id, users["labeler"]["id"])
+    image_id = str(uuid4())
+    with SessionLocal() as db:
+        db.add(
+            ProductImage(
+                id=image_id,
+                product_id=product.id,
+                image_url="/media/test.jpg",
+                filename="test.jpg",
+                kind="upload",
+                source="upload",
+            )
+        )
+        db.commit()
+
+    # 同一商品并存两条语料 + annotation + 图片：删一条不能级联删其他对象。
+    draft = _make_sample(client, auth["labeler"], product.id)
+    sibling = _make_sample(client, auth["admin"], product.id)
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{draft['id']}", headers=auth["labeler"]
+    )
+    assert response.status_code == 204
+    assert response.content == b""
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{draft['id']}", headers=auth["admin"]
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{sibling['id']}", headers=auth["admin"]
+        ).status_code
+        == 200
+    )
+    assert client.get(f"/api/v1/products/{product.id}", headers=auth["admin"]).status_code == 200
+    assert (
+        client.get(f"/api/v1/products/{product.id}/workflow", headers=auth["admin"]).status_code
+        == 200
+    )
+    annotation_response = client.get(
+        f"/api/v1/annotations/{product.id}", headers=auth["admin"]
+    )
+    assert annotation_response.status_code == 200
+    assert annotation_response.json()["annotation"] is not None
+    images_response = client.get(
+        f"/api/v1/products/{product.id}/images", headers=auth["admin"]
+    )
+    assert images_response.status_code == 200
+    assert [item["id"] for item in images_response.json()] == [image_id]
+
+    # labeler 自己的 rejected 可删
+    rejected = _submit_valid(client, auth["labeler"], product.id)
+    response = client.post(
+        f"/api/v1/kg-text-samples/{rejected['id']}/review",
+        json={"decision": "rejected", "note": "需要重写"},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{rejected['id']}", headers=auth["labeler"]
+    )
+    assert response.status_code == 204
+
+    # labeler 自己的 submitted / reviewed 403，detail 精确
+    submitted = _submit_valid(client, auth["labeler"], product.id)
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{submitted['id']}", headers=auth["labeler"]
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "只能删除草稿或被驳回的自己的语料"
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{submitted['id']}", headers=auth["admin"]
+        ).status_code
+        == 200
+    )
+    response = client.post(
+        f"/api/v1/kg-text-samples/{submitted['id']}/review",
+        json={"decision": "approved", "note": "通过"},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "reviewed"
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{submitted['id']}", headers=auth["labeler"]
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "只能删除草稿或被驳回的自己的语料"
+
+    # admin 可删 reviewed（物理删除），并记录审计日志
+    caplog.set_level(logging.INFO)
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{submitted['id']}", headers=auth["admin"]
+    )
+    assert response.status_code == 204
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{submitted['id']}", headers=auth["admin"]
+        ).status_code
+        == 404
+    )
+    assert submitted["id"] in caplog.text
+    assert "reviewed" in caplog.text
+
+    # 他人草稿：labeler 403；admin 任意可删
+    other_product = _product("bra")
+    other = _make_sample(client, auth["labeler2"], other_product.id)
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{other['id']}", headers=auth["labeler"]
+    )
+    assert response.status_code == 403
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{other['id']}", headers=auth["admin"]
+    )
+    assert response.status_code == 204
+
+    # reviewer 无删除权限
+    reviewer_target = _make_sample(client, auth["labeler2"], other_product.id)
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{reviewer_target['id']}", headers=auth["reviewer"]
+    )
+    assert response.status_code == 403
+
+    # 不存在 404
+    response = client.delete(
+        f"/api/v1/kg-text-samples/{uuid4()}", headers=auth["admin"]
+    )
+    assert response.status_code == 404

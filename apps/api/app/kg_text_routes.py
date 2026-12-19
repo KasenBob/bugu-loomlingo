@@ -6,18 +6,21 @@
 - 只把 reviewed 样本导出为 JSONL：train/dev 进训练文件，test 单独冻结。
 
 【权限矩阵】
-admin：全部读写 + 导出；labeler：自己样本的创建/修改/提交；reviewer：仅
-submitted/reviewed 的查看与复核（不能自审）。与 routes.py 的标注接口分开，
-不改 Annotation 表，也不影响 150 条合成集。
+admin：全部读写 + 导出 + 删除任意状态语料（删除 reviewed 会记录审计日志）；
+labeler：自己样本的创建/修改/提交 + 只能删除自己的 draft/rejected；
+reviewer：仅 submitted/reviewed 的查看与复核（不能自审），无删除权限。
+删除是物理删除，只删 KGTextSample，不级联 Product/Annotation/图片或其他语料。
+与 routes.py 的标注接口分开，不改 Annotation 表，也不影响 150 条合成集。
 """
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.auth import require_roles
@@ -45,6 +48,7 @@ from app.services import kg_teacher
 from app.services.kg_teacher import TeacherCorpusError, TeacherInputError, build_facts
 
 router = APIRouter(prefix="/api/v1")
+logger = logging.getLogger(__name__)
 
 # 队列/详情的可见范围：
 # - admin 全部；labeler 只看自己创建的；reviewer 只看 submitted/reviewed。
@@ -532,3 +536,52 @@ def review_kg_text_sample(
     db.commit()
     db.refresh(sample)
     return _out(sample, db)
+
+
+@router.delete("/kg-text-samples/{sample_id}", status_code=204)
+def delete_kg_text_sample(
+    sample_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> Response:
+    """物理删除一条语料；成功 204，无响应体。
+
+    权限：
+    - admin：删除任意语料（含 submitted/reviewed）；删除 reviewed 等已进入
+      复核链路的样本时写审计日志（谁、样本、状态、来源、关联标注/商品）。
+    - labeler：只能删除自己的 draft/rejected；自己的 submitted/reviewed 返回
+      403“只能删除草稿或被驳回的自己的语料”；他人样本不可见/不可删（403）。
+    - reviewer：依赖 require_roles 直接 403。
+    - 不存在：404。
+
+    只删除 KGTextSample 本身；不触碰 Product、Annotation、商品图片，也不会
+    级联删除同一商品的其他语料或教师合成样本。物理删除不可恢复，因此不做
+    软删/回收站；审计信息通过服务日志留痕。
+    """
+    sample = _load_sample(sample_id, db, user)
+    if user.role != "admin":
+        # _load_sample 已保证 labeler 只能看到自己创建的样本；这里再校验一次
+        # 归属，避免未来可见性规则放宽后误删他人语料。
+        if sample.labeler_id != user.id:
+            raise HTTPException(status_code=403, detail="只能删除自己创建的语料")
+        if sample.status not in {"draft", "rejected"}:
+            raise HTTPException(
+                status_code=403,
+                detail="只能删除草稿或被驳回的自己的语料",
+            )
+    audit = {
+        "sample_id": sample.id,
+        "status": sample.status,
+        "source": sample.source,
+        "annotation_id": sample.annotation_id,
+        "product_id": sample.product_id,
+        "labeler_id": sample.labeler_id,
+        "deleted_by": user.id,
+        "deleted_role": user.role,
+    }
+    db.delete(sample)
+    db.commit()
+    # 只有 admin 能删除 reviewed/submitted；已进入复核链路的删除必须可追溯。
+    if audit["status"] in {"submitted", "reviewed"}:
+        logger.info("kg-text-sample deleted: %s", audit)
+    return Response(status_code=204)

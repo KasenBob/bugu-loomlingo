@@ -32,9 +32,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 
 import { SiteHeader } from "@/components/site-header";
 import { useAuth } from "@/components/auth-provider";
+import { KgDeleteDialog } from "@/components/kg-delete-dialog";
 import {
   API_BASE,
   ATTRIBUTE_LABELS,
+  deleteKgTextSample,
   getKgTextSample,
   getProduct,
   listProductImages,
@@ -67,7 +69,7 @@ import {
   type KgEntityType,
 } from "@/lib/kg-data";
 
-type BusyAction = "save" | "submit" | "approve" | "reject" | null;
+type BusyAction = "save" | "submit" | "approve" | "reject" | "delete" | null;
 
 const ENTITY_STYLES: Record<string, string> = {
   Product: "border-[#e7c07e] bg-[#fff5e4] text-[#7a5317]",
@@ -174,6 +176,8 @@ function KgDataDetailView() {
   const [notice, setNotice] = useState("");
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const busy = busyAction !== null;
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // 用样本回填表单；保存/提交/复核后都用后端返回值同步，避免界面状态与 DB 漂移。
   const syncFromSample = useCallback((next: KgTextSample) => {
@@ -257,6 +261,13 @@ function KgDataDetailView() {
     !!sample && !!user && canReview && sample.status === "submitted" && isOwnSample;
   const canReviewThis =
     !!sample && !!user && canReview && sample.status === "submitted" && !isOwnSample;
+  const canDeleteSample =
+    !!sample &&
+    !!user &&
+    (user.role === "admin" ||
+      (user.role === "labeler" &&
+        sample.labeler_id === user.id &&
+        editableStatus));
 
   const sortedEntities = useMemo(
     () => [...entities].sort((a, b) => a.start - b.start || a.end - b.end),
@@ -551,6 +562,23 @@ function KgDataDetailView() {
     }
   }
 
+  async function handleDelete() {
+    if (!sample || busy) return;
+    setBusyAction("delete");
+    setDeleteError("");
+    try {
+      await deleteKgTextSample(sample.id);
+      setDeleteOpen(false);
+      // 用 replace 返回队列：避免浏览器回退时重新打开已被删除的详情。
+      router.replace("/kg-data");
+    } catch (err) {
+      // 403/404 detail 为中文，保留在弹窗中让用户知道没有删成功。
+      setDeleteError(errorMessage(err, "删除训练语料失败"));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   if (authLoading || (loading && !sample)) {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">
@@ -699,6 +727,19 @@ function KgDataDetailView() {
               <span className="rounded-md border border-[#efd3a3] bg-[#fdf1de] px-2 py-1 text-[#9a6512]">
                 风格：{kgTeacherStyleLabel(sample.style)}
               </span>
+            ) : null}
+            {canDeleteSample ? (
+              <button
+                className="rounded-md border border-[#f0c9c0] bg-white px-2 py-1 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={busy}
+                onClick={() => {
+                  setDeleteError("");
+                  setDeleteOpen(true);
+                }}
+                type="button"
+              >
+                删除语料
+              </button>
             ) : null}
           </div>
         </div>
@@ -1260,6 +1301,19 @@ function KgDataDetailView() {
           </section>
         </div>
       </div>
+
+      <KgDeleteDialog
+        deleting={busyAction === "delete"}
+        error={deleteError}
+        onCancel={() => {
+          if (busyAction === "delete") return;
+          setDeleteOpen(false);
+          setDeleteError("");
+        }}
+        onConfirm={() => void handleDelete()}
+        open={deleteOpen}
+        targetLabel={text.trim() || sample.id}
+      />
     </main>
   );
 }

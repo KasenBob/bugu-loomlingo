@@ -34,9 +34,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
 import { useAuth } from "@/components/auth-provider";
+import { KgDeleteDialog } from "@/components/kg-delete-dialog";
 import {
   API_BASE,
   createKgTextSample,
+  deleteKgTextSample,
   getAnnotationQueue,
   listKgTextSamples,
   type AnnotationQueueItem,
@@ -191,6 +193,11 @@ export default function KgDataPage() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
+  const [deleteTarget, setDeleteTarget] = useState<KgTextSample | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleteNotice, setDeleteNotice] = useState("");
+
   // 普通用户没有语料权限，送回“我的记录”。用 replace，避免返回键再次触发重定向。
   useEffect(() => {
     if (!loading && user?.role === "user") {
@@ -302,6 +309,40 @@ export default function KgDataPage() {
     }
   }
 
+  function canDeleteSample(item: KgTextSample) {
+    if (!user) return false;
+    if (user.role === "admin") return true;
+    return (
+      user.role === "labeler" &&
+      item.labeler_id === user.id &&
+      (item.status === "draft" || item.status === "rejected")
+    );
+  }
+
+  function openDelete(item: KgTextSample) {
+    setDeleteError("");
+    setDeleteNotice("");
+    setDeleteTarget(item);
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deleteKgTextSample(deleteTarget.id);
+      setDeleteTarget(null);
+      setDeleteNotice("训练语料已删除，列表已刷新。");
+      setItemsLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      // 403/404 的 detail 由后端返回中文，直接展示在确认弹窗内，避免误以为删除成功。
+      setDeleteError(errorMessage(err, "删除训练语料失败"));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (loading) {
     return (
       <main className="min-h-screen bg-[#f2f5f6]">
@@ -400,6 +441,20 @@ export default function KgDataPage() {
               type="button"
             >
               重试
+            </button>
+          </div>
+        ) : null}
+
+        {deleteNotice ? (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cfe0da] bg-[#eaf4f0] px-4 py-3 text-sm text-[#0f6b5c]">
+            <span>{deleteNotice}</span>
+            <button
+              aria-label="关闭提示"
+              className="rounded px-1 text-base leading-none text-[#0f6b5c] hover:bg-[#d7ebe4]"
+              onClick={() => setDeleteNotice("")}
+              type="button"
+            >
+              ×
             </button>
           </div>
         ) : null}
@@ -521,12 +576,13 @@ export default function KgDataPage() {
                 item.labeler_display_name || item.labeler_username || "—";
               const reviewer =
                 item.reviewer_display_name || item.reviewer_username || "—";
+              const canDelete = canDeleteSample(item);
               return (
-                <Link
-                  className="group flex flex-col rounded-2xl border border-[#d9e2e0] bg-white p-4 transition hover:border-[#0f6b5c]/40 hover:shadow-sm"
-                  href={`/kg-data/${item.id}`}
-                  key={item.id}
-                >
+                <div className="relative" key={item.id}>
+                  <Link
+                    className="group flex h-full flex-col rounded-2xl border border-[#d9e2e0] bg-white p-4 transition hover:border-[#0f6b5c]/40 hover:shadow-sm"
+                    href={`/kg-data/${item.id}`}
+                  >
                   <div className="flex items-start gap-3">
                     {thumb ? (
                       // 标注样衣缩略图来自后端静态文件，尺寸在列表内固定，避免用 Next Image 增加配置负担。
@@ -540,7 +596,7 @@ export default function KgDataPage() {
                         无语图
                       </span>
                     )}
-                    <div className="min-w-0 flex-1">
+                    <div className={`min-w-0 flex-1 ${canDelete ? "pr-12" : ""}`}>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="rounded-md border border-[#d9e2e0] bg-[#f4f7f6] px-1.5 py-0.5 text-[10px] text-[#5b6b6b]">
                           {categoryOf(item, product)}
@@ -601,7 +657,18 @@ export default function KgDataPage() {
                         : "查看 →"}
                     </span>
                   </div>
-                </Link>
+                  </Link>
+                  {canDelete ? (
+                    <button
+                      className="absolute right-3 top-3 z-10 rounded-lg border border-[#f0c9c0] bg-white px-2 py-1 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={deleting}
+                      onClick={() => openDelete(item)}
+                      type="button"
+                    >
+                      删除
+                    </button>
+                  ) : null}
+                </div>
               );
             })}
           </div>
@@ -757,6 +824,26 @@ export default function KgDataPage() {
           </div>
         </div>
       ) : null}
+
+      <KgDeleteDialog
+        deleting={deleting}
+        error={deleteError}
+        onCancel={() => {
+          if (deleting) return;
+          setDeleteTarget(null);
+          setDeleteError("");
+        }}
+        onConfirm={() => void handleDelete()}
+        open={Boolean(deleteTarget)}
+        targetLabel={
+          deleteTarget
+            ? deleteTarget.text?.trim() ||
+              deleteTarget.product_title ||
+              deleteTarget.product_id ||
+              deleteTarget.id
+            : undefined
+        }
+      />
     </main>
   );
 }

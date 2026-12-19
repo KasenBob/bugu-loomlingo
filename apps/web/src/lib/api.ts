@@ -1915,6 +1915,18 @@ export function getKgTextSample(id: string) {
 }
 
 /**
+ * 删除单条训练语料（t147 后端）。
+ * 权限：admin 可删任意；labeler 只能删自己的 draft/rejected；reviewer 403。
+ * 后端成功返回 204（无响应体），request 会把空 body 解析为 null。
+ * 只删这一条 KGTextSample，不级联商品/标注/图片或其他语料。
+ */
+export function deleteKgTextSample(id: string) {
+  return request<null>(`/api/v1/kg-text-samples/${id}`, {
+    method: "DELETE",
+  });
+}
+
+/**
  * 保存草稿（PATCH 语义，只改传入字段）。
  * 注意：保存 rejected 样本会让后端回到 draft 并清空 reviewer/review_note/reviewed_at；
  * 页面在审核后被驳回的样本上点“保存草稿”时要提示这一点。
