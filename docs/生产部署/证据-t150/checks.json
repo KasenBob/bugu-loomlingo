@@ -1,0 +1,71 @@
+{
+  "release": "1738cac / 2026-12-19 10:47 CST / t150",
+  "commit": "1738cac",
+  "backup_dir": "/opt/bugu/backups/deploy-1738cac-20261219-1043/",
+  "health": {
+    "status": "ok",
+    "database": "ok",
+    "env": "production",
+    "version": "0.1.0"
+  },
+  "pages": {
+    "kg-data": 200,
+    "login": 200
+  },
+  "containers": {
+    "api": "Up",
+    "web": "Up",
+    "db": "Up healthy",
+    "redis": "Up healthy",
+    "nginx": "Up"
+  },
+  "final_counts": {
+    "users": [
+      "admin",
+      "labeler1",
+      "labeler2",
+      "reviewer1",
+      "reviewer2"
+    ],
+    "products": 0,
+    "kg_text_samples": 0,
+    "annotations": 0
+  },
+  "temp_cleanup": {
+    "products_deleted": 1,
+    "users_deleted": [
+      "t150_labeler",
+      "t150_reviewer"
+    ],
+    "kg_samples_deleted": 7,
+    "export_dirs_deleted": 3,
+    "media_deleted": [
+      "8324dfb911b24663b76bec578559503a.jpg",
+      "612b6be0f69a41ac85fdeac394bd868f.jpeg"
+    ]
+  },
+  "verification": {
+    "labeler_own_draft": 204,
+    "labeler_own_rejected": 204,
+    "labeler_own_submitted": 403,
+    "labeler_own_reviewed": 403,
+    "labeler_other": 403,
+    "reviewer_any": 403,
+    "nonexistent": 404,
+    "admin_reviewed": 204,
+    "admin_other": 204,
+    "teacher_generation": 200,
+    "export_before": {
+      "total": 1,
+      "counts": {
+        "test": 1
+      }
+    },
+    "export_after": {
+      "total": 0,
+      "counts": {
+        "test": 0
+      }
+    }
+  }
+}
