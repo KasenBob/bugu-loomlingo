@@ -1,0 +1,63 @@
+{
+  "checked_at": "2026-12-21T01:36:41.524181",
+  "paths": {
+    "/login": {
+      "status": 200,
+      "location": null,
+      "len": 8792
+    },
+    "/products": {
+      "status": 200,
+      "location": null,
+      "len": 8555
+    },
+    "/label": {
+      "status": 200,
+      "location": null,
+      "len": 8412
+    },
+    "/kg-data": {
+      "status": 200,
+      "location": null,
+      "len": 8416
+    },
+    "/eval": {
+      "status": 200,
+      "location": null,
+      "len": 8440
+    },
+    "/api/v1/health": {
+      "status": 200,
+      "location": null,
+      "len": 89
+    },
+    "/api/v1/readyz": {
+      "status": 200,
+      "location": null,
+      "len": 145
+    }
+  },
+  "products": 0,
+  "kg_stats": {
+    "total": 0,
+    "draft": 0,
+    "submitted": 0,
+    "reviewed": 0,
+    "rejected": 0
+  },
+  "annotations_stats": {
+    "total": 0,
+    "pending": 0,
+    "draft": 0,
+    "rejected": 0,
+    "submitted": 0,
+    "reviewed": 0
+  },
+  "users": [
+    "admin",
+    "labeler1",
+    "labeler2",
+    "reviewer1",
+    "reviewer2"
+  ]
+}

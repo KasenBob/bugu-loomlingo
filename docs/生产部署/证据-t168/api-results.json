@@ -1,0 +1,103 @@
+{
+  "high": {
+    "compliance_status": 200,
+    "score": 85,
+    "counts": {
+      "pass": 7,
+      "warn": 0,
+      "high": 1
+    },
+    "high_ids": [
+      "ORIGIN"
+    ],
+    "confirm_status": 409,
+    "confirm_detail": {
+      "detail": "当前文案存在合规高风险项，请先处理后再继续"
+    },
+    "export_status": 409,
+    "export_detail": "{\"detail\":\"请先确认对外文案后再导出\"}"
+  },
+  "warn": {
+    "compliance_status": 200,
+    "score": 94,
+    "counts": {
+      "pass": 7,
+      "warn": 1,
+      "high": 0
+    },
+    "warnings": [
+      {
+        "rule_id": "ORIGIN",
+        "category": "原产地/认证",
+        "level": "warn",
+        "message": "标题仅有 Puning（普宁），只到城市层级，未出现制造国或进口商信息。",
+        "suggestion": "补充国家层级产地表述，如 Made in China / ผลิตในจีน。",
+        "location": "description"
+      }
+    ],
+    "confirm_status": 200,
+    "export_status": 200,
+    "warning_header": "1",
+    "warning_header_present": true,
+    "manifest_score": 94,
+    "manifest_warnings": [
+      {
+        "level": "warn",
+        "message": "标题仅有 Puning（普宁），只到城市层级，未出现制造国或进口商信息。",
+        "rule_id": "ORIGIN",
+        "category": "原产地/认证",
+        "location": "description",
+        "suggestion": "补充国家层级产地表述，如 Made in China / ผลิตในจีน。"
+      }
+    ],
+    "bytes": 609175
+  },
+  "baseline": {
+    "compliance_status": 200,
+    "score": 100,
+    "counts": {
+      "pass": 8,
+      "warn": 0,
+      "high": 0
+    },
+    "confirm_status": 200,
+    "export_status": 200,
+    "bytes": 608848
+  },
+  "tiktok": {
+    "generation_id": "d429703d-f63c-4d1a-bfc7-0a6d4c268ccb",
+    "compliance_status": 200,
+    "score": 100,
+    "counts": {
+      "pass": 8,
+      "warn": 0,
+      "high": 0
+    },
+    "platform": "tiktok",
+    "platform_fallback": false,
+    "platform_checks": 17,
+    "platform_score": 49,
+    "platform_error": null,
+    "confirm_status": 200,
+    "export_status": 200,
+    "bytes": 636888
+  },
+  "shopee": {
+    "generation_id": "01a3d00e-40f5-480b-8a59-4a0923767626",
+    "compliance_status": 200,
+    "score": 100,
+    "counts": {
+      "pass": 8,
+      "warn": 0,
+      "high": 0
+    },
+    "platform": "shopee",
+    "platform_fallback": true,
+    "platform_checks": 0,
+    "platform_score": 100,
+    "platform_error": null,
+    "confirm_status": 200,
+    "export_status": 200,
+    "bytes": 628829
+  }
+}
