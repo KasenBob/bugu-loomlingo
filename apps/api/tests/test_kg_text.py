@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.db import SessionLocal
-from app.models import Annotation, Product, ProductImage
+from app.models import Annotation, KGTextSample, Product, ProductImage
 from app.services.kg_text import split_for_product
 
 
@@ -738,3 +738,150 @@ def test_delete_kg_sample_rbac_and_no_side_effects(client, auth, users, caplog):
         f"/api/v1/kg-text-samples/{uuid4()}", headers=auth["admin"]
     )
     assert response.status_code == 404
+
+
+def test_batch_delete_kg_samples_rbac_partial_and_admin(client, auth, caplog):
+    """批量删除语料：接口级角色、逐条权限明细、部分不存在、不级联。"""
+    product = _product("bra")
+    own = _make_sample(client, auth["labeler"], product.id)
+    other = _make_sample(client, auth["labeler2"], product.id)
+    submitted = _submit_valid(client, auth["labeler"], product.id)
+    rejected = _submit_valid(client, auth["labeler"], product.id)
+    response = client.post(
+        f"/api/v1/kg-text-samples/{rejected['id']}/review",
+        json={"decision": "rejected", "note": "需要重写"},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+    missing = str(uuid4())
+
+    # reviewer 接口级 403；labeler 批量空 ids 422。
+    response = client.post(
+        "/api/v1/kg-text-samples/batch-delete",
+        json={"ids": [own["id"]]},
+        headers=auth["reviewer"],
+    )
+    assert response.status_code == 403
+    assert (
+        client.post(
+            "/api/v1/kg-text-samples/batch-delete",
+            json={"ids": []},
+            headers=auth["labeler"],
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/kg-text-samples/batch-delete",
+            json={"ids": [str(uuid4()) for _ in range(101)]},
+            headers=auth["labeler"],
+        ).status_code
+        == 422
+    )
+
+    response = client.post(
+        "/api/v1/kg-text-samples/batch-delete",
+        json={
+            "ids": [
+                own["id"],
+                other["id"],
+                submitted["id"],
+                rejected["id"],
+                missing,
+                own["id"],
+            ]
+        },
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["deleted_ids"] == [own["id"], rejected["id"]]
+    assert body["not_found_ids"] == [missing]
+    assert body["failed"] == [
+        {"id": other["id"], "detail": "没有权限访问该语料样本"},
+        {
+            "id": submitted["id"],
+            "detail": "只能删除草稿或被驳回的自己的语料",
+        },
+    ]
+    assert (
+        client.get(f"/api/v1/kg-text-samples/{own['id']}", headers=auth["admin"]).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{rejected['id']}", headers=auth["admin"]
+        ).status_code
+        == 404
+    )
+    # 失败项仍在；其他表不受影响。
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{other['id']}", headers=auth["admin"]
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{submitted['id']}", headers=auth["admin"]
+        ).status_code
+        == 200
+    )
+    assert client.get(f"/api/v1/products/{product.id}", headers=auth["admin"]).status_code == 200
+
+    # admin 可批量删任意状态；部分不存在走 not_found；删除已提交样本写审计日志。
+    caplog.set_level(logging.INFO)
+    response = client.post(
+        "/api/v1/kg-text-samples/batch-delete",
+        json={"ids": [other["id"], submitted["id"], missing, other["id"]]},
+        headers=auth["admin"],
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "deleted_ids": [other["id"], submitted["id"]],
+        "not_found_ids": [missing],
+        "failed": [],
+    }
+    assert submitted["id"] in caplog.text
+    assert (
+        client.get(
+            f"/api/v1/kg-text-samples/{other['id']}", headers=auth["admin"]
+        ).status_code
+        == 404
+    )
+
+
+def test_kg_text_list_returns_over_200_with_limit_500(client, auth, users) -> None:
+    """t158：语料列表默认 200、上限 500；205 条旧语料用 limit=500 仍可全取。"""
+    product = _product("bra")
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                KGTextSample(
+                    id=str(uuid4()),
+                    product_id=product.id,
+                    category="bra",
+                    text=f"历史语料 {index}",
+                    entities=[],
+                    relations=[],
+                    status="draft",
+                    labeler_id=users["labeler"]["id"],
+                    split="train",
+                    source="real",
+                )
+                for index in range(205)
+            ]
+        )
+        db.commit()
+
+    response = client.get(
+        "/api/v1/kg-text-samples?limit=500", headers=auth["admin"]
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["items"]) == 205
+    assert body["total"] == 205 and body["stats"]["total"] == 205
+    default = client.get("/api/v1/kg-text-samples", headers=auth["admin"])
+    assert default.status_code == 200
+    assert len(default.json()["items"]) == 200

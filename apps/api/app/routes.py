@@ -119,6 +119,9 @@ from app.schemas import (
     AutoEvidenceOut,
     AutoEvidenceRequest,
     BatchGenerateRequest,
+    BatchDeleteFailure,
+    BatchDeleteOut,
+    BatchDeleteRequest,
     BatchGenerationError,
     BatchGenerationOut,
     ComplianceCheck,
@@ -1540,19 +1543,25 @@ def create_product(
 
 @router.get("/products", response_model=list[ProductOut])
 def list_products(
+    limit: int = 200,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_optional_user),
 ) -> list[Product]:
     """样衣列表：普通卖家只看自己的，管理员/标注员看全部。
 
-    固定 limit 50 是演示取舍：数据量小，避免引入游标分页的复杂度；
-    按 created_at 倒序，最近创建的排前面。
+    limit 默认 200、夹在 1..500：既避免一次拉全库，也让前端有足够数据做
+    客户端分页；返回仍是完整 list，不引入游标协议。按 created_at 倒序，
+    最近创建的排前面。
     """
     # 工作台只展示六步生图样衣；标注样本在 /label 独立维护。
     query = db.query(Product).filter(Product.dataset_type == "workflow")
     if user is not None and user.role == "user":
         query = query.filter(Product.owner_id == user.id)
-    return query.order_by(Product.created_at.desc()).limit(50).all()
+    return (
+        query.order_by(Product.created_at.desc())
+        .limit(max(1, min(limit, 500)))
+        .all()
+    )
 
 
 @router.get("/products/{product_id}", response_model=ProductOut)
@@ -1817,25 +1826,25 @@ def confirm_product_attributes(
     return product
 
 
-@router.delete("/products/{product_id}", status_code=204)
-def delete_product(
-    product_id: str,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("admin")),
-) -> Response:
-    """删除样衣及其文案/图片/标注（仅 admin）。
+def _delete_product_record(db: Session, product_id: str) -> list[Path] | None:
+    """删除一条样衣的数据库记录，返回待清理的媒体文件路径。
 
-    锁序：先对 product 行 FOR UPDATE，再动图片，和套图生成使用同一把锁，
-    避免“删除 vs 重新生成套图”互相死锁。
-    先收集文件路径，数据库删除 commit 成功后再删文件；
-    文件删失败只留下垃圾，不会出现“数据库还有记录但文件没了”的坏页面。
+    为什么单独抽出来：单条 DELETE 与批量删除必须共用同一套锁序/级联语义。
+    批量接口不允许在一个大事务里删 100 条（一条失败会回滚已成功的删除），
+    所以每个 id 调一次本函数并各自 commit；文件清理留给调用方在 commit 后做。
     """
     product = db.get(Product, product_id)
     if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+        return None
     # 先锁 product 行再动图片，和“生成套图”使用同一把锁、同一顺序，
     # 避免删除与重新生成套图互相死锁。
-    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    locked = db.execute(
+        select(Product.id).where(Product.id == product_id).with_for_update()
+    ).scalar_one_or_none()
+    if locked is None:
+        # 极窄并发窗口：读到 product 后它被另一请求删掉；按不存在处理。
+        db.rollback()
+        return None
 
     image_url = product.image_url
     targets = [
@@ -1852,7 +1861,11 @@ def delete_product(
     db.execute(delete(Annotation).where(Annotation.product_id == product_id))
     db.execute(delete(Product).where(Product.id == product_id))
     db.commit()
+    return targets
 
+
+def _remove_media_files(targets: list[Path]) -> None:
+    """数据库 commit 成功后清理媒体文件；删文件失败只留垃圾，不反向影响数据库。"""
     # 数据库删除提交成功后再删文件：以数据库为准，文件删失败最多留下垃圾。
     for target in targets:
         try:
@@ -1860,7 +1873,56 @@ def delete_product(
         except OSError:
             pass
 
+
+@router.delete("/products/{product_id}", status_code=204)
+def delete_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("admin")),
+) -> Response:
+    """删除样衣及其文案/图片/标注（仅 admin）。
+
+    锁序：先对 product 行 FOR UPDATE，再动图片，和套图生成使用同一把锁，
+    避免“删除 vs 重新生成套图”互相死锁。
+    先收集文件路径，数据库删除 commit 成功后再删文件；
+    文件删失败只留下垃圾，不会出现“数据库还有记录但文件没了”的坏页面。
+    """
+    targets = _delete_product_record(db, product_id)
+    if targets is None:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    _remove_media_files(targets)
     return Response(status_code=204)
+
+
+@router.post("/products/batch-delete", response_model=BatchDeleteOut)
+def batch_delete_products(
+    payload: BatchDeleteRequest,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("admin")),
+) -> BatchDeleteOut:
+    """批量删除样衣（仅 admin），逐条复用单条 DELETE 的锁序与级联。
+
+    每个 id 独立提交：单条异常只回滚该条并写入 `failed`，已删成功的 id 不
+    会被后续失败拖回滚。`not_found_ids` 是正常结果而不是错误；文件在每条
+    commit 后立即清理，清理失败按单条删除语义忽略。
+    """
+    result = BatchDeleteOut(deleted_ids=[], not_found_ids=[], failed=[])
+    for product_id in payload.ids:
+        try:
+            targets = _delete_product_record(db, product_id)
+        except Exception:  # noqa: BLE001 - 批量接口必须把单条异常转成明细，不能中断其余 id
+            db.rollback()
+            logger.exception("批量删除样衣失败: product_id=%s", product_id)
+            result.failed.append(
+                BatchDeleteFailure(id=product_id, detail="删除失败，请稍后重试")
+            )
+            continue
+        if targets is None:
+            result.not_found_ids.append(product_id)
+            continue
+        _remove_media_files(targets)
+        result.deleted_ids.append(product_id)
+    return result
 
 
 @router.post("/products/{product_id}/recognize", response_model=ProductOut)
@@ -2900,7 +2962,7 @@ def annotation_stats(
 @router.get("/annotations/queue", response_model=list[AnnotationQueueItem])
 def annotation_queue(
     status: str = "all",
-    limit: int = 100,
+    limit: int = 200,
     user: User = Depends(require_roles("admin", "labeler", "reviewer")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
@@ -2912,7 +2974,8 @@ def annotation_queue(
     - admin：看全部。
     status 过滤：非 reviewer 的 pending 映射为“无标注/草稿/驳回”（与 stats.pending 一致），
     rejected 返回被驳回待修改；reviewer 只有 submitted/reviewed，pending 映射 submitted。
-    limit 夹在 1..200，防止一次拉全库。
+    limit 默认 200、夹在 1..500：前端分页需要超过 200 条时仍能取到，
+    同时防止一次拉全库。
     """
     visibility = _annotation_scope_query(db, user)
     query = visibility.add_entity(Annotation)
@@ -2940,7 +3003,7 @@ def annotation_queue(
             query = query.filter(Annotation.status == status)
 
     rows = (
-        query.order_by(Product.created_at.desc()).limit(max(1, min(limit, 200))).all()
+        query.order_by(Product.created_at.desc()).limit(max(1, min(limit, 500))).all()
     )
 
     items: list[dict] = []

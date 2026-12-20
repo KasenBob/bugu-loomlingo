@@ -580,8 +580,9 @@ export function setActiveGeneration(
 /**
  * 列表接口：后端按当前用户权限过滤（普通用户只看自己的）。
  */
-export function listProducts() {
-  return request<Product[]>("/api/v1/products");
+export function listProducts(limit = 500) {
+  const safeLimit = Math.max(1, Math.min(limit, 500));
+  return request<Product[]>(`/api/v1/products?limit=${safeLimit}`);
 }
 
 /**
@@ -1482,9 +1483,10 @@ export function getAnnotationFields(garmentType: GarmentType = "bra") {
  * 队列按状态筛选；status 必须 encodeURIComponent，
  * 防止以后扩展出带特殊字符的状态值破坏 URL。
  */
-export function getAnnotationQueue(status = "all") {
+export function getAnnotationQueue(status = "all", limit = 500) {
+  const safeLimit = Math.max(1, Math.min(limit, 500));
   return request<AnnotationQueueItem[]>(
-    `/api/v1/annotations/queue?status=${encodeURIComponent(status)}`,
+    `/api/v1/annotations/queue?status=${encodeURIComponent(status)}&limit=${safeLimit}`,
   );
 }
 
@@ -1884,7 +1886,7 @@ export function listKgTextSamples(
 ) {
   const query = new URLSearchParams({
     status,
-    limit: String(Math.max(1, Math.min(options.limit ?? 100, 200))),
+    limit: String(Math.max(1, Math.min(options.limit ?? 500, 500))),
   });
   if (options.annotationId) query.set("annotation_id", options.annotationId);
   if (options.source) query.set("source", options.source);
@@ -2048,4 +2050,33 @@ export async function downloadKgExport(): Promise<{ blob: Blob; filename: string
     filenameFromContentDisposition(response.headers.get("Content-Disposition")) ??
     fallbackKgExportFilename();
   return { blob, filename };
+}
+
+/**
+ * 批量删除接口的响应（t155）。
+ *
+ * 三个数组互斥：deleted_ids 已删成功，not_found_ids 是不存在（正常结果而不是失败），
+ * failed 是逐条失败明细。接口整体仍返回 HTTP 200，所以页面必须逐项展示 failed，
+ * 不能因为 HTTP 成功就全部当成删除成功。
+ */
+export type BatchDeleteResult = {
+  deleted_ids: string[];
+  not_found_ids: string[];
+  failed: Array<{ id: string; detail: string }>;
+};
+
+/** 批量删除样衣（仅管理员；服务端逐条复用单条删除的权限与级联）。 */
+export function batchDeleteProducts(ids: string[]) {
+  return request<BatchDeleteResult>("/api/v1/products/batch-delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
+/** 批量删除训练语料（管理员任意；标注员仅自己的草稿/已驳回，权限由服务端逐条判定）。 */
+export function batchDeleteKgTextSamples(ids: string[]) {
+  return request<BatchDeleteResult>("/api/v1/kg-text-samples/batch-delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
 }

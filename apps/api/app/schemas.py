@@ -52,6 +52,46 @@ class UploadOut(BaseModel):
     height: int | None = None
 
 
+class BatchDeleteRequest(BaseModel):
+    """批量删除请求：ids 为 1–100 条；重复 id 只处理一次，保持首次出现顺序。
+
+    去重放在 schema 而不是路由里，是为了让两个批量接口（样衣、语料）共用同一
+    套 422 语义；但数据库清理仍按「单条事务」逐条提交，见路由实现。
+    """
+
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+    @field_validator("ids")
+    @classmethod
+    def dedupe_ids(cls, value: list[str]) -> list[str]:
+        """去空白并保序去重；空字符串直接 422，避免把它当成“不存在”静默返回。"""
+        seen: set[str] = set()
+        unique: list[str] = []
+        for raw in value:
+            identifier = raw.strip()
+            if not identifier:
+                raise ValueError("ids 不能包含空字符串")
+            if identifier not in seen:
+                seen.add(identifier)
+                unique.append(identifier)
+        return unique
+
+
+class BatchDeleteFailure(BaseModel):
+    """批量删除中的单条失败明细；接口仍返回 HTTP 200，由调用方按 id 展示。"""
+
+    id: str
+    detail: str
+
+
+class BatchDeleteOut(BaseModel):
+    """批量删除响应：成功、不存在、失败三组互斥，便于前端分别提示和勾选。"""
+
+    deleted_ids: list[str]
+    not_found_ids: list[str]
+    failed: list[BatchDeleteFailure]
+
+
 # ==================== 产品 / 图片 ====================
 class ProductCreate(BaseModel):
     """创建样衣的请求体。

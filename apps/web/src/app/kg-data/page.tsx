@@ -9,10 +9,11 @@
  * 输入：后端 `GET /kg-text-samples?status=...` 返回的队列与 stats；
  *       标注队列 `GET /annotations/queue?status=all` 里的标注样衣（dataset_type=annotation）
  *       用于卡片缩略图与“新建语料”时选择来源样衣，不是六步流程商品。
- * 输出：统计卡、状态筛选、语料卡片；标注员/管理员可创建空白草稿并跳转详情页。
+ * 输出：统计卡、状态筛选、可批量选择的语料列表；标注员/管理员可创建空白草稿并跳转详情页，
+ *       管理员可删除任意语料、标注员仅可删除自己的草稿/已驳回语料（t156 列表 + 批量删除）。
  *
- * 依赖：useAuth（仅做页面级守卫）、listKgTextSamples/createKgTextSample、
- *       getAnnotationQueue、lib/kg-data 的状态/品类展示工具。
+ * 依赖：useAuth（仅做页面级守卫）、listKgTextSamples/createKgTextSample/deleteKgTextSample/
+ *       batchDeleteKgTextSamples、getAnnotationQueue、lib/kg-data 的标签工具、BatchTable 系列组件。
  *
  * 阅读顺序：角色守卫 effect -> 队列加载 effect -> 标注样衣加载 effect -> 创建动作 -> 渲染。
  *
@@ -26,6 +27,9 @@
  * 坑 5：语料来源必须是标注数据集样衣（/label 的标注任务），不能混入六步流程商品。
  *       getAnnotationQueue 已按角色过滤（labeler 仅未标注+自己的；admin 全部），
  *       这里再兜底过滤 dataset_type，避免后端/旧数据混入 workflow 商品。
+ * 坑 6（t156）：批量删除时 labeler 只能选自己的 draft/rejected；reviewer 不显示复选框与删除按钮；
+ *       切换状态/来源/风格筛选时清空选择，避免删除被筛选隐藏的行。
+ *       服务端整体 200 仍可能带 failed，必须逐条展示失败明细，不能当成全部成功。
  */
 
 import Link from "next/link";
@@ -37,6 +41,7 @@ import { useAuth } from "@/components/auth-provider";
 import { KgDeleteDialog } from "@/components/kg-delete-dialog";
 import {
   API_BASE,
+  batchDeleteKgTextSamples,
   createKgTextSample,
   deleteKgTextSample,
   downloadKgExport,
@@ -49,8 +54,19 @@ import {
   type KgTextSample,
   type KgTeacherStyle,
   type Product,
+  type User,
 } from "@/lib/api";
 import { garmentLabel } from "@/lib/api";
+import {
+  BatchDeleteDialog,
+  BatchPagination,
+  BatchResultBanner,
+  BatchSelectionBar,
+  BatchTable,
+  type BatchColumn,
+  type BatchResultItem,
+  type PageSize,
+} from "@/components/batch-list";
 import {
   KG_TEACHER_STYLES,
   kgSourceLabel,
@@ -165,6 +181,34 @@ function categoryOf(sample: KgTextSample, product?: Product) {
   return garmentLabel(product?.garment_type ?? sample.category);
 }
 
+/** 单条/批量删除共用同一权限语义：管理员任意，标注员仅自己的草稿/已驳回。 */
+function canDeleteKgSample(item: KgTextSample, user: User | null) {
+  if (!user) return false;
+  if (user.role === "admin") return true;
+  return (
+    user.role === "labeler" &&
+    item.labeler_id === user.id &&
+    (item.status === "draft" || item.status === "rejected")
+  );
+}
+
+const KG_COLUMNS: BatchColumn[] = [
+  { key: "corpus", label: "语料 / 来源", className: "min-w-[200px]" },
+  { key: "sample", label: "标注样衣", className: "min-w-[185px]" },
+  { key: "category", label: "品类", className: "min-w-[58px]" },
+  { key: "status", label: "状态", className: "min-w-[68px]" },
+  { key: "split", label: "split", className: "min-w-[100px]" },
+  { key: "labeler", label: "标注员", className: "min-w-[88px]" },
+  { key: "style", label: "风格", className: "min-w-[78px]" },
+  { key: "actions", label: "操作", className: "min-w-[145px] text-right" },
+];
+
+type BatchFailure = {
+  deletedCount: number;
+  notFound: BatchResultItem[];
+  failed: BatchResultItem[];
+};
+
 export default function KgDataPage() {
   const { user, loading, isAdmin } = useAuth();
   const router = useRouter();
@@ -198,6 +242,13 @@ export default function KgDataPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [deleteNotice, setDeleteNotice] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(20);
+  const [batchDialogOpen, setBatchDialogOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchError, setBatchError] = useState("");
+  const [batchResult, setBatchResult] = useState<BatchFailure | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const [exportNotice, setExportNotice] = useState("");
@@ -288,6 +339,50 @@ export default function KgDataPage() {
     });
   }, [items, sourceFilter, styleFilter]);
 
+  // t159：分页基于来源/风格过滤后的列表切片；全选与批量删除只作用于当前页。
+  const pageCount = Math.max(1, Math.ceil(displayedItems.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = useMemo(
+    () => displayedItems.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [displayedItems, currentPage, pageSize],
+  );
+
+  // 管理员可选任意可见语料；标注员只能选自己的 draft/rejected；reviewer 整列隐藏。
+  const canUseBatch =
+    user?.role === "admin" || user?.role === "labeler";
+  const selectableVisible = useMemo(
+    () => (canUseBatch ? pageItems.filter((item) => canDeleteKgSample(item, user)) : []),
+    [canUseBatch, pageItems, user],
+  );
+  const selectedVisible = useMemo(
+    () => selectableVisible.filter((item) => selectedIds.has(item.id)),
+    [selectableVisible, selectedIds],
+  );
+
+  function resetSelection() {
+    setSelectedIds(new Set());
+  }
+
+  function toggleRow(id: string, checked: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleAll(checked: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const item of selectableVisible) {
+        if (checked) next.add(item.id);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  }
+
   function openCreate() {
     setProductQuery("");
     setSelectedProductId("");
@@ -313,16 +408,6 @@ export default function KgDataPage() {
     }
   }
 
-  function canDeleteSample(item: KgTextSample) {
-    if (!user) return false;
-    if (user.role === "admin") return true;
-    return (
-      user.role === "labeler" &&
-      item.labeler_id === user.id &&
-      (item.status === "draft" || item.status === "rejected")
-    );
-  }
-
   function openDelete(item: KgTextSample) {
     setDeleteError("");
     setDeleteNotice("");
@@ -336,6 +421,11 @@ export default function KgDataPage() {
     try {
       await deleteKgTextSample(deleteTarget.id);
       setDeleteTarget(null);
+      setSelectedIds((previous) => {
+        const next = new Set(previous);
+        next.delete(deleteTarget.id);
+        return next;
+      });
       setDeleteNotice("训练语料已删除，列表已刷新。");
       setItemsLoading(true);
       setReloadKey((key) => key + 1);
@@ -344,6 +434,47 @@ export default function KgDataPage() {
       setDeleteError(errorMessage(err, "删除训练语料失败"));
     } finally {
       setDeleting(false);
+    }
+  }
+
+  function openBatchDelete() {
+    if (selectedVisible.length === 0 || batchDeleting) return;
+    setBatchError("");
+    setBatchDialogOpen(true);
+  }
+
+  async function handleBatchDelete() {
+    if (batchDeleting || selectedVisible.length === 0) return;
+    const ids = selectedVisible.map((item) => item.id);
+    const snapshot = new Map(displayedItems.map((item) => [item.id, item]));
+    const toItem = (id: string, detail?: string): BatchResultItem => {
+      const sample = snapshot.get(id);
+      return {
+        id,
+        label: sample?.product_title || sample?.product_id || sample?.text || id,
+        detail,
+      };
+    };
+    setBatchDeleting(true);
+    setBatchError("");
+    try {
+      const result = await batchDeleteKgTextSamples(ids);
+      const notFound = result.not_found_ids.map((id) => toItem(id));
+      const failed = result.failed.map((item) => toItem(item.id, item.detail));
+      setBatchDialogOpen(false);
+      setBatchResult({
+        deletedCount: result.deleted_ids.length,
+        notFound,
+        failed,
+      });
+      // t159：批量删除流程结束后清空选择。
+      setSelectedIds(new Set());
+      setItemsLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setBatchError(errorMessage(err, "批量删除训练语料失败"));
+    } finally {
+      setBatchDeleting(false);
     }
   }
 
@@ -429,6 +560,130 @@ export default function KgDataPage() {
     ? "当前筛选下没有你可见的语料；可通过“待复核 / 已复核 / 全部”切换。"
     : "当前筛选下还没有语料；可以切换筛选，或点击右上角“新建语料”创建第一条。";
   const hasSourceStyleFilter = sourceFilter !== "all" || styleFilter !== "all";
+
+  function renderCell(item: KgTextSample, columnKey: string) {
+    const product = sourceProductMap.get(item.product_id);
+    const title = product?.title ?? item.product_title ?? item.product_id;
+    const sku = product?.sku ?? item.product_sku ?? item.id;
+    const thumb = imageSrc(product?.image_url ?? item.product_image_url ?? null);
+    const canDelete = canDeleteKgSample(item, user);
+
+    switch (columnKey) {
+      case "corpus":
+        return (
+          <div className="max-w-[320px]">
+            <p
+              className={`line-clamp-2 text-xs leading-5 ${
+                item.text?.trim() ? "text-[#3b4b4a]" : "text-[#8a9a9a]"
+              }`}
+            >
+              {item.text?.trim() || "（空白草稿，进入后填写真实商品描述）"}
+            </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              <span
+                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                  item.source === "teacher_synthetic"
+                    ? "border-[#d9c6f0] bg-[#f4effc] text-[#5b3b84]"
+                    : "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
+                }`}
+              >
+                {kgSourceLabel(item.source)}
+              </span>
+            </div>
+          </div>
+        );
+      case "sample":
+        return (
+          <div className="flex items-start gap-2.5">
+            {thumb ? (
+              // 标注样衣缩略图来自后端静态文件，尺寸固定，避免用 Next Image 增加配置负担。
+              <img
+                alt={title}
+                className="h-11 w-11 shrink-0 rounded-lg border border-[#eef2f0] object-cover"
+                src={thumb}
+              />
+            ) : (
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#eef2f0] bg-[#f4f7f6] text-[10px] text-[#8a9a9a]">
+                无语图
+              </span>
+            )}
+            <div className="min-w-0">
+              <h3 className="line-clamp-1 text-xs font-semibold text-[#173b36]">
+                {title}
+              </h3>
+              <p className="mt-0.5 text-[10px] text-[#8a9a9a]">{sku}</p>
+              {item.annotation_id ? (
+                <p
+                  className="mt-0.5 truncate text-[10px] text-[#8a9a9a]"
+                  title={`来源标注：${item.annotation_id}`}
+                >
+                  标注 {item.annotation_id.slice(0, 8)}…
+                </p>
+              ) : null}
+            </div>
+          </div>
+        );
+      case "category":
+        return (
+          <span className="whitespace-nowrap rounded-md border border-[#d9e2e0] bg-[#f4f7f6] px-1.5 py-0.5 text-[10px] text-[#5b6b6b]">
+            {categoryOf(item, product)}
+          </span>
+        );
+      case "status":
+        return (
+          <span
+            className={`inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${statusClass(item.status)}`}
+          >
+            {kgStatusLabel(item.status)}
+          </span>
+        );
+      case "split":
+        return (
+          <span className="text-[11px] text-[#5b6b6b]">
+            {kgSplitLabel(item.split)}
+          </span>
+        );
+      case "labeler":
+        return (
+          <span className="text-[11px] text-[#5b6b6b]">
+            {item.labeler_display_name || item.labeler_username || "—"}
+          </span>
+        );
+      case "style":
+        return item.style ? (
+          <span className="whitespace-nowrap rounded-md border border-[#efd3a3] bg-[#fdf1de] px-1.5 py-0.5 text-[10px] text-[#9a6512]">
+            {kgTeacherStyleLabel(item.style)}
+          </span>
+        ) : (
+          <span className="text-[11px] text-[#8a9a9a]">—</span>
+        );
+      case "actions":
+        return (
+          <div className="flex items-center justify-end gap-2">
+            <Link
+              className="text-[11px] font-medium text-[#0f6b5c] hover:underline"
+              href={`/kg-data/${item.id}`}
+            >
+              {canEdit && (item.status === "draft" || item.status === "rejected")
+                ? "继续编辑"
+                : "查看"}
+            </Link>
+            {canDelete ? (
+              <button
+                className="rounded-lg border border-[#f0c9c0] bg-white px-2 py-1 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={deleting}
+                onClick={() => openDelete(item)}
+                type="button"
+              >
+                删除
+              </button>
+            ) : null}
+          </div>
+        );
+      default:
+        return null;
+    }
+  }
 
   return (
     <main className="min-h-screen bg-[#f2f5f6]">
@@ -531,6 +786,16 @@ export default function KgDataPage() {
           </div>
         ) : null}
 
+        {batchResult ? (
+          <BatchResultBanner
+            deletedCount={batchResult.deletedCount}
+            failed={batchResult.failed}
+            notFound={batchResult.notFound}
+            onClose={() => setBatchResult(null)}
+            unit="训练语料"
+          />
+        ) : null}
+
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {[
             ["总计", stats.total, "条语料"],
@@ -563,6 +828,8 @@ export default function KgDataPage() {
               onClick={() => {
                 setItemsLoading(true);
                 setFilter(option.key);
+                setPage(1);
+                resetSelection();
               }}
               type="button"
             >
@@ -577,7 +844,11 @@ export default function KgDataPage() {
           <select
             aria-label="按来源筛选"
             className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#0f6b5c]"
-            onChange={(event) => setSourceFilter(event.target.value as SourceFilter)}
+            onChange={(event) => {
+              setSourceFilter(event.target.value as SourceFilter);
+              setPage(1);
+              resetSelection();
+            }}
             value={sourceFilter}
           >
             {SOURCE_FILTERS.map((option) => (
@@ -589,7 +860,11 @@ export default function KgDataPage() {
           <select
             aria-label="按风格筛选"
             className="rounded-lg border border-[#d9e2e0] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#0f6b5c]"
-            onChange={(event) => setStyleFilter(event.target.value as StyleFilter)}
+            onChange={(event) => {
+              setStyleFilter(event.target.value as StyleFilter);
+              setPage(1);
+              resetSelection();
+            }}
             value={styleFilter}
           >
             {STYLE_FILTERS.map((option) => (
@@ -608,6 +883,8 @@ export default function KgDataPage() {
                 onClick={() => {
                   setSourceFilter("all");
                   setStyleFilter("all");
+                  setPage(1);
+                  resetSelection();
                 }}
                 type="button"
               >
@@ -617,134 +894,62 @@ export default function KgDataPage() {
           ) : null}
         </div>
 
-        {itemsLoading ? (
-          <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {[0, 1, 2].map((index) => (
-              <div
-                className="h-36 animate-pulse rounded-2xl border border-[#d9e2e0] bg-white"
-                key={index}
-              />
-            ))}
-          </div>
-        ) : displayedItems.length === 0 ? (
-          <div className="mt-6 rounded-2xl border border-dashed border-[#c9d6d3] bg-white px-6 py-16 text-center">
-            <p className="text-sm font-medium text-[#173b36]">还没有符合条件的训练语料</p>
-            <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#8a9a9a]">
-              {hasSourceStyleFilter
-                ? "当前来源/风格筛选下没有匹配语料；可以清除筛选或切换状态。"
-                : emptyHint}
-            </p>
-          </div>
-        ) : (
-          <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {displayedItems.map((item) => {
-              const product = sourceProductMap.get(item.product_id);
-              const title = product?.title ?? item.product_title ?? item.product_id;
-              const sku = product?.sku ?? item.product_sku ?? item.id;
-              const thumb = imageSrc(
-                product?.image_url ?? item.product_image_url ?? null,
-              );
-              const labeler =
-                item.labeler_display_name || item.labeler_username || "—";
-              const reviewer =
-                item.reviewer_display_name || item.reviewer_username || "—";
-              const canDelete = canDeleteSample(item);
-              return (
-                <div className="relative" key={item.id}>
-                  <Link
-                    className="group flex h-full flex-col rounded-2xl border border-[#d9e2e0] bg-white p-4 transition hover:border-[#0f6b5c]/40 hover:shadow-sm"
-                    href={`/kg-data/${item.id}`}
-                  >
-                  <div className="flex items-start gap-3">
-                    {thumb ? (
-                      // 标注样衣缩略图来自后端静态文件，尺寸在列表内固定，避免用 Next Image 增加配置负担。
-                      <img
-                        alt={product?.title || item.product_id}
-                        className="h-16 w-16 shrink-0 rounded-xl border border-[#eef2f0] object-cover"
-                        src={thumb}
-                      />
-                    ) : (
-                      <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-[#eef2f0] bg-[#f4f7f6] text-xs text-[#8a9a9a]">
-                        无语图
-                      </span>
-                    )}
-                    <div className={`min-w-0 flex-1 ${canDelete ? "pr-12" : ""}`}>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md border border-[#d9e2e0] bg-[#f4f7f6] px-1.5 py-0.5 text-[10px] text-[#5b6b6b]">
-                          {categoryOf(item, product)}
-                        </span>
-                        <span
-                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${statusClass(item.status)}`}
-                        >
-                          {kgStatusLabel(item.status)}
-                        </span>
-                        <span className="rounded-md border border-[#d9e2e0] px-1.5 py-0.5 text-[10px] text-[#8a9a9a]">
-                          {kgSplitLabel(item.split)}
-                        </span>
-                        <span
-                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
-                            item.source === "teacher_synthetic"
-                              ? "border-[#d9c6f0] bg-[#f4effc] text-[#5b3b84]"
-                              : "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
-                          }`}
-                        >
-                          {kgSourceLabel(item.source)}
-                        </span>
-                        {item.style ? (
-                          <span className="rounded-md border border-[#efd3a3] bg-[#fdf1de] px-1.5 py-0.5 text-[10px] text-[#9a6512]">
-                            {kgTeacherStyleLabel(item.style)}
-                          </span>
-                        ) : null}
-                      </div>
-                      <h3 className="mt-2 line-clamp-1 text-sm font-semibold text-[#173b36]">
-                        {title}
-                      </h3>
-                      <p className="mt-0.5 line-clamp-1 text-[11px] text-[#8a9a9a]">
-                        {sku}
-                      </p>
-                    </div>
-                  </div>
+        {canUseBatch ? (
+          <BatchSelectionBar
+            deleting={batchDeleting}
+            onClear={resetSelection}
+            onDelete={openBatchDelete}
+            selectableCount={selectableVisible.length}
+            selectedCount={selectedVisible.length}
+          />
+        ) : null}
 
-                  <p
-                    className={`mt-3 line-clamp-2 min-h-10 text-xs leading-5 ${
-                      item.text?.trim() ? "text-[#3b4b4a]" : "text-[#8a9a9a]"
-                    }`}
-                  >
-                    {item.text?.trim() || "（空白草稿，进入后填写真实商品描述）"}
-                  </p>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#eef2f0] pt-3 text-[11px] text-[#8a9a9a]">
-                    <span>标注员：{labeler}</span>
-                    {item.annotation_id ? (
-                      <span className="break-all">
-                        来源标注：{item.annotation_id}
-                      </span>
-                    ) : null}
-                    {item.reviewer_id || item.reviewer_display_name || item.reviewer_username ? (
-                      <span>复核员：{reviewer}</span>
-                    ) : null}
-                    <span className="ml-auto text-[#0f6b5c] group-hover:underline">
-                      {canEdit && (item.status === "draft" || item.status === "rejected")
-                        ? "继续编辑 →"
-                        : "查看 →"}
-                    </span>
-                  </div>
-                  </Link>
-                  {canDelete ? (
-                    <button
-                      className="absolute right-3 top-3 z-10 rounded-lg border border-[#f0c9c0] bg-white px-2 py-1 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:cursor-not-allowed disabled:opacity-50"
-                      disabled={deleting}
-                      onClick={() => openDelete(item)}
-                      type="button"
-                    >
-                      删除
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <BatchTable
+          ariaLabel="训练语料列表"
+          columns={KG_COLUMNS}
+          empty={
+            <>
+              <p className="text-sm font-medium text-[#173b36]">
+                还没有符合条件的训练语料
+              </p>
+              <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#8a9a9a]">
+                {hasSourceStyleFilter
+                  ? "当前来源/风格筛选下没有匹配语料；可以清除筛选或切换状态。"
+                  : emptyHint}
+              </p>
+            </>
+          }
+          getRowId={(item) => item.id}
+          getRowLabel={(item) => item.product_title || item.product_id || item.id}
+          isRowSelectable={(item) => canDeleteKgSample(item, user)}
+          loading={itemsLoading}
+          minWidthClass="min-w-[1040px]"
+          onToggleAll={toggleAll}
+          onToggleRow={toggleRow}
+          renderCell={renderCell}
+          rows={pageItems}
+          selectDisabledReason="当前没有可删除的训练语料"
+          selectedIds={selectedIds}
+          selectionEnabled={canUseBatch}
+        />
+        {!itemsLoading && displayedItems.length > 0 ? (
+          <BatchPagination
+            disabled={batchDeleting}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              resetSelection();
+            }}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+              resetSelection();
+            }}
+            page={currentPage}
+            pageCount={pageCount}
+            pageSize={pageSize}
+            total={displayedItems.length}
+          />
+        ) : null}
       </div>
 
       {createOpen ? (
@@ -915,6 +1120,22 @@ export default function KgDataPage() {
               deleteTarget.id
             : undefined
         }
+      />
+
+      <BatchDeleteDialog
+        count={selectedVisible.length}
+        deleting={batchDeleting}
+        description="仅删除勾选的训练语料，不影响关联的样衣、标注、教师来源或其它语料；已导出的训练数据包不会自动回滚，需要重新导出。"
+        error={batchError}
+        onCancel={() => {
+          if (batchDeleting) return;
+          setBatchDialogOpen(false);
+          setBatchError("");
+        }}
+        onConfirm={() => void handleBatchDelete()}
+        open={batchDialogOpen}
+        unit="训练语料"
+        warning="删除后不可恢复；服务端会逐条按单条权限语义校验，部分项可能因状态变化、权限或无权限而失败，失败项不会被当作删除成功。"
       />
     </main>
   );

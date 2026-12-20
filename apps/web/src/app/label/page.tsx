@@ -5,30 +5,44 @@
  *
  * 位置：标注员/复核员/管理员的主工作台；普通用户会被送回 /my。
  * 输入：筛选状态 filter（pending/rejected/submitted/reviewed/all）。
- * 输出：任务卡片（8 项属性进度 n/8 + 选填结构化字段）、按角色口径的统计数字、
+ * 输出：可批量选择的标注任务列表（8 项属性进度 n/8）、按角色口径的统计数字、
  *       导出 JSONL、管理员删除入口。
- * 依赖：getAnnotationQueue/getAnnotationStats/exportAnnotations/deleteProduct、useAuth。
+ * 依赖：getAnnotationQueue/getAnnotationStats/exportAnnotations/deleteProduct/batchDeleteProducts、useAuth。
  * 阅读顺序：先看两个 effect 的分工（角色重定向 vs 队列加载），
- *           再看 statusOf 的状态映射，最后看导出与删除的副作用处理。
+ *           再看 statusOf 的状态映射与表格列，最后看导出、单条删除和批量删除。
  *
- * 坑 1：复核员看到的 "pending" 实际含义是“待复核”（后端把提交映射成 submitted），
+ * t156 坑 1：复核员看到的 "pending" 实际含义是“待复核”（后端把提交映射成 submitted），
  *       筛选文案与后端 status 不是一一对应，改文案时别顺手改 key。
- * 坑 2：统计与队列由后端按角色范围计算（t103）：labeler 的 pending 含“已驳回”，
+ * t156 坑 2：统计与队列由后端按角色范围计算（t103）：labeler 的 pending 含“已驳回”，
  *       reviewer 的 pending 只等于 submitted。前端不要再用 total - submitted - reviewed
  *       自行推算，否则又会和队列数字对不上。
+ * t156 坑 3：批量删除仅管理员显示复选框；reviewer 连单条删除按钮都不显示。
+ *       删除走 /products/batch-delete，因为标注任务底层是 dataset_type=annotation 的 Product。
  */
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { SiteHeader } from "@/components/site-header";
 import { useAuth } from "@/components/auth-provider";
 import { LabelStepBar } from "@/components/label-step-bar";
 import {
+  BatchDeleteDialog,
+  BatchPagination,
+  BatchResultBanner,
+  BatchSelectionBar,
+  BatchTable,
+  type BatchColumn,
+  type BatchResultItem,
+  type PageSize,
+} from "@/components/batch-list";
+import {
   API_BASE,
+  batchDeleteProducts,
   deleteProduct,
   exportAnnotations,
+  garmentLabel,
   getAnnotationQueue,
   getAnnotationStats,
   type AnnotationQueueItem,
@@ -51,8 +65,24 @@ const REVIEWER_FILTERS = [
   { key: "all", label: "全部" },
 ];
 
+const COLUMNS: BatchColumn[] = [
+  { key: "sample", label: "样衣", className: "min-w-[230px]" },
+  { key: "category", label: "品类", className: "min-w-[80px]" },
+  { key: "status", label: "标注状态", className: "min-w-[130px]" },
+  { key: "progress", label: "进度", className: "min-w-[110px]" },
+  { key: "labeler", label: "标注员", className: "min-w-[130px]" },
+  { key: "time", label: "提交/复核时间", className: "min-w-[140px]" },
+  { key: "actions", label: "操作", className: "min-w-[190px] text-right" },
+];
+
+type BatchFailure = {
+  deletedCount: number;
+  notFound: BatchResultItem[];
+  failed: BatchResultItem[];
+};
+
 // 队列项可能还没有 annotation 记录（null），也可能只是草稿；
-// 这两种都算“待标注”。rejected 在待标注里也会出现，但卡片要明确标成
+// 这两种都算“待标注”。rejected 在待标注里也会出现，但列表要明确标成
 // “已驳回 · 待修改”，避免标注员漏掉被退回的任务。
 function statusOf(item: AnnotationQueueItem, isReviewer: boolean) {
   if (!item.annotation || item.annotation.status === "draft") {
@@ -83,9 +113,31 @@ function imageSrc(url: string | null) {
   return url.startsWith("http") ? url : `${API_BASE}${url}`;
 }
 
+function formatTime(value: string | null | undefined) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 16).replace("T", " ");
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function timeOf(item: AnnotationQueueItem) {
+  const record = item.annotation;
+  if (!record) return "—";
+  return formatTime(record.reviewed_at || record.updated_at || record.created_at);
+}
+
+function itemLabel(item: AnnotationQueueItem) {
+  return item.product.title || item.product.sku || item.product.id;
+}
+
 /**
  * 标注工作台：按状态筛选标注队列，展示进度与角色可执行的操作。
- * 队列数据由后端按角色过滤；前端只负责展示与跳转。
+ * 队列数据由后端按角色过滤；前端只负责展示、选择与跳转。
  */
 export default function LabelPage() {
   const { user, loading, canReview, isAdmin } = useAuth();
@@ -98,6 +150,13 @@ export default function LabelPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(20);
+  const [batchDialogOpen, setBatchDialogOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchError, setBatchError] = useState("");
+  const [batchResult, setBatchResult] = useState<BatchFailure | null>(null);
 
   // 普通用户没有标注权限，直接送回“我的记录”；用 replace 避免返回键又进来。
   useEffect(() => {
@@ -147,11 +206,47 @@ export default function LabelPage() {
     }
   }
 
+  function resetSelection() {
+    setSelectedIds(new Set());
+  }
+
+  // t159：分页只对当前筛选结果切片；全选/批量删除只作用于当前页。
+  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = useMemo(
+    () => items.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [items, currentPage, pageSize],
+  );
+  const selectedVisible = useMemo(
+    () => (isAdmin ? pageItems.filter((item) => selectedIds.has(item.product.id)) : []),
+    [isAdmin, pageItems, selectedIds],
+  );
+
+  function toggleRow(id: string, checked: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleAll(checked: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const item of pageItems) {
+        if (checked) next.add(item.product.id);
+        else next.delete(item.product.id);
+      }
+      return next;
+    });
+  }
+
   async function handleDelete(item: AnnotationQueueItem) {
     const label = item.product.title || item.product.sku;
     if (
       !window.confirm(
-        `确定删除「${label}」？\n\n图片、标注和生成记录会一起删除，且不可恢复。`,
+        `确定删除「${label}」？\n\n会同时删除该标注样衣及其图片、标注、关联 KG 语料，不只是标注记录，且不可恢复。`,
       )
     ) {
       return;
@@ -160,11 +255,57 @@ export default function LabelPage() {
     setError("");
     try {
       await deleteProduct(item.product.id);
+      setSelectedIds((previous) => {
+        const next = new Set(previous);
+        next.delete(item.product.id);
+        return next;
+      });
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  function openBatchDelete() {
+    if (selectedVisible.length === 0 || batchDeleting) return;
+    setBatchError("");
+    setBatchDialogOpen(true);
+  }
+
+  async function handleBatchDelete() {
+    if (batchDeleting || selectedVisible.length === 0) return;
+    const ids = selectedVisible.map((item) => item.product.id);
+    const snapshot = new Map(items.map((item) => [item.product.id, item]));
+    const toItem = (id: string, detail?: string): BatchResultItem => {
+      const item = snapshot.get(id);
+      return { id, label: item ? itemLabel(item) : id, detail };
+    };
+
+    setBatchDeleting(true);
+    setBatchError("");
+    try {
+      const result = await batchDeleteProducts(ids);
+      const notFound = result.not_found_ids.map((id) => toItem(id));
+      const failed = result.failed.map((item) => toItem(item.id, item.detail));
+      setBatchDialogOpen(false);
+      setBatchResult({
+        deletedCount: result.deleted_ids.length,
+        notFound,
+        failed,
+      });
+      // t159：批量删除流程结束后清空选择。
+      setSelectedIds(new Set());
+      try {
+        await refresh();
+      } catch (refreshError) {
+        setError(refreshError instanceof Error ? refreshError.message : "删除后刷新列表失败");
+      }
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "批量删除失败，请稍后重试");
+    } finally {
+      setBatchDeleting(false);
     }
   }
 
@@ -245,6 +386,41 @@ export default function LabelPage() {
   const visibleFilters = isReviewer ? REVIEWER_FILTERS : FILTERS;
   const pendingEmpty = filter === "pending" && !isReviewer;
 
+  const emptyNode =
+    error && items.length === 0 ? (
+      <span />
+    ) : (
+      <div>
+        <div className="text-sm font-medium">
+          {isReviewer
+            ? filter === "pending"
+              ? "当前没有待复核任务"
+              : "当前筛选下没有任务"
+            : pendingEmpty
+              ? "还没有待标注任务"
+              : filter === "rejected"
+                ? "当前没有待修改的驳回任务"
+                : "当前筛选下没有任务"}
+        </div>
+        <p className="mt-2 text-xs text-[#9aa8a5]">
+          {/* 复核员没有上传权限，不能引导到 /label/upload（进去只有只读提示）。 */}
+          {user.role === "reviewer"
+            ? "当前筛选下没有待复核任务，可以切换到其他筛选。"
+            : pendingEmpty
+              ? "请先到第 1 步上传样衣；上传成功后会自动进入这里，或切换到其他筛选查看已提交/已复核任务。"
+              : "可以切换到其他筛选，或到第 1 步上传新的样衣。"}
+        </p>
+        {user.role !== "reviewer" && (filter === "pending" || filter === "all") ? (
+          <Link
+            className="mt-4 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
+            href="/label/upload"
+          >
+            去第 1 步上传 →
+          </Link>
+        ) : null}
+      </div>
+    );
+
   return (
     <main className="min-h-screen bg-[#f2f5f6] text-[#1f2a2a]">
       <SiteHeader />
@@ -299,15 +475,35 @@ export default function LabelPage() {
         </section>
 
         {error ? (
-          <div className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-xs text-[#9a6512]">
-            {error}
+          <div
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-4 py-3 text-xs text-[#9a6512]"
+            role="alert"
+          >
+            <span>{error}</span>
+            <button
+              className="rounded-md border border-[#e5c48c] bg-white px-2.5 py-1 text-[11px] font-medium text-[#9a6512] hover:border-[#c8912f]"
+              onClick={() => void refresh()}
+              type="button"
+            >
+              重试
+            </button>
           </div>
         ) : null}
 
-        <div className="mt-6 flex flex-wrap gap-2">
+        {batchResult ? (
+          <BatchResultBanner
+            deletedCount={batchResult.deletedCount}
+            failed={batchResult.failed}
+            notFound={batchResult.notFound}
+            onClose={() => setBatchResult(null)}
+            unit="样衣"
+          />
+        ) : null}
+
+        <div className="mt-6 flex flex-wrap items-center gap-2">
           {/* 筛选口径按角色区分：
-                      管理员/标注员看“待标注/已提交/已复核/全部”；
-                      复核员只看“待复核/已复核/全部”，避免把草稿当成待复核。 */}
+              管理员/标注员看“待标注/待修改/已提交/已复核/全部”；
+              复核员只看“待复核/已复核/全部”，避免把草稿当成待复核。 */}
           {visibleFilters.map((item) => (
             <button
               className={`rounded-full border px-4 py-1.5 text-xs font-medium ${
@@ -319,7 +515,9 @@ export default function LabelPage() {
               onClick={() => {
                 if (filter === item.key) return;
                 setFilter(item.key);
+                setPage(1);
                 setItemsLoading(true);
+                resetSelection();
               }}
               type="button"
             >
@@ -337,122 +535,196 @@ export default function LabelPage() {
           </p>
         ) : null}
 
-        {itemsLoading ? (
-          <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
-            <div className="text-sm font-medium">加载中…</div>
-            <p className="mt-2 text-xs text-[#9aa8a5]">正在读取当前筛选下的标注任务。</p>
+        {isAdmin ? (
+          <div className="mt-4">
+            <BatchSelectionBar
+              deleting={batchDeleting}
+              onClear={resetSelection}
+              onDelete={openBatchDelete}
+              selectableCount={pageItems.length}
+              selectedCount={selectedVisible.length}
+            />
           </div>
-        ) : error && items.length === 0 ? null : items.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-[#e1e9e6] bg-white py-16 text-center">
-            <div className="text-sm font-medium">
-              {isReviewer
-                ? filter === "pending"
-                  ? "当前没有待复核任务"
-                  : "当前筛选下没有任务"
-                : pendingEmpty
-                  ? "还没有待标注任务"
-                  : filter === "rejected"
-                    ? "当前没有待修改的驳回任务"
-                    : "当前筛选下没有任务"}
-            </div>
-            <p className="mt-2 text-xs text-[#9aa8a5]">
-              {/* 复核员没有上传权限，不能引导到 /label/upload（进去只有只读提示）。 */}
-              {user.role === "reviewer"
-                ? "当前筛选下没有待复核任务，可以切换到其他筛选。"
-                : pendingEmpty
-                  ? "请先到第 1 步上传样衣；上传成功后会自动进入这里，或切换到其他筛选查看已提交/已复核任务。"
-                  : "可以切换到其他筛选，或到第 1 步上传新的样衣。"}
-            </p>
-            {user.role !== "reviewer" && (filter === "pending" || filter === "all") ? (
-              <Link
-                className="mt-4 inline-flex rounded-lg bg-[#0f6b5c] px-4 py-2 text-sm font-medium text-white hover:bg-[#0c5a4d]"
-                href="/label/upload"
-              >
-                去第 1 步上传 →
-              </Link>
-            ) : null}
-          </div>
-        ) : (
-          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {items.map((item) => {
+        ) : null}
+
+        <div className="mt-4">
+          <BatchTable
+            ariaLabel="标注任务列表"
+            columns={COLUMNS}
+            empty={emptyNode}
+            getRowId={(item) => item.product.id}
+            getRowLabel={(item) => itemLabel(item)}
+            isRowSelectable={() => isAdmin}
+            loading={itemsLoading}
+            minWidthClass="min-w-[1000px]"
+            onToggleAll={toggleAll}
+            onToggleRow={toggleRow}
+            renderCell={(item, columnKey) => {
               const status = statusOf(item, Boolean(isReviewer));
               const src = imageSrc(item.product.image_url);
-              const labeler = labelerOf(item);
-              const rejected = item.annotation?.status === "rejected";
-              return (
-                <div
-                  className="group relative overflow-hidden rounded-2xl border border-[#e1e9e6] bg-white transition hover:-translate-y-0.5 hover:border-[#bcd4cc]"
-                  key={item.product.id}
-                >
-                  <Link className="block" href={`/label/${item.product.id}`}>
-                    <div className="relative aspect-[4/3] bg-[#f7faf9]">
+              const labeler = labelerOf(item) ?? "—";
+              const record = item.annotation;
+              if (columnKey === "sample") {
+                return (
+                  <Link className="flex min-w-0 items-center gap-3" href={`/label/${item.product.id}`}>
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#e1e9e6] bg-[#f7faf9]">
                       {src ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img alt={item.product.title} className="h-full w-full object-cover" src={src} />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-xs text-[#9aa8a5]">
-                          暂无图片
-                        </div>
+                        <span className="text-[10px] text-[#9aa8a5]">无图</span>
                       )}
-                      <span className={`absolute left-3 top-3 rounded-full border px-2.5 py-1 text-[10px] font-medium ${status.className}`}>
-                        {status.label}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium hover:text-[#0f6b5c]">
+                        {item.product.title}
                       </span>
-                    </div>
-                    <div className="p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="line-clamp-1 text-sm font-semibold">{item.product.title}</h3>
-                          <p className="mt-1 font-mono text-[10px] text-[#9aa8a5]">{item.product.sku}</p>
-                        </div>
-                        <span className="text-xs font-semibold tabular-nums text-[#0f6b5c]">
-                          {item.progress}/8
-                        </span>
-                      </div>
-                      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#eef3f1]">
-                        <div
-                          className="h-full rounded-full bg-[#0f6b5c]"
-                          style={{ width: `${(item.progress / 8) * 100}%` }}
-                        />
-                      </div>
-                      {rejected ? (
-                        <div className="mt-3 rounded-lg border border-[#f0c9c0] bg-[#fdf0ed] px-2.5 py-2 text-[11px] leading-5 text-[#a4452e]">
-                          <div className="font-medium">
-                            已驳回 · 待修改
-                            {item.annotation?.review_note
-                              ? `：${item.annotation.review_note}`
-                              : "（复核未填写原因，请打开任务查看并修改）"}
-                          </div>
-                          {Boolean(item.annotation?.reviewed_at) ? (
-                            <div className="mt-0.5 text-[10px] opacity-80">
-                              驳回时间：{item.annotation?.reviewed_at?.slice(0, 16).replace("T", " ")}
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {labeler && (isReviewer || isAdmin) ? (
-                        <div className="mt-2 text-[10px] text-[#8a9a9a]">标注员：{labeler}</div>
-                      ) : null}
-                    </div>
+                      <span className="mt-0.5 block truncate font-mono text-[10px] text-[#9aa8a5]">
+                        {item.product.sku}
+                      </span>
+                    </span>
                   </Link>
-                  {/* 删除是管理员专属的高危操作：会连带删除图片、标注与生成记录。
-                              按钮放在卡片右上角并单独做 deletingId 防重复点击。 */}
-                  {isAdmin ? (
-                    <button
-                      className="absolute right-3 top-3 z-10 rounded-md border border-[#f0c9c0] bg-white/95 px-2.5 py-1 text-[10px] font-medium text-[#a4452e] shadow-sm hover:bg-[#fdf0ed] disabled:opacity-60"
-                      disabled={deletingId === item.product.id}
-                      onClick={() => void handleDelete(item)}
-                      title="仅管理员可删除"
-                      type="button"
+                );
+              }
+              if (columnKey === "category") {
+                return (
+                  <span className="rounded-full border border-[#d9c9a3] bg-[#fbf7ec] px-2 py-0.5 text-[10px] text-[#8a5a16]">
+                    {garmentLabel(item.product.garment_type)}
+                  </span>
+                );
+              }
+              if (columnKey === "status") {
+                return (
+                  <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${status.className}`}>
+                    {status.label}
+                  </span>
+                );
+              }
+              if (columnKey === "progress") {
+                return (
+                  <div className="min-w-[86px]">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-semibold tabular-nums text-[#0f6b5c]">
+                        {item.progress}/8
+                      </span>
+                      {record?.status === "rejected" ? (
+                        <span
+                          className="max-w-[100px] truncate text-[#a4452e]"
+                          title={record.review_note || "复核未填写原因"}
+                        >
+                          待修改
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#eef3f1]">
+                      <div
+                        className="h-full rounded-full bg-[#0f6b5c]"
+                        style={{ width: `${(item.progress / 8) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              }
+              if (columnKey === "labeler") {
+                return <span className="text-[11px] text-[#5b6b6b]">{labeler}</span>;
+              }
+              if (columnKey === "time") {
+                return (
+                  <span className="text-[11px] text-[#8a9a9a]" title={record?.reviewed_at || record?.updated_at || undefined}>
+                    {timeOf(item)}
+                  </span>
+                );
+              }
+              if (columnKey === "actions") {
+                const actionText = isReviewer
+                  ? record?.status === "submitted"
+                    ? "复核"
+                    : "查看"
+                  : !record || record.status === "draft" || record.status === "rejected"
+                    ? "继续标注"
+                    : "查看";
+                const isPrimary = isReviewer
+                  ? record?.status === "submitted"
+                  : !record || record.status === "draft" || record.status === "rejected";
+                return (
+                  <div className="flex items-center justify-end gap-2">
+                    {record?.status === "rejected" ? (
+                      <span
+                        className="max-w-[150px] truncate text-[10px] text-[#a4452e]"
+                        title={record.review_note || undefined}
+                      >
+                        {record.review_note ? `驳回：${record.review_note}` : "已驳回 · 待修改"}
+                      </span>
+                    ) : null}
+                    <Link
+                      className={
+                        isPrimary
+                          ? "rounded-lg bg-[#0f6b5c] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0c5a4d]"
+                          : "rounded-lg border border-[#d9e2e0] px-2.5 py-1.5 text-[11px] text-[#5b6b6b] hover:border-[#0f6b5c] hover:text-[#0f6b5c]"
+                      }
+                      href={`/label/${item.product.id}`}
                     >
-                      {deletingId === item.product.id ? "删除中…" : "删除"}
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        )}
+                      {actionText}
+                    </Link>
+                    {/* 单条删除保留原语义：管理员专属，弹窗确认后删除整个标注样衣及级联数据。 */}
+                    {isAdmin ? (
+                      <button
+                        className="rounded-lg border border-[#f0c9c0] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:opacity-60"
+                        disabled={deletingId === item.product.id || batchDeleting}
+                        onClick={() => void handleDelete(item)}
+                        title="仅管理员可删除"
+                        type="button"
+                      >
+                        {deletingId === item.product.id ? "删除中…" : "删除"}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              }
+              return null;
+            }}
+            rows={pageItems}
+            selectedIds={selectedIds}
+            selectionEnabled={isAdmin}
+          />
+          {!itemsLoading && items.length > 0 ? (
+            <BatchPagination
+              disabled={batchDeleting}
+              onPageChange={(nextPage) => {
+                setPage(nextPage);
+                resetSelection();
+              }}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+                resetSelection();
+              }}
+              page={currentPage}
+              pageCount={pageCount}
+              pageSize={pageSize}
+              total={items.length}
+            />
+          ) : null}
+        </div>
       </div>
+
+      {isAdmin ? (
+        <BatchDeleteDialog
+          count={selectedVisible.length}
+          deleting={batchDeleting}
+          description="会同时删除选中的标注样衣及其图片、标注、关联 KG 语料，不只是标注记录；每条都会单独校验权限并级联清理，关联数据不再保留。"
+          error={batchError}
+          onCancel={() => {
+            if (batchDeleting) return;
+            setBatchDialogOpen(false);
+            setBatchError("");
+          }}
+          onConfirm={() => void handleBatchDelete()}
+          open={batchDialogOpen}
+          unit="样衣"
+          warning="批量删除会同时删除该标注样衣及其图片、标注、关联 KG 语料，不只是标注记录，且不可恢复；部分记录失败会逐条列出，不会算作成功。"
+        />
+      ) : null}
     </main>
   );
 }

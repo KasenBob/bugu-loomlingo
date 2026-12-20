@@ -30,6 +30,9 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import Annotation, KGTextSample, Product, User
 from app.schemas import (
+    BatchDeleteFailure,
+    BatchDeleteOut,
+    BatchDeleteRequest,
     KGGenerateCorpusFailure,
     KGGenerateCorpusOut,
     KGGenerateCorpusRequest,
@@ -204,7 +207,7 @@ def list_kg_text_samples(
     annotation_id: str | None = None,
     source: str | None = None,
     style: str | None = None,
-    limit: int = 100,
+    limit: int = 200,
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "labeler", "reviewer")),
 ) -> KGTextSampleList:
@@ -215,7 +218,8 @@ def list_kg_text_samples(
       - pending：标注员/admin 为 draft+rejected，reviewer 为 submitted；
       - draft/submitted/reviewed/rejected：精确过滤。
     reviewer 只可见 submitted/reviewed；过滤 draft/rejected 时返回空列表。
-    limit 夹在 1..200，防止一次拉全库；统计始终按可见范围全量计算。
+    limit 默认 200、夹在 1..500：前端分页可继续加载超过 200 条；统计始终
+    按可见范围全量计算，不随 limit 变化。
     """
     visibility = _scope_query(db, user)
     # 统计不随 status 过滤变化，避免列表筛选后“总数”跳变。
@@ -240,7 +244,7 @@ def list_kg_text_samples(
 
     rows = (
         query.order_by(KGTextSample.updated_at.desc(), KGTextSample.created_at.desc())
-        .limit(max(1, min(limit, 200)))
+        .limit(max(1, min(limit, 500)))
         .all()
     )
     items = [_out(item, db) for item in rows]
@@ -608,27 +612,19 @@ def review_kg_text_sample(
     return _out(sample, db)
 
 
-@router.delete("/kg-text-samples/{sample_id}", status_code=204)
-def delete_kg_text_sample(
+def _delete_kg_sample_record(
     sample_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_roles("admin", "labeler")),
-) -> Response:
-    """物理删除一条语料；成功 204，无响应体。
+    db: Session,
+    user: User,
+) -> dict:
+    """按单条 DELETE 的权限语义删除一条语料并提交，返回审计信息。
 
-    权限：
-    - admin：删除任意语料（含 submitted/reviewed）；删除 reviewed 等已进入
-      复核链路的样本时写审计日志（谁、样本、状态、来源、关联标注/商品）。
-    - labeler：只能删除自己的 draft/rejected；自己的 submitted/reviewed 返回
-      403“只能删除草稿或被驳回的自己的语料”；他人样本不可见/不可删（403）。
-    - reviewer：依赖 require_roles 直接 403。
-    - 不存在：404。
-
-    只删除 KGTextSample 本身；不触碰 Product、Annotation、商品图片，也不会
-    级联删除同一商品的其他语料或教师合成样本。物理删除不可恢复，因此不做
-    软删/回收站；审计信息通过服务日志留痕。
+    不存在抛 404，可见性/状态不允许抛 403；调用方（单条或批量）决定如何
+    映射错误。只删除 KGTextSample，不级联其他表。
     """
     sample = _load_sample(sample_id, db, user)
+    # 单条和批量都调用本函数，权限矩阵只维护这一份：
+    # admin 任意；labeler 只能删自己的 draft/rejected；reviewer 已在路由依赖拒绝。
     if user.role != "admin":
         # _load_sample 已保证 labeler 只能看到自己创建的样本；这里再校验一次
         # 归属，避免未来可见性规则放宽后误删他人语料。
@@ -654,4 +650,64 @@ def delete_kg_text_sample(
     # 只有 admin 能删除 reviewed/submitted；已进入复核链路的删除必须可追溯。
     if audit["status"] in {"submitted", "reviewed"}:
         logger.info("kg-text-sample deleted: %s", audit)
+    return audit
+
+
+@router.delete("/kg-text-samples/{sample_id}", status_code=204)
+def delete_kg_text_sample(
+    sample_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> Response:
+    """物理删除一条语料；成功 204，无响应体。
+
+    权限：
+    - admin：删除任意语料（含 submitted/reviewed）；删除 reviewed 等已进入
+      复核链路的样本时写审计日志（谁、样本、状态、来源、关联标注/商品）。
+    - labeler：只能删除自己的 draft/rejected；自己的 submitted/reviewed 返回
+      403“只能删除草稿或被驳回的自己的语料”；他人样本不可见/不可删（403）。
+    - reviewer：依赖 require_roles 直接 403。
+    - 不存在：404。
+
+    只删除 KGTextSample 本身；不触碰 Product、Annotation、商品图片，也不会
+    级联删除同一商品的其他语料或教师合成样本。物理删除不可恢复，因此不做
+    软删/回收站；审计信息通过服务日志留痕。
+    """
+    _delete_kg_sample_record(sample_id, db, user)
     return Response(status_code=204)
+
+
+@router.post("/kg-text-samples/batch-delete", response_model=BatchDeleteOut)
+def batch_delete_kg_text_samples(
+    payload: BatchDeleteRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "labeler")),
+) -> BatchDeleteOut:
+    """批量删除语料（admin/labeler），逐条复用单条 DELETE 的权限与审计。
+
+    reviewer/user 在依赖层直接 403；labeler 遇到他人样本或自己的
+    submitted/reviewed 时把该条放入 `failed` 并保留单条 DELETE 的中文 detail，
+    其余可删项继续提交，不会因一条 403 回滚已删除项。
+    """
+    result = BatchDeleteOut(deleted_ids=[], not_found_ids=[], failed=[])
+    for sample_id in payload.ids:
+        try:
+            _delete_kg_sample_record(sample_id, db, user)
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code == 404:
+                result.not_found_ids.append(sample_id)
+            else:
+                result.failed.append(
+                    BatchDeleteFailure(id=sample_id, detail=str(exc.detail))
+                )
+            continue
+        except Exception:  # noqa: BLE001 - 单条异常只记该条明细，不影响其余 id
+            db.rollback()
+            logger.exception("批量删除语料失败: sample_id=%s", sample_id)
+            result.failed.append(
+                BatchDeleteFailure(id=sample_id, detail="删除失败，请稍后重试")
+            )
+            continue
+        result.deleted_ids.append(sample_id)
+    return result

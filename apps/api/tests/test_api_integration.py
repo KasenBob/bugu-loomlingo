@@ -36,6 +36,7 @@ from app.models import (
     Annotation,
     ComplianceManualReview,
     Generation,
+    KGTextSample,
     Product,
     ProductImage,
 )
@@ -383,6 +384,131 @@ def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None
     assert not media_path.exists()
     with SessionLocal() as db:
         assert db.query(ProductImage).filter_by(product_id=product_id).count() == 0
+
+
+def test_batch_delete_products_cascades_reports_partial_and_dedupes(
+    client, auth, users
+) -> None:
+    """批量删除样衣：admin only、去重、部分不存在、级联与媒体清理。"""
+    admin = auth["admin"]
+    first = _create_product(client, headers=admin)
+    second = _create_product(client, headers=admin)
+    keep = _create_product(client, headers=admin)
+    first_id, second_id, keep_id = first["id"], second["id"], keep["id"]
+    media_path = _add_upload_image(first_id, _png())
+
+    # 给第一条造 Generation / Annotation / KGTextSample，验证删除 Product 时
+    # 显式删除的三张表与数据库级联的 KG 语料都被清掉。
+    with SessionLocal() as db:
+        generation = Generation(
+            id=str(uuid4()),
+            product_id=first_id,
+            platform="shopee",
+            language="en",
+            variant="stable",
+            content={"title": "批量删除测试"},
+        )
+        db.add(generation)
+        db.add(
+            Annotation(
+                id=str(uuid4()),
+                product_id=first_id,
+                labels=_labels(),
+                status="draft",
+                labeler="测试标注员",
+                labeler_id=users["labeler"]["id"],
+            )
+        )
+        db.add(
+            KGTextSample(
+                id=str(uuid4()),
+                product_id=first_id,
+                category="bra",
+                text="无钢圈文胸",
+                entities=[],
+                relations=[],
+            )
+        )
+        db.commit()
+
+    missing = str(uuid4())
+    response = client.post(
+        "/api/v1/products/batch-delete",
+        json={"ids": [first_id, missing, second_id, first_id]},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 403
+    response = client.post(
+        "/api/v1/products/batch-delete",
+        json={"ids": [first_id]},
+    )
+    assert response.status_code == 401
+    assert (
+        client.post(
+            "/api/v1/products/batch-delete", json={"ids": []}, headers=admin
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/products/batch-delete",
+            json={"ids": [str(uuid4()) for _ in range(101)]},
+            headers=admin,
+        ).status_code
+        == 422
+    )
+
+    response = client.post(
+        "/api/v1/products/batch-delete",
+        json={"ids": [first_id, missing, second_id, first_id]},
+        headers=admin,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "deleted_ids": [first_id, second_id],
+        "not_found_ids": [missing],
+        "failed": [],
+    }
+    assert client.get(f"/api/v1/products/{first_id}", headers=admin).status_code == 404
+    assert client.get(f"/api/v1/products/{second_id}", headers=admin).status_code == 404
+    assert client.get(f"/api/v1/products/{keep_id}", headers=admin).status_code == 200
+    assert not media_path.exists()
+    with SessionLocal() as db:
+        assert db.query(ProductImage).filter_by(product_id=first_id).count() == 0
+        assert db.query(Generation).filter_by(product_id=first_id).count() == 0
+        assert db.query(Annotation).filter_by(product_id=first_id).count() == 0
+        assert db.query(KGTextSample).filter_by(product_id=first_id).count() == 0
+
+
+def test_batch_delete_products_reports_failure_and_continues(
+    client, auth, monkeypatch
+) -> None:
+    """单条 DB 异常只回滚该条并进 failed；已删除的 id 不回滚。"""
+    admin = auth["admin"]
+    first_id = _create_product(client, headers=admin)["id"]
+    second_id = _create_product(client, headers=admin)["id"]
+    original = routes._delete_product_record
+
+    def flaky(db, product_id):
+        if product_id == second_id:
+            raise RuntimeError("模拟数据库失败")
+        return original(db, product_id)
+
+    monkeypatch.setattr(routes, "_delete_product_record", flaky)
+    response = client.post(
+        "/api/v1/products/batch-delete",
+        json={"ids": [first_id, second_id]},
+        headers=admin,
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "deleted_ids": [first_id],
+        "not_found_ids": [],
+        "failed": [{"id": second_id, "detail": "删除失败，请稍后重试"}],
+    }
+    assert client.get(f"/api/v1/products/{first_id}", headers=admin).status_code == 404
+    assert client.get(f"/api/v1/products/{second_id}", headers=admin).status_code == 200
 
 
 # ------------------------------------------------------------------------- uploads
@@ -3546,3 +3672,86 @@ def test_model_image_gate_blocks_failed_compliance_checks(
     )
     assert response.status_code == 409, response.text
     assert "合规" in response.json()["detail"]
+
+
+def test_list_products_default_returns_52_and_respects_limit(client, auth) -> None:
+    """t158：默认上限 200，52 条样衣不能被截断；limit 夹在 1..500。"""
+    created_ids: set[str] = set()
+    for index in range(52):
+        response = client.post(
+            "/api/v1/products",
+            json={"sku": f"LIST-{index}-{uuid4().hex[:6]}", "title": f"分页样衣{index}"},
+            headers=auth["admin"],
+        )
+        assert response.status_code == 201, response.text
+        created_ids.add(response.json()["id"])
+
+    response = client.get("/api/v1/products", headers=auth["admin"])
+    assert response.status_code == 200, response.text
+    listed = response.json()
+    assert isinstance(listed, list)
+    assert len(listed) == 52
+    assert created_ids.issubset({item["id"] for item in listed})
+
+    # limit 下限 1，上限 500：批量补到 502 条后，超过 500 的 limit 只能取 500。
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                Product(
+                    id=str(uuid4()),
+                    sku=f"BULK-{index}-{uuid4().hex[:6]}",
+                    title=f"批量样衣{index}",
+                    attributes={},
+                    dataset_type="workflow",
+                )
+                for index in range(450)
+            ]
+        )
+        db.commit()
+
+    one = client.get("/api/v1/products?limit=1", headers=auth["admin"])
+    assert one.status_code == 200
+    assert len(one.json()) == 1
+    capped = client.get("/api/v1/products?limit=9999", headers=auth["admin"])
+    assert capped.status_code == 200
+    assert len(capped.json()) == 500
+
+
+def test_annotation_queue_returns_over_200_with_limit_500(client, auth) -> None:
+    """t158：标注队列默认 200、上限 500，205 条标注样衣用 limit=500 可全取。"""
+    with SessionLocal() as db:
+        products = [
+            Product(
+                id=str(uuid4()),
+                sku=f"QUEUE-{index}-{uuid4().hex[:6]}",
+                title=f"队列样衣{index}",
+                attributes={},
+                dataset_type="annotation",
+                status="draft",
+            )
+            for index in range(205)
+        ]
+        db.add_all(products)
+        db.flush()
+        db.add_all(
+            [
+                Annotation(
+                    id=str(uuid4()),
+                    product_id=product.id,
+                    labels={},
+                    status="draft",
+                    labeler="队列标注员",
+                )
+                for product in products
+            ]
+        )
+        db.commit()
+
+    response = client.get(
+        "/api/v1/annotations/queue?limit=500", headers=auth["admin"]
+    )
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 205
+    default = client.get("/api/v1/annotations/queue", headers=auth["admin"])
+    assert default.status_code == 200
+    assert len(default.json()) == 200
