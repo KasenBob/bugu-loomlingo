@@ -1,0 +1,92 @@
+{
+  "tiktok": {
+    "compliance": {
+      "status": 200,
+      "score": 100,
+      "counts": {
+        "pass": 8,
+        "warn": 0,
+        "high": 0
+      },
+      "platform": "tiktok",
+      "platform_score": 43,
+      "platform_error": null,
+      "platform_fallback": false,
+      "platform_checks": 19
+    },
+    "confirm_status": 200,
+    "export_status": 200,
+    "manifest": {
+      "score": 100,
+      "reference_only": true,
+      "platform": "tiktok",
+      "platform_score": 43,
+      "platform_error": null,
+      "platform_fallback": false,
+      "platform_checks": 19,
+      "platform_blocking_skipped": 5,
+      "warnings": 0,
+      "market_region": "ID"
+    }
+  },
+  "shopee": {
+    "compliance": {
+      "status": 200,
+      "score": 100,
+      "counts": {
+        "pass": 8,
+        "warn": 0,
+        "high": 0
+      },
+      "platform": "shopee",
+      "platform_score": 100,
+      "platform_error": null,
+      "platform_fallback": true,
+      "platform_checks": 0
+    },
+    "confirm_status": 200,
+    "export_status": 200,
+    "manifest": {
+      "score": 100,
+      "reference_only": true,
+      "platform": "shopee",
+      "platform_score": 100,
+      "platform_error": null,
+      "platform_fallback": true,
+      "platform_checks": 0,
+      "platform_blocking_skipped": 0,
+      "warnings": 0,
+      "market_region": "ID"
+    }
+  },
+  "global": {
+    "compliance": {
+      "status": 200,
+      "score": 100,
+      "counts": {
+        "pass": 8,
+        "warn": 0,
+        "high": 0
+      },
+      "platform": "tiktok",
+      "platform_score": null,
+      "platform_error": "TikTok 必须选择目标市场（market_region）后再检查，GLOBAL 仅表示待选，不能作为市场使用。",
+      "platform_fallback": false,
+      "platform_checks": 0
+    },
+    "confirm_status": 200,
+    "export_status": 200,
+    "manifest": {
+      "score": 100,
+      "reference_only": true,
+      "platform": "tiktok",
+      "platform_score": null,
+      "platform_error": "TikTok 必须选择目标市场（market_region）后再检查，GLOBAL 仅表示待选，不能作为市场使用。",
+      "platform_fallback": false,
+      "platform_checks": 0,
+      "platform_blocking_skipped": 0,
+      "warnings": 0,
+      "market_region": "GLOBAL"
+    }
+  }
+}

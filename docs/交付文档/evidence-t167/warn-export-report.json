@@ -1,0 +1,18 @@
+{
+  "score": 94,
+  "counts": {
+    "high": 0,
+    "pass": 7,
+    "warn": 1
+  },
+  "warnings": [
+    {
+      "level": "warn",
+      "message": "标题仅出现 Puning（普宁），只到城市、未写国家或制造地。",
+      "rule_id": "ORIGIN",
+      "category": "原产地/认证",
+      "location": "description",
+      "suggestion": "补充“ผลิตในประเทศจีน/Made in China”等原产地表述。"
+    }
+  ]
+}

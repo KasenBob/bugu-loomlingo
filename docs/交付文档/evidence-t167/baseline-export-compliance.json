@@ -1,0 +1,42 @@
+{
+  "score": 100,
+  "export_allowed": true,
+  "counts": {
+    "high": 0,
+    "pass": 8,
+    "warn": 0
+  },
+  "rules_version": "generic-0.3.1-llm",
+  "checked_at": "2026-12-20T16:38:19.405936+00:00",
+  "warnings": [],
+  "reference_only": true,
+  "platform": "lazada",
+  "platform_score": 100,
+  "platform_export_allowed": true,
+  "platform_error": null,
+  "platform_fallback": true,
+  "platform_checks": [],
+  "platform_blocking_skipped": [],
+  "platform_skipped": 0,
+  "manual_review_required": false,
+  "manual_fields": [],
+  "manual_review_rule_ids": [],
+  "manual_review_warning": null,
+  "manual_reviews": [],
+  "manual_review_confirmed": true,
+  "manual_review_pending_rule_ids": [],
+  "rules_skipped": [],
+  "rules_skipped_details": [],
+  "rules_applied": [
+    "COMPOSITION",
+    "SIZE_CHART",
+    "ORIGIN",
+    "IMAGE",
+    "CLAIM_EFFICACY",
+    "ABSOLUTE",
+    "PROMO",
+    "IP"
+  ],
+  "rule_sources": [],
+  "market_region": "ID"
+}
