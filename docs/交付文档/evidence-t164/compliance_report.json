@@ -1,0 +1,80 @@
+{
+  "generation_id": "59e71b6d-a1ce-4e3e-9690-e05108378afb",
+  "score": 100,
+  "export_allowed": true,
+  "counts": {
+    "pass": 8,
+    "warn": 0,
+    "high": 0
+  },
+  "checks": [
+    {
+      "rule_id": "COMPOSITION",
+      "category": "成分与洗护",
+      "level": "pass",
+      "message": "成分标签完整：100% โพลีเอสเตอร์；洗护说明已填写。",
+      "suggestion": "保持与检测报告/洗标一致。",
+      "location": "fabric/care"
+    },
+    {
+      "rule_id": "SIZE_CHART",
+      "category": "尺码换算",
+      "level": "pass",
+      "message": "已附尺码表并说明测量方式。",
+      "suggestion": "保持亚洲码与目标市场尺码的对应关系。",
+      "location": "size_chart"
+    },
+    {
+      "rule_id": "ORIGIN",
+      "category": "原产地/认证",
+      "level": "pass",
+      "message": "已标注原产地信息。",
+      "suggestion": "如目标站要求 SNI/清真等认证，另行补充证书编号。",
+      "location": "description"
+    },
+    {
+      "rule_id": "IMAGE",
+      "category": "图片合规",
+      "level": "pass",
+      "message": "图片规则已过：无过度暴露、无绝对化文案、无水印。",
+      "suggestion": "上线前仍需人工复核主图与场景图。",
+      "location": "image"
+    },
+    {
+      "rule_id": "CLAIM_EFFICACY",
+      "category": "功效宣称",
+      "level": "pass",
+      "message": "未发现医疗/丰胸/抗菌等功效宣称。",
+      "suggestion": "保持描述聚焦穿着体验，不做效果承诺。",
+      "location": "title/keywords"
+    },
+    {
+      "rule_id": "ABSOLUTE",
+      "category": "绝对化用语",
+      "level": "pass",
+      "message": "未发现绝对化用语。",
+      "suggestion": "保留可证明的限定词，避免“最”“第一”。",
+      "location": "title/description"
+    },
+    {
+      "rule_id": "PROMO",
+      "category": "促销规则",
+      "level": "pass",
+      "message": "未发现限时/折扣促销表述。",
+      "suggestion": "如做活动，保留活动截图与价格证明。",
+      "location": "title/description"
+    },
+    {
+      "rule_id": "IP",
+      "category": "知识产权",
+      "level": "pass",
+      "message": "未发现品牌 logo、明星肖像或他人专利结构描述。",
+      "suggestion": "生成图与文案上线前做一次品牌/肖像/专利检索。",
+      "location": "image/copy"
+    }
+  ],
+  "warnings": [],
+  "rules_version": "0.2.3",
+  "checked_at": "2026-12-20 15:02:20.861606+00:00",
+  "reference_only": true
+}

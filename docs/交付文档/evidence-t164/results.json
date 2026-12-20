@@ -1,0 +1,211 @@
+{
+  "checked_at": "2026-12-20T23:15:00+08:00",
+  "environment": "local API 8000 / web 3000, worktree t162+t163",
+  "product_id": "42048249-7b46-43aa-88a1-ef8db6373571",
+  "generation_id": "59e71b6d-a1ce-4e3e-9690-e05108378afb",
+  "warn_case": {
+    "compliance": {
+      "status": 200,
+      "score": 94,
+      "counts": {
+        "pass": 7,
+        "warn": 1,
+        "high": 0
+      },
+      "non_pass": [
+        {
+          "rule": "ORIGIN",
+          "level": "warn",
+          "message": "标题仅出现 Puning…"
+        }
+      ],
+      "stored_checks_source": "LLM assess_compliance"
+    },
+    "export": {
+      "status": 200,
+      "zip_bytes": 10477234,
+      "headers_with_compliance_warning": []
+    },
+    "manifest": {
+      "score": 100,
+      "counts": {
+        "pass": 8,
+        "warn": 0,
+        "high": 0
+      },
+      "warnings": []
+    },
+    "compliance_report": {
+      "score": 100,
+      "counts": {
+        "pass": 8,
+        "warn": 0,
+        "high": 0
+      },
+      "warnings": []
+    },
+    "ui": {
+      "step4": "94 分 / 可导出·有待修正提示",
+      "step6_modal": "勾选已知晓后才能导出；文案声称导出结果会在素材包中带 warning 记录",
+      "checkbox_gate": "未勾选按钮 disabled，勾选后 enabled"
+    },
+    "mismatch": true,
+    "reproduced": 2
+  },
+  "high_case": {
+    "compliance": {
+      "status": 200,
+      "score": 85,
+      "counts": {
+        "pass": 7,
+        "warn": 0,
+        "high": 1
+      },
+      "rule": "COMPOSITION"
+    },
+    "confirm": {
+      "status": 409,
+      "detail": "当前文案存在合规高风险项，请先处理后再继续"
+    },
+    "export_unconfirmed": {
+      "status": 409,
+      "detail": "请先确认对外文案后再导出"
+    },
+    "export_with_high_and_forced_confirmed": {
+      "status": 409,
+      "detail": "当前合规存在高风险项，请先修复后再导出",
+      "note": "DB 临时设置 content_confirmed_at 模拟“已确认后高风险”状态，测试后恢复"
+    },
+    "ui": {
+      "step4": "不可导出·1项高风险；下一步（待解锁） disabled；仅通用8条阻断",
+      "step6": "重定向 /products/{id}?step=4&blocked=1，提示“请先完成合规检查并处理高风险项”"
+    }
+  },
+  "platform_case": {
+    "platforms": {
+      "tiktok": {
+        "score": 94,
+        "counts": {
+          "pass": 7,
+          "warn": 1,
+          "high": 0
+        },
+        "platform": "tiktok",
+        "platform_score": 43,
+        "platform_fallback": false,
+        "platform_rules_version": null,
+        "platform_checks_n": 19,
+        "platform_warnings_n": 0,
+        "keys": [
+          "platform",
+          "platform_fallback",
+          "platform_error",
+          "platform_checks",
+          "platform_score",
+          "platform_export_allowed",
+          "platform_skipped",
+          "platform_blocking_skipped"
+        ]
+      },
+      "shopee": {
+        "score": 94,
+        "counts": {
+          "pass": 7,
+          "warn": 1,
+          "high": 0
+        },
+        "platform": "shopee",
+        "platform_score": 94,
+        "platform_fallback": true,
+        "platform_rules_version": null,
+        "platform_checks_n": 0,
+        "platform_warnings_n": 0,
+        "keys": [
+          "platform",
+          "platform_fallback",
+          "platform_error",
+          "platform_checks",
+          "platform_score",
+          "platform_export_allowed",
+          "platform_skipped",
+          "platform_blocking_skipped"
+        ]
+      },
+      "lazada": {
+        "score": 94,
+        "counts": {
+          "pass": 7,
+          "warn": 1,
+          "high": 0
+        },
+        "platform": "lazada",
+        "platform_score": 94,
+        "platform_fallback": true,
+        "platform_rules_version": null,
+        "platform_checks_n": 0,
+        "platform_warnings_n": 0,
+        "keys": [
+          "platform",
+          "platform_fallback",
+          "platform_error",
+          "platform_checks",
+          "platform_score",
+          "platform_export_allowed",
+          "platform_skipped",
+          "platform_blocking_skipped"
+        ]
+      }
+    },
+    "export_tiktok_status": 200,
+    "export_tiktok_headers": {},
+    "export_shopee_status": 200,
+    "export_shopee_headers": {}
+  },
+  "platform_ui": {
+    "tiktok": {
+      "platform_score": 43,
+      "judged": "19/8",
+      "source_links": 27,
+      "effective_dates": [
+        "2026-12-10",
+        "2026-09-29",
+        "2026-11-09"
+      ],
+      "manual_pending": [
+        "TIKTOK-IMAGE-004",
+        "TIKTOK-IMAGE-007",
+        "TIKTOK-IP-002"
+      ],
+      "no_platform_blocking_copy": true
+    }
+  },
+  "copy_audit": {
+    "grep": "TikTok 官方审核|平台通过|平台硬闸门|平台未通过|平台规则未通过|平台审核通过|官方审核",
+    "hits": [
+      "apps/api/app/schemas.py:609（注释）",
+      "docs/合规2.0-前端.md:22（说明）"
+    ]
+  },
+  "baseline_final": {
+    "content": "/tmp/t164-baseline-generation.json restored",
+    "platform": "lazada",
+    "compliance_score": 100,
+    "confirmed": true,
+    "images": 8
+  },
+  "smoke": {
+    "/products": 200,
+    "/kg-data": 200,
+    "/label": 200,
+    "/eval": 200,
+    "health": 200
+  },
+  "commands": {
+    "pytest": "TEST_DATABASE_URL=.../bugu_t164_test uv run pytest -q -> 304 passed, 2 warnings in 52.20s",
+    "ruff_changed_scope": "uv run ruff check --select F,E9 app/ tests/ -> All checks passed!",
+    "lint": "pnpm lint -> 0 errors, 4 existing img warnings",
+    "tsc": "pnpm exec tsc --noEmit -> exit 0 (after build; stale .next/types removed)",
+    "build": "pnpm build -> exit 0",
+    "diff": "git diff --check -> exit 0"
+  }
+}
