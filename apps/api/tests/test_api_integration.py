@@ -121,7 +121,7 @@ def _create_women_panty(client, title: str = "低腰蕾丝女裤") -> str:
             platform="shopee",
             language="en",
             variant="stable",
-            content={"title": title},
+            content=_compliant_content(title, garment_type="women_panty"),
             compliance_score=100,
             content_confirmed_at=datetime.now(UTC),
         )
@@ -199,7 +199,7 @@ def _seed_generation(sku: str | None = None, compliance_score: int | None = None
             platform="tiktok",
             language="en",
             variant="stable",
-            content={"title": "Seamless Bra"},
+            content=_compliant_content(),
             compliance_score=compliance_score,
             content_confirmed_at=(
                 datetime.now(UTC) if compliance_score == 100 else None
@@ -225,6 +225,31 @@ def _set_compliant_content(generation_id: str) -> None:
             "size_chart": [{"size": "M", "underbust": "73-77", "bust": "83-87"}],
         }
         db.commit()
+
+
+def _compliant_content(
+    title: str = "Seamless Bra", garment_type: str = "bra"
+) -> dict:
+    """测试种子用的合规文案：满足本地规则轨（成分/尺码/原产地/洗护）。"""
+    if garment_type == "women_panty":
+        size_chart = [
+            {"size": "M", "waist": "67-71", "hip": "91-95"},
+        ]
+    elif garment_type == "men_panty":
+        size_chart = [
+            {"size": "M", "waist": "75-79", "hip": "93-97"},
+        ]
+    else:
+        size_chart = [{"size": "M", "underbust": "73-77", "bust": "83-87"}]
+    return {
+        "title": title,
+        "description": "Measure your underbust and bust. Made in China.",
+        "bullets": ["Breathable stretch fabric"],
+        "keywords": ["seamless bra"],
+        "fabric": "Nylon 82% / Spandex 18%",
+        "care": "Hand wash cold / Line dry",
+        "size_chart": size_chart,
+    }
 
 
 def _passing_compliance(generation: Generation) -> dict:
@@ -1734,7 +1759,7 @@ def _seed_workflow_product(
                 platform=platform,
                 language="en",
                 variant="stable",
-                content={"title": "Seamless Bra"},
+                content=_compliant_content(),
                 compliance_score=generation_score,
                 content_confirmed_at=(
                     datetime.now(UTC) if status == "confirmed" else None
@@ -1820,7 +1845,7 @@ def test_workflow_progression_and_step_gates(client, auth, monkeypatch) -> None:
     assert body["latest_generation_id"] == generation_id
     assert body["generation_count"] == 1
     assert body["compliance_score"] == 96
-    assert body["blocking_reason"] == "请先完成合规检查并确保通过"
+    assert body["blocking_reason"] == "请先完成合规检查并处理高风险项"
 
     blocked_unconfirmed = client.post(
         f"/api/v1/products/{product_id}/image-set/generate",
@@ -1943,7 +1968,7 @@ def _seed_versions(
             platform="shopee",
             language="en",
             variant="stable",
-            content={"title": "旧版标题"},
+            content=_compliant_content("旧版标题"),
             compliance_score=old_score,
             content_confirmed_at=now - timedelta(hours=1),
             created_at=now - timedelta(hours=1),
@@ -1954,7 +1979,7 @@ def _seed_versions(
             platform="shopee",
             language="en",
             variant="stable",
-            content={"title": "最新版标题"},
+            content=_compliant_content("最新版标题"),
             compliance_score=latest_score,
             content_confirmed_at=now if latest_confirmed else None,
             created_at=now,
@@ -2039,10 +2064,17 @@ def test_confirm_only_accepts_the_active_generation(client, auth) -> None:
     assert body["steps"][4]["completed"] is True
 
 
-# 保护套图前置条件：active 文案合规分必须 100；不满足时 409 且不落任何图片。
-def test_image_set_requires_active_generation_compliance_score_100(client, auth) -> None:
+# 保护套图前置条件：active 文案存在通用 high 时 409 且不落任何图片；
+# score<100 但只有 warn 的旧数据由闸门重新评估，不再仅凭分数阻断。
+def test_image_set_requires_active_generation_no_high_compliance(client, auth) -> None:
     client.headers.update(auth["admin"])
     product_id, old_id, _ = _seed_versions(client, old_score=94, latest_score=100)
+
+    with SessionLocal() as db:
+        generation = db.get(Generation, old_id)
+        assert generation is not None
+        generation.content = {"title": "Seamless Bra"}
+        db.commit()
 
     blocked = client.post(
         f"/api/v1/products/{product_id}/image-set/generate",
@@ -2091,9 +2123,9 @@ def _storage_snapshot() -> set[str]:
     return {str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()}
 
 
-# 保护 t67 导出闸门：只有“确认 + 100 分 + 本地报告允许”才生成 ZIP。
-# 4744 的真实场景是先确认、后改稿拿到 85 分；旧确认时间还在，不能用它放行。
-def test_generation_export_requires_100_score_and_writes_nothing(client, auth) -> None:
+# 保护导出闸门：确认后文案有通用 high 仍 409 且不写任何文件；
+# 旧 85 分本身不再阻断，阻断依据是重新检查后的 high 规则项。
+def test_generation_export_rejects_high_risk_and_writes_nothing(client, auth) -> None:
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=85
@@ -2102,25 +2134,20 @@ def test_generation_export_requires_100_score_and_writes_nothing(client, auth) -
     with SessionLocal() as db:
         generation = db.get(Generation, generation_id)
         assert generation is not None
-        generation.content = {
-            "title": "Seamless Bra",
-            "description": "Measure your underbust and bust. Made in China.",
-            "fabric": "Nylon 82% / Spandex 18%",
-            "care": "Hand wash cold / Line dry",
-            "size_chart": [{"size": "M", "underbust": "73-77", "bust": "83-87"}],
-        }
+        generation.content = {"title": "Seamless Bra"}
         generation.compliance_score = 85
         db.commit()
 
     response = client.post(f"/api/v1/generations/{generation_id}/export")
     assert response.status_code == 409
-    assert "85" in response.json()["detail"]
+    assert "高风险" in response.json()["detail"]
     assert response.headers["content-type"].startswith("application/json")
     assert _storage_snapshot() == files_before
 
 
-# 保护“无分不能导出”：确认过但还没检查合规，同样 409 且不写文件。
-def test_generation_export_rejects_missing_compliance_score(client, auth) -> None:
+# 保护“缺快照自动补检”：确认过但合规快照缺失时，导出闸门调用同一个
+# assess_compliance 落库后再放行，不再要求前端先手动点一次检查。
+def test_generation_export_rechecks_missing_compliance_snapshot(client, auth) -> None:
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100
@@ -2130,25 +2157,38 @@ def test_generation_export_rejects_missing_compliance_score(client, auth) -> Non
         generation = db.get(Generation, generation_id)
         assert generation is not None
         generation.compliance_score = None
+        generation.compliance_checks = None
+        generation.compliance_report = None
+        generation.compliance_content_hash = None
+        generation.compliance_checked_at = None
         db.commit()
-    files_before = _storage_snapshot()
     response = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert response.status_code == 409
-    assert "合规检查" in response.json()["detail"]
-    assert _storage_snapshot() == files_before
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.compliance_score == 100
+        assert stored.compliance_report is not None
+        assert stored.compliance_content_hash is not None
+        assert stored.compliance_checked_at is not None
 
 
-# 保护“分够但本地报告不允许”双保险：分数是 100，文案只有一个标题，
-# 本地规则会给出低分/警告；manifest 不能写 export_allowed:true 却仍给 ZIP。
-def test_generation_export_rejects_report_without_export_allowed(client, auth) -> None:
+# 保护“分够但文案有高风险”：分数是 100，文案只有一个标题，闸门会补检出
+# high 并 409；manifest 不能写 export_allowed:true 却仍给 ZIP。
+def test_generation_export_rejects_generic_high_risk(client, auth) -> None:
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100
     )
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = {"title": "Seamless Bra"}
+        db.commit()
     files_before = _storage_snapshot()
     response = client.post(f"/api/v1/generations/{generation_id}/export")
     assert response.status_code == 409
-    assert "合规检查未通过" in response.json()["detail"]
+    assert "高风险" in response.json()["detail"]
     assert _storage_snapshot() == files_before
 
 
@@ -2167,6 +2207,221 @@ def test_generation_export_allows_clean_100_score_with_manifest(client, auth) ->
         compliance = manifest["compliance"]
     assert compliance["score"] == 100
     assert compliance["export_allowed"] is True
+
+
+def test_generation_export_allows_warn_with_warning_header_and_manifest(
+    client, auth, monkeypatch
+) -> None:
+    """合规 2.0：通用 warn 允许导出，并在响应头与 manifest 带 warning 列表。"""
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id)
+    report = {
+        "score": 96,
+        "export_allowed": True,
+        "counts": {"pass": 7, "warn": 1, "high": 0},
+        "checks": [
+            {
+                "rule_id": "TEST-WARN",
+                "level": "warn",
+                "message": "这是一条非阻断警告",
+                "suggestion": "建议人工复核",
+            }
+        ],
+        "warnings": [
+            {
+                "rule_id": "TEST-WARN",
+                "level": "warn",
+                "message": "这是一条非阻断警告",
+                "suggestion": "建议人工复核",
+            }
+        ],
+        "rules_version": "generic-2.0-test",
+        "checked_at": "2026-12-20T00:00:00+00:00",
+    }
+    monkeypatch.setattr("app.routes.assess_compliance", lambda generation: dict(report))
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 200, response.text
+    assert response.headers["X-Compliance-Warning-Count"] == "1"
+    assert "TEST-WARN" in response.headers["X-Compliance-Warnings"]
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["score"] == 96
+    assert compliance["export_allowed"] is True
+    assert compliance["warnings"][0]["rule_id"] == "TEST-WARN"
+
+
+# 保护 P1 回归场景：标题含 Puning 时 /compliance 可能由 LLM 判 ORIGIN warn（94）；
+# 这份报告必须原样贯穿 /confirm→/export，导出不能用本地 ORIGIN_HINT 把它洗成 pass。
+def test_origin_warn_survives_confirm_and_export_from_saved_snapshot(
+    client, auth, monkeypatch
+) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=94
+    )
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = _compliant_content("Women's High-Waist Brief — Puning")
+        generation.content_confirmed_at = None
+        db.commit()
+
+    origin_check = {
+        "rule_id": "ORIGIN",
+        "category": "ORIGIN",
+        "level": "warn",
+        "message": "标题含 Puning，但详情未按目标市场写法标注原产地",
+        "suggestion": "补充 Made in Puning, Guangdong, China.",
+        "location": "description",
+    }
+    report = {
+        "generation_id": generation_id,
+        "score": 94,
+        "export_allowed": True,
+        "counts": {"pass": 7, "warn": 1, "high": 0},
+        "checks": [origin_check],
+        "warnings": [origin_check],
+        "rules_version": "generic-2.0-test",
+        "checked_at": datetime.now(UTC),
+    }
+    calls: list[str] = []
+
+    def fake_assess(generation: Generation) -> dict:
+        calls.append(generation.id)
+        return dict(report)
+
+    monkeypatch.setattr("app.routes.assess_compliance", fake_assess)
+
+    checked = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["score"] == 94
+
+    confirmed = client.post(f"/api/v1/generations/{generation_id}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    exported = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert exported.status_code == 200, exported.text
+    # /compliance 之后 confirm 与 export 都复用保存快照，不再重新调用 assess。
+    assert calls == [generation_id]
+    assert exported.headers["X-Compliance-Warning-Count"] == "1"
+    header_warnings = json.loads(exported.headers["X-Compliance-Warnings"])
+    assert header_warnings[0]["rule_id"] == "ORIGIN"
+    assert header_warnings[0]["level"] == "warn"
+    with zipfile.ZipFile(BytesIO(exported.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["score"] == 94
+    assert compliance["warnings"][0]["rule_id"] == "ORIGIN"
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.compliance_score == 94
+        assert stored.compliance_report is not None
+        assert stored.compliance_report["warnings"][0]["rule_id"] == "ORIGIN"
+
+
+# 保护“内容变更后 stale 重新检查”：快照 hash 与当前正文不一致时，闸门必须
+# 调同一个 assess_compliance 重算并落库，不能拿旧 100 分继续导出。
+def test_generation_export_rechecks_stale_compliance_snapshot(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id)
+    checked = client.post(f"/api/v1/generations/{generation_id}/compliance")
+    assert checked.status_code == 200, checked.text
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        old_hash = generation.compliance_content_hash
+        # 模拟迁移前旧数据/绕过 PATCH 的内容变更：版本仍带旧确认与旧快照，
+        # 但正文已经不再对应报告里的 hash。
+        generation.content = {"title": "Seamless Bra"}
+        db.commit()
+
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 409
+    assert "高风险" in response.json()["detail"]
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.compliance_content_hash != old_hash
+        assert any(
+            item.get("level") == "high"
+            for item in (stored.compliance_checks or [])
+        )
+
+
+# 保护“长图也走同一闸门”：高分旧快照不能给高风险文稿放行长图；
+# 合规正文通过闸门后，若没有套图则返回“还没有套图”，而不是绕过闸门。
+def test_long_image_uses_unified_compliance_gate(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    product_id, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    assert generation_id is not None
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = {"title": "Seamless Bra"}
+        db.commit()
+    blocked = client.get(f"/api/v1/products/{product_id}/long-image.png")
+    assert blocked.status_code == 409
+    assert "高风险" in blocked.json()["detail"]
+
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = _compliant_content()
+        db.commit()
+    no_images = client.get(f"/api/v1/products/{product_id}/long-image.png")
+    assert no_images.status_code == 409
+    assert "还没有套图" in no_images.json()["detail"]
+
+
+# 保护导出请求里的 content 覆盖：它等价于改稿，旧确认不能继续放行，
+# 且 409 回滚后数据库里保存的仍是被确认的旧正文。
+def test_generation_export_content_override_requires_reconfirmation(client, auth) -> None:
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100
+    )
+    _set_compliant_content(generation_id)
+    response = client.post(
+        f"/api/v1/generations/{generation_id}/export",
+        json={"content": _compliant_content("Changed title")},
+    )
+    assert response.status_code == 409
+    assert "确认" in response.json()["detail"]
+    with SessionLocal() as db:
+        stored = db.get(Generation, generation_id)
+        assert stored is not None
+        assert stored.content["title"] == "Seamless Bra"
+
+
+def test_tiktok_platform_reference_failure_does_not_block_export(
+    client, auth, monkeypatch
+) -> None:
+    """合规 2.0：平台参考计算失败时导出仍 200，manifest 标 platform_fallback。"""
+    client.headers.update(auth["admin"])
+    _, generation_id = _seed_workflow_product(
+        status="confirmed", generation_score=100, platform="tiktok"
+    )
+    _set_compliant_content(generation_id)
+
+    def boom(generation):
+        raise RuntimeError("platform reference unavailable")
+
+    monkeypatch.setattr("app.routes.evaluate_platform_rules", boom)
+    response = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["reference_only"] is True
+    assert compliance["platform_fallback"] is True
+    assert "平台规则参考暂不可用" in compliance["platform_error"]
 
 
 # 保护 active_generation 语义：历史版本即使 100 分也不能导出，
@@ -2212,8 +2467,10 @@ def _platform_report(**overrides) -> dict:
     return report
 
 
-# 保护 t84 硬闸门：TikTok 平台规则 warn/high 必须 409，不能出 ZIP 或写文件。
-def test_tiktok_export_blocks_platform_warn_or_high(client, auth, monkeypatch) -> None:
+# 合规 2.0：TikTok 平台规则 warn/high 只写进参考字段，不再阻断导出。
+def test_tiktok_export_platform_warn_or_high_is_reference_only(
+    client, auth, monkeypatch
+) -> None:
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100, platform="tiktok"
@@ -2231,34 +2488,39 @@ def test_tiktok_export_blocks_platform_warn_or_high(client, auth, monkeypatch) -
         platform_score=94,
     )
     monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
-    files_before = _storage_snapshot()
     response = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert response.status_code == 409, response.text
-    detail = response.json()["detail"]
-    assert "TikTok 平台合规未通过" in detail
-    assert "TIKTOK-TITLE-FORMAT-001" in detail
-    assert _storage_snapshot() == files_before
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["reference_only"] is True
+    assert compliance["platform_export_allowed"] is False
+    assert compliance["platform_score"] == 94
+    assert compliance["platform_checks"][0]["rule_id"] == "TIKTOK-TITLE-FORMAT-001"
 
 
-# 保护 t84 硬闸门：缺数据（可补）或未实现 skipped 必须 409，且写明原因。
-def test_tiktok_export_blocks_missing_data_or_unimplemented(client, auth) -> None:
+# 合规 2.0：平台缺数据（可补）/未实现 skipped 只作为参考，不阻断导出。
+def test_tiktok_export_platform_missing_data_is_reference_only(
+    client, auth
+) -> None:
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100, platform="tiktok"
     )
     _set_compliant_content(generation_id)
-    files_before = _storage_snapshot()
     response = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert response.status_code == 409, response.text
-    detail = response.json()["detail"]
-    assert "TikTok 平台合规未通过" in detail
-    assert "缺 " in detail or "缺少必需数据" in detail
-    assert "TIKTOK-" in detail
-    assert _storage_snapshot() == files_before
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["reference_only"] is True
+    assert compliance["platform_export_allowed"] is False
+    assert compliance["platform_skipped"] > 0
+    assert "TIKTOK-" in json.dumps(compliance["rules_skipped_details"])
 
 
-# t89：manual-only skipped 未确认必须 409；确认后导出 200，manifest 标记已确认。
-def test_tiktok_export_requires_manual_confirmation(
+# 合规 2.0：manual-only skipped 未确认不阻断导出；确认后 manifest 仍标记已确认。
+def test_tiktok_export_manual_confirmation_is_advisory(
     client, auth, monkeypatch
 ) -> None:
     client.headers.update(auth["admin"])
@@ -2285,12 +2547,17 @@ def test_tiktok_export_requires_manual_confirmation(
         ],
     )
     monkeypatch.setattr("app.routes.evaluate_platform_rules", lambda generation: report)
-    files_before = _storage_snapshot()
-    blocked = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert blocked.status_code == 409, blocked.text
-    assert "TIKTOK-IMAGE-005" in blocked.json()["detail"]
-    assert "image.visual_analysis" in blocked.json()["detail"]
-    assert _storage_snapshot() == files_before
+    unconfirmed = client.post(f"/api/v1/generations/{generation_id}/export")
+    assert unconfirmed.status_code == 200, unconfirmed.text
+    assert unconfirmed.headers["X-Manual-Review-Confirmed"] == "false"
+    with zipfile.ZipFile(BytesIO(unconfirmed.content)) as archive:
+        unconfirmed_compliance = json.loads(archive.read("manifest.json"))[
+            "compliance"
+        ]
+    assert unconfirmed_compliance["export_allowed"] is True
+    assert unconfirmed_compliance["reference_only"] is True
+    assert unconfirmed_compliance["manual_review_required"] is True
+    assert unconfirmed_compliance["manual_review_confirmed"] is False
 
     # 人工确认（幂等 upsert）：没传 fields 时由后端从 missing_fields 补。
     confirmed = client.post(
@@ -3070,8 +3337,8 @@ def test_listing_export_contains_seller_profile_and_missing_placeholders(
     assert "Tax: 未提供" in text
 
 
-def test_tiktok_global_region_blocks_compliance_and_export(client, auth) -> None:
-    """t88：TikTok 未选市场时合规返回 platform_error，导出 409，不再按 GLOBAL 误判。"""
+def test_tiktok_global_region_is_reference_only(client, auth) -> None:
+    """合规 2.0：TikTok 未选市场时平台参考报错，但不阻断通用合规/导出。"""
     client.headers.update(auth["admin"])
     product_id, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100, platform="tiktok"
@@ -3092,17 +3359,22 @@ def test_tiktok_global_region_blocks_compliance_and_export(client, auth) -> None
     assert "market_region" in body["platform_error"]
     assert body["platform_checks"] == []
     assert body["platform_export_allowed"] is False
-    assert body["export_allowed"] is False
+    assert body["export_allowed"] is True
+    assert body["reference_only"] is True
 
     exported = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert exported.status_code == 409, exported.text
-    assert "目标市场" in exported.json()["detail"]
+    assert exported.status_code == 200, exported.text
+    with zipfile.ZipFile(BytesIO(exported.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["reference_only"] is True
+    assert "market_region" in compliance["platform_error"]
 
 
 def test_tiktok_manual_review_partial_and_blocking_skipped(
     client, auth, monkeypatch
 ) -> None:
-    """部分确认仍 409；blocking skipped 即使人工确认 manual 项也不能导出。"""
+    """合规 2.0：部分确认/blocking skipped 只影响平台参考，不影响通用导出。"""
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100, platform="tiktok"
@@ -3140,9 +3412,15 @@ def test_tiktok_manual_review_partial_and_blocking_skipped(
     )
     assert first.status_code == 200, first.text
     partial = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert partial.status_code == 409, partial.text
-    assert "TIKTOK-IP-002" in partial.json()["detail"]
-    assert "product.attributes.brand" in partial.json()["detail"]
+    assert partial.status_code == 200, partial.text
+    with zipfile.ZipFile(BytesIO(partial.content)) as archive:
+        partial_compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert partial_compliance["export_allowed"] is True
+    assert partial_compliance["reference_only"] is True
+    assert partial_compliance["manual_review_confirmed"] is False
+    assert partial_compliance["manual_review_pending_rule_ids"] == [
+        "TIKTOK-IP-002"
+    ]
 
     # 幂等 upsert：同一 rule_id 再确认只更新原记录，GET 仍只有一条。
     again = client.post(
@@ -3192,9 +3470,13 @@ def test_tiktok_manual_review_partial_and_blocking_skipped(
         "app.routes.evaluate_platform_rules", lambda generation: blocking_report
     )
     still_blocked = client.post(f"/api/v1/generations/{generation_id}/export")
-    assert still_blocked.status_code == 409, still_blocked.text
-    assert "TikTok 平台合规未通过" in still_blocked.json()["detail"]
-    assert "TIKTOK-IMAGE-001" in still_blocked.json()["detail"]
+    assert still_blocked.status_code == 200, still_blocked.text
+    with zipfile.ZipFile(BytesIO(still_blocked.content)) as archive:
+        compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert compliance["export_allowed"] is True
+    assert compliance["reference_only"] is True
+    assert compliance["platform_export_allowed"] is False
+    assert compliance["platform_blocking_skipped"] == ["TIKTOK-IMAGE-001"]
 
 
 def test_tiktok_manual_review_roles_and_invalid_rule(client, auth, monkeypatch) -> None:
@@ -3257,7 +3539,7 @@ def test_tiktok_manual_review_roles_and_invalid_rule(client, auth, monkeypatch) 
 def test_tiktok_manual_review_revoke_reject_and_reconfirm(
     client, auth, monkeypatch
 ) -> None:
-    """t93：确认→撤销→409；重复撤销幂等；驳回→409；再确认→200。"""
+    """t93 + 合规 2.0：撤销/驳回只改变平台参考确认状态，不阻断通用导出。"""
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100, platform="tiktok"
@@ -3305,10 +3587,14 @@ def test_tiktok_manual_review_revoke_reject_and_reconfirm(
     assert body["revoked_at"]
     assert body["review_note"] == "复核发现图片缺失"
 
-    blocked = client.post(f"{base}/export")
-    assert blocked.status_code == 409, blocked.text
-    assert "TIKTOK-IMAGE-005" in blocked.json()["detail"]
-    assert "image.visual_analysis" in blocked.json()["detail"]
+    revoked_export = client.post(f"{base}/export")
+    assert revoked_export.status_code == 200, revoked_export.text
+    assert revoked_export.headers["X-Manual-Review-Confirmed"] == "false"
+    with zipfile.ZipFile(BytesIO(revoked_export.content)) as archive:
+        revoked_compliance = json.loads(archive.read("manifest.json"))["compliance"]
+    assert revoked_compliance["export_allowed"] is True
+    assert revoked_compliance["manual_review_confirmed"] is False
+    assert revoked_compliance["manual_reviews"] == []
 
     # 重复撤销幂等：状态不变，不刷新审计时间/备注。
     again = client.post(
@@ -3347,8 +3633,8 @@ def test_tiktok_manual_review_revoke_reject_and_reconfirm(
     assert rejected.json()["revoked_by"] == "管理员"
     assert rejected.json()["review_note"] == "驳回：图片仍不可见"
     rejected_export = client.post(f"{base}/export")
-    assert rejected_export.status_code == 409, rejected_export.text
-    assert "TIKTOK-IMAGE-005" in rejected_export.json()["detail"]
+    assert rejected_export.status_code == 200, rejected_export.text
+    assert rejected_export.headers["X-Manual-Review-Confirmed"] == "false"
 
     # 重复驳回幂等，再次确认仍可覆盖 rejected。
     rejected_again = client.post(
@@ -3541,7 +3827,7 @@ def test_content_edit_invalidates_compliance_and_manual_reviews(
 ) -> None:
     """改稿后旧分/旧 checks/旧人工确认全部失效；recheck=false 仍要重算。"""
     client.headers.update(auth["admin"])
-    product_id, generation_id = _seed_workflow_product(
+    _product_id, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100
     )
     with SessionLocal() as db:
@@ -3640,21 +3926,26 @@ def test_product_fact_change_stales_generation_and_blocks_export(
     assert "失效" in image_export.json()["detail"] or "stale" in image_export.json()["detail"]
 
 
-def test_confirm_generation_requires_compliance_100(client, auth) -> None:
-    """确认是最终签字，不能绕过第 4 步：96 分/未检查都 409。"""
+def test_confirm_generation_blocks_high_compliance(client, auth) -> None:
+    """确认是最终签字，不能绕过第 4 步：通用 high 时 409。"""
     client.headers.update(auth["admin"])
     _, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=96
     )
+    with SessionLocal() as db:
+        generation = db.get(Generation, generation_id)
+        assert generation is not None
+        generation.content = {"title": "Seamless Bra"}
+        db.commit()
     response = client.post(f"/api/v1/generations/{generation_id}/confirm")
     assert response.status_code == 409, response.text
     assert "合规" in response.json()["detail"]
 
 
-def test_model_image_gate_blocks_failed_compliance_checks(
+def test_model_image_gate_blocks_high_compliance_checks(
     client, auth
 ) -> None:
-    """模特图与套图/导出共用闸门：checks 有 warn 时 100 分也不能放行。"""
+    """模特图与套图/导出共用闸门：通用 high 必须阻断；warn 由其他用例覆盖。"""
     client.headers.update(auth["admin"])
     product_id, generation_id = _seed_workflow_product(
         status="confirmed", generation_score=100
@@ -3662,9 +3953,7 @@ def test_model_image_gate_blocks_failed_compliance_checks(
     with SessionLocal() as db:
         generation = db.get(Generation, generation_id)
         assert generation is not None
-        generation.compliance_checks = [
-            {"rule_id": "TEST-RULE", "level": "warn", "message": "未通过"}
-        ]
+        generation.content = {"title": "Seamless Bra"}
         db.commit()
 
     response = client.post(

@@ -22,10 +22,11 @@ import {
   useState,
 } from "react";
 
+import Link from "next/link";
+
 import {
   checkCompliance,
   confirmGeneration,
-  dataFieldLabel,
   marketRegionLabel,
   translateBatch,
   type ComplianceResult,
@@ -123,9 +124,9 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     original: TranslationMap;
     current: TranslationMap;
   }>({ original: {}, current: {} });
-  // t90：文案确认页展示“引用市场 / 规则版本 / 卖家资料 / 人工复核状态”。
-  // 这里重新调用合规检查是为了取得当前 generation 的规则版本与人工确认记录；
-  // 不展示“平台通过/分数”结论，避免把第 5 步当成第二个合规页。
+  // 文案确认页展示“引用市场 / 规则版本 / 卖家资料”；
+  // 平台参考与人工复核留痕已迁到独立的平台参考页，不参与导出闸门。
+  // 这里重新调用合规检查只是为了取得当前 generation 的规则版本与卖家信息。
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
   const [complianceLoading, setComplianceLoading] = useState(false);
   const [complianceError, setComplianceError] = useState("");
@@ -245,24 +246,8 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
       ? { original: translationSource(original), current: translationSource(current) }
       : translations;
   const showTranslating = generation.language !== "zh" && translating;
-  const isTikTok = generation.platform === "tiktok";
   const marketText = marketRegionLabel(compliance?.market_region ?? product.market_region);
   const rulesVersion = compliance?.rules_version ?? (complianceLoading ? "检查中…" : "—");
-  const multiMaterialWarning = (compliance?.platform_checks ?? []).find(
-    (check) => check.rule_id === "TIKTOK-COMPOSITION-003" && check.level === "warn",
-  );
-  // 只展示“当前目标市场/规则版本仍要求人工复核”的确认记录：
-  // 切换市场或规则重算后，manual_reviews 里可能还留着上一次检查的旧规则记录，
-  // 例如 TH 确认过 IMAGE-005，切到 US 后当前 manual_review_rule_ids 为空。
-  // 不按当前 manual_review_rule_ids 过滤，会让卖家误以为当前市场也已经人工确认。
-  const manualRuleIds = compliance?.manual_review_rule_ids ?? [];
-  const manualReviews = (compliance?.manual_reviews ?? []).filter((review) =>
-    manualRuleIds.includes(review.rule_id),
-  );
-  const manualPending = compliance?.manual_review_pending_rule_ids ?? [];
-  const confirmedReviewCount = manualReviews.filter(
-    (review) => review.status === "confirmed",
-  ).length;
   const sellerFields: { label: string; value: string }[] = [
     { label: "联系人", value: product.contact_name || "未提供" },
     { label: "电话", value: product.contact_phone || "未提供" },
@@ -280,12 +265,6 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
             : "未提供",
     },
   ];
-  const confirmedAt = (value?: string | null) => {
-    if (!value) return "—";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN");
-  };
-
   useEffect(() => {
     // 翻译真实进度不可得，用“趋近 90%”的缓动进度条安抚等待；
     // 90% 封顶，等接口返回后组件整体切换状态。
@@ -389,7 +368,7 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
 
       <section className="rounded-2xl border border-[#e1e9e6] bg-white p-5">
         <h3 className="text-sm font-semibold text-[#1f2a2a]">
-          文案引用信息（目标市场 / 规则版本 / 卖家资料 / 人工复核）
+          文案引用信息（目标市场 / 规则版本 / 卖家资料）
         </h3>
         {complianceError ? (
           <p className="mt-2 text-xs text-[#b42318]">合规信息加载失败：{complianceError}</p>
@@ -400,9 +379,6 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
           </span>
           <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-[#1f2a2a]">
             规则版本：{rulesVersion}
-          </span>
-          <span className="rounded-full border border-[#d9e2e0] bg-[#f7faf9] px-2.5 py-1 text-[#1f2a2a]">
-            平台：{generation.platform}
           </span>
         </div>
         <div className="mt-4">
@@ -419,85 +395,16 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
             ))}
           </div>
         </div>
-        {multiMaterialWarning ? (
-          <div className="mt-4 rounded-lg border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-3 text-xs leading-5 text-[#8a5a16]">
-            <div className="font-semibold">多材质提示（TIKTOK-COMPOSITION-003）</div>
-            <p className="mt-1">{multiMaterialWarning.message}</p>
-            {multiMaterialWarning.suggestion ? (
-              <p className="mt-1">建议：{multiMaterialWarning.suggestion}</p>
-            ) : null}
-          </div>
-        ) : null}
-        {isTikTok ? (
-          <div className="mt-4 rounded-lg border border-[#e1e9e6] bg-[#f7faf9] px-4 py-3 text-xs leading-5">
-            <div className="font-semibold text-[#1f2a2a]">人工复核确认</div>
-            {compliance?.manual_review_required ? (
-              compliance.manual_review_confirmed ? (
-                <p className="mt-1 text-[#0f6b5c]">
-                  全部人工复核项已确认（{confirmedReviewCount} 条），可进入第 6 步导出；导出仍会附带人工复核 warning。
-                </p>
-              ) : (
-                <p className="mt-1 text-[#8a5a16]">
-                  仍有 {manualPending.length} 条人工复核规则待确认
-                  {manualPending.length > 0 ? `：${manualPending.join("、")}` : ""}。请回到第 4 步逐条确认，否则导出会被 409 拒绝。
-                </p>
-              )
-            ) : (
-              <p className="mt-1 text-[#5b6b6b]">
-                {complianceLoading ? "正在读取人工复核状态…" : "当前版本没有人工复核项，无需人工确认。"}
-              </p>
-            )}
-            {manualReviews.length > 0 ? (
-              <div className="mt-2 space-y-1">
-                {manualReviews.map((review) => {
-                  // t93：撤销/驳回后记录仍在 manual_reviews 中（status 不再是 confirmed），
-                  // 文案确认页不能把历史上确认过、当前已撤销的记录说成“已确认”。
-                  const statusLabel =
-                    review.status === "revoked"
-                      ? "已撤销 · 待重新确认"
-                      : review.status === "rejected"
-                        ? "已驳回 · 待重新确认"
-                        : "已确认";
-                  return (
-                    <div className="rounded border border-[#e1e9e6] bg-white px-2.5 py-2" key={review.id}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-[#1f2a2a]">{review.rule_id}</span>
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                            review.status === "confirmed"
-                              ? "border-[#cfe0da] bg-[#eaf4f0] text-[#0f6b5c]"
-                              : "border-[#efd3a3] bg-[#fdf1de] text-[#8a5a16]"
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
-                        <span className="text-[#5b6b6b]">
-                          确认人：{review.confirmed_by || "—"} · 确认时间：{confirmedAt(review.confirmed_at)}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-[#5b6b6b]">
-                        确认字段：
-                        {review.fields.length > 0
-                          ? review.fields.map((field) => `${dataFieldLabel(field)}（${field}）`).join("、")
-                          : "—"}
-                      </div>
-                      {review.note ? (
-                        <div className="mt-1 text-[#5b6b6b]">确认备注：{review.note}</div>
-                      ) : null}
-                      {review.revoked_at || review.revoked_by || review.review_note ? (
-                        <div className="mt-1 text-[#8a5a16]">
-                          最近撤销/驳回记录：操作人 {review.revoked_by || "—"} · 时间{" "}
-                          {confirmedAt(review.revoked_at)}
-                          {review.review_note ? ` · 原因：${review.review_note}` : ""}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="mt-4 text-[11px] leading-5 text-[#5b6b6b]">
+          平台规则、来源与人工复核留痕已移到{" "}
+          <Link
+            className="font-medium text-[#0f6b5c] underline"
+            href={`/products/${product.id}/platform-ref?generation=${generation.id}`}
+          >
+            平台参考（仅供参考）
+          </Link>
+          ：不参与导出闸门，也不代表平台审核结果；导出只看通用 8 条的高风险项。
+        </div>
       </section>
 
       {translationPartial ? (

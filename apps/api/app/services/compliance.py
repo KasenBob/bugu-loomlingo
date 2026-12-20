@@ -1,14 +1,15 @@
 """合规规则引擎（不依赖大模型的硬底线）：8 项检查 + 百分制评分。
 
 【输入】generation 对象（title/description/bullets/keywords/content）。
-【输出】{generation_id, score(0~100), counts{warn,high,pass}, checks[{rule_id,
-        level, message, suggestion}], rules_version, checked_at}。
-        评分公式：100 - 6×warn - 15×high，最低 0；score==100 才允许导出。
+【输出】{generation_id, score(0~100), export_allowed, counts{warn,high,pass},
+        checks[{rule_id, level, message, suggestion}], warnings, rules_version, checked_at}。
+        评分公式：100 - 6×warn - 15×high，最低 0。合规 2.0 起导出只看
+        “通用高风险(high)==0”：warn 不再阻断导出，但会进 warnings 供前端/清单展示。
 【外部 API】无。刻意做成纯函数，离线可跑、可单测、可做红队回归。
 【失败回退】它本身就是 LLM 合规（compliance_llm.py）失败时的兜底，
         所以这里不允许再抛网络类异常，只做字符串与正则判断。
-【六步位置】第 4 步「合规检查」：写库的 score 决定第 5 步文案确认与
-        第 6 步套图导出是否解锁（workflow.py 中 _compliance_passed）。
+【六步位置】第 4 步「合规检查」：写库的 checks/score 决定第 5 步文案确认与
+        第 6 步套图导出是否解锁（workflow.py 中 _compliance_passed 只看 high）。
 """
 
 from __future__ import annotations
@@ -423,9 +424,10 @@ def check_listing(generation: Generation) -> dict[str, Any]:
     return {
         "generation_id": generation.id,
         "score": score,
-        "export_allowed": counts["warn"] == 0 and counts["high"] == 0,
+        "export_allowed": counts["high"] == 0,
         "counts": counts,
         "checks": checks,
+        "warnings": [dict(item) for item in checks if item["level"] == "warn"],
         "rules_version": RULES_VERSION,
         "checked_at": datetime.now(UTC),
     }

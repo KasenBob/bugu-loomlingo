@@ -342,9 +342,12 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
     result = {
         "generation_id": generation.id,
         "score": score,
-        "export_allowed": counts["warn"] == 0 and counts["high"] == 0,
+        # 合规 2.0：只有通用高风险(high)阻断导出；warn 会保留在 warnings 里，
+        # 但不再把 96 分这种“带警告”的稿子卡死。
+        "export_allowed": counts["high"] == 0,
         "counts": counts,
         "checks": checks,
+        "warnings": [dict(item) for item in checks if item["level"] == "warn"],
         "rules_version": RULES_VERSION,
         "checked_at": datetime.now(UTC),
     }

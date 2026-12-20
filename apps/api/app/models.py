@@ -166,6 +166,13 @@ class Generation(Base):
     content_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     compliance_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     compliance_checks: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
+    # 合规结论必须和“哪一版正文、何时算的、完整报告是什么”绑在一起：
+    # 导出/确认/套图只复用这份快照；正文 hash 不一致或没有快照时重跑 assess_compliance。
+    compliance_content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    compliance_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    compliance_report: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # 生成时商品事实（标题/品类/attributes，含尺码、面料、洗护）的指纹。
     # 商品事实改动后，旧文案即使还留着 100 分/确认时间也不能再导出；
     # "stale" 是显式失效哨兵。老数据为空视为未记录指纹（兼容历史行）。

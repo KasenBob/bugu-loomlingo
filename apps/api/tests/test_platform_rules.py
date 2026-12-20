@@ -443,20 +443,23 @@ def _platform_report(**overrides) -> dict:
     return report
 
 
-def test_platform_gate_blocks_generic_export_when_data_missing(monkeypatch) -> None:
-    """t84：缺数据/未实现 skipped 会让通用 export_allowed 也变为 false。"""
+def test_platform_reference_does_not_override_generic_export_when_data_missing(
+    monkeypatch,
+) -> None:
+    """合规 2.0：平台缺数据/未实现 skipped 只作为参考，不改变通用 export_allowed。"""
     monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: _pass_all())
     result = compliance_llm.assess_compliance(_generation(region="TH"))
     assert result["checks"] and all(item["level"] == "pass" for item in result["checks"])
     assert result["platform_export_allowed"] is False
-    assert result["export_allowed"] is False
+    assert result["export_allowed"] is True
+    assert result["reference_only"] is True
     assert result["platform_blocking_skipped"]
     assert result["manual_fields"]
     assert "人工复核项未自动验证" in result["manual_review_warning"]
 
 
-def test_platform_gate_manifest_requires_manual_confirmation(monkeypatch) -> None:
-    """t89：manual-only skipped 未确认时 export_allowed=false；确认后才放行。"""
+def test_platform_reference_manual_confirmation_is_advisory(monkeypatch) -> None:
+    """合规 2.0：人工待确认项只记录状态，不阻断通用导出。"""
     monkeypatch.setattr(
         "app.services.platform_rules.evaluate_platform_rules",
         lambda generation: _platform_report(
@@ -478,7 +481,8 @@ def test_platform_gate_manifest_requires_manual_confirmation(monkeypatch) -> Non
         "checked_at": None,
     }
     result = attach_platform_fields(generation, dict(generic))
-    assert result["export_allowed"] is False
+    assert result["export_allowed"] is True
+    assert result["reference_only"] is True
     assert result["manual_review_required"] is True
     assert result["manual_review_confirmed"] is False
     assert result["manual_review_pending_rule_ids"] == ["TIKTOK-IMAGE-005"]
@@ -501,13 +505,14 @@ def test_platform_gate_manifest_requires_manual_confirmation(monkeypatch) -> Non
     assert confirmed_result["manual_review_pending_rule_ids"] == []
     assert confirmed_result["manual_reviews"][0]["rule_id"] == "TIKTOK-IMAGE-005"
 
-    # t93：撤销/驳回后只认 confirmed，导出立即回到禁止；审计字段同步进报告。
+    # t93 + 合规 2.0：撤销/驳回只认 confirmed 作为确认状态，不阻断通用导出；
+    # 审计字段仍同步进平台参考报告。
     generation.manual_reviews[0].status = "revoked"
     generation.manual_reviews[0].revoked_by = "复核员"
     generation.manual_reviews[0].revoked_at = datetime.now(UTC)
     generation.manual_reviews[0].review_note = "复核有误"
     revoked_result = attach_platform_fields(generation, dict(generic))
-    assert revoked_result["export_allowed"] is False
+    assert revoked_result["export_allowed"] is True
     assert revoked_result["manual_review_confirmed"] is False
     assert revoked_result["manual_review_pending_rule_ids"] == ["TIKTOK-IMAGE-005"]
     assert revoked_result["manual_reviews"][0]["status"] == "revoked"

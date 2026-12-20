@@ -7,7 +7,7 @@
 【失败回退】没有任何新表或迁移：老数据直接可读；active_generation_id
         悬空或指向别的商品时视为无效而不是"猜一个"，避免前端展示错版本。
 【六步位置】全局：前端进度条、各写接口的 409 前置校验、导出按钮的解锁
-        条件都以这里的派生结果为准（第 4 步要求合规分 100 才解锁第 5 步）。
+        条件都以这里的派生结果为准（合规 2.0：第 4 步只要求无通用高风险项）。
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ STEP_BLOCKING_REASONS = {
     1: "请先上传样衣并完成识别",
     2: "请先确认全部属性",
     3: "请先生成内容",
-    4: "请先完成合规检查并确保通过",
+    4: "请先完成合规检查并处理高风险项",
     5: "请先确认对外文案",
     6: "请先生成套图或上传图片",
 }
@@ -188,27 +188,28 @@ def _images_count(db: Session, product_id: str) -> int:
     )
 
 
-# 合规只有 100 分才算通过：warn 也扣分，所以带 warn 的文案
-# 不能解锁第 5 步——这是产品选择"零告警"而不是"及格线"。
+# 合规 2.0：只有通用高风险(high)阻断流程；warn 提醒但可继续。
 def _compliance_passed(latest: Generation | None) -> bool:
     """
-    判断最近一版文案的合规分是否达标（>=100 才解锁下一步）。
+    判断最近一版文案是否通过合规（无通用 high）。
 
     参数：latest —— 最近一版 generation，可为 None。
-    返回：bool；未检查过（score 为 None）或低于 100 都返回 False。
-    回退：不重新计算，只读存量分数——分数由合规服务写入。
+    返回：bool；未检查过（score 为 None）返回 False；有 checks 时按是否存在
+          level=high 判断（warn 可放行）；旧数据 checks 为空时兼容按 score>=100。
+    回退：不重新计算，只读存量 checks/score。
     流程：第4步 合规检查（它的完成状态决定第5步是否解锁）。
     """
-    return bool(
-        latest is not None
-        and latest.compliance_score is not None
-        and latest.compliance_score >= 100
-    )
+    if latest is None or latest.compliance_score is None:
+        return False
+    checks = latest.compliance_checks or []
+    if checks:
+        return not any(item.get("level") == "high" for item in checks)
+    return latest.compliance_score >= 100
 
 
 # 状态机全部用"已完成的前置条件"推导，六个布尔值逐个与前面的与：
 # step1 有识别结果；step2 属性确认；step3 有生效版本；
-# step4 合规 100；step5 文案确认；step6 有图片。
+# step4 无通用高风险；step5 文案确认；step6 有图片。
 # current_step = 第一个未完成的步骤（全完成时停在 6），
 # 未完成步骤给 blocking_reason，已完成步骤的 blocking_reason 必须为 None，
 # 否则前端会在绿色对勾旁边显示红字。

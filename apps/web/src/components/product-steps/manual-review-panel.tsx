@@ -3,7 +3,7 @@
 /**
  * 第 4 步「人工复核确认」面板（t89 接口 / t90 前端 / t93 撤销驳回）
  *
- * 位置：compliance-step.tsx 的 TikTok 导出闸门区域内。
+ * 位置：平台参考页（/products/[id]/platform-ref）；合规 2.0 起仅作人工复核留痕，不影响导出闸门。
  * 输入：generationId（当前文案版本 id）、compliance（最近一次合规检查结果）、
  *       onRefreshed(next)（确认成功并重新检查后回写父组件）。
  * 输出：调用 createManualReview 提交 rule_id/fields/note，或调用 revokeManualReview /
@@ -17,7 +17,7 @@
  * 为什么这样写：
  * - 后端规定只有 manual-only skipped 的规则可以确认；缺数据（blocking）提交会被 409，
  *   前端只列出 manual_review_rule_ids 中的规则，不要给用户“点一下就能绕过”的错觉。
- * - 人工确认不会把规则变成“通过”，也不改合规分；它只是允许导出并附带 warning。
+ * - 人工确认不会把规则变成“通过”，也不改合规分；它只记录人工已核对，导出门禁只看通用高风险。
  * - 确认动作以**服务端返回**为准：POST 成功后必须重新跑 checkCompliance 拿最新
  *   manual_review_confirmed / pending_rule_ids，不能前端自己把 pending 清掉。
  * 学生容易踩的坑：
@@ -25,7 +25,7 @@
  * - 重复确认是幂等 upsert，允许改备注后再次确认；
  * - 403 表示当前角色无权限，409 表示规则不是 manual-only / 缺少字段，要原样展示中文错误。
  * - t93 撤销/驳回后后端只认 status=confirmed；前端不能自己把行改成“已确认”，必须重新
- *   checkCompliance 后再渲染，否则刷新页面会与导出闸门 409 不一致。撤销人/时间和原因来自
+ *   checkCompliance 后再渲染，避免刷新后与平台参考页显示的记录不一致。撤销人/时间和原因来自
  *   同一条记录的审计字段，再次确认后仍会保留，不要覆盖丢失。
  */
 
@@ -116,7 +116,7 @@ export function ManualReviewPanel({
         fields: detail.missing_fields ?? [],
         note: notes[ruleId]?.trim() || undefined,
       });
-      // 以服务端重算结果为准：确认完成状态、剩余 pending、导出闸门都可能变化。
+      // 以服务端重算结果为准：确认完成状态、剩余 pending 与留痕记录都可能变化。
       const fresh = await checkCompliance(generationId);
       onRefreshed(fresh);
     } catch (err) {
@@ -143,7 +143,7 @@ export function ManualReviewPanel({
       } else {
         await rejectManualReview(generationId, ruleId, note);
       }
-      // 撤销/驳回会立刻影响导出闸门和 pending_rule_ids，必须重新跑合规检查，
+      // 撤销/驳回会改变 pending_rule_ids 与留痕状态，必须重新跑合规检查，
       // 不能只在前端本地把该行改成“待确认”。
       const fresh = await checkCompliance(generationId);
       onRefreshed(fresh);
@@ -172,11 +172,11 @@ export function ManualReviewPanel({
     <section className="mt-4 rounded-2xl border border-[#e1e9e6] bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold">人工复核确认（t89 / t93）</h2>
+          <h2 className="text-sm font-semibold">人工复核留痕（参考）</h2>
           <p className="mt-1 text-[10px] leading-5 text-[#5b6b6b]">
-            仅“手动录入类”skipped 可逐条确认：确认后只代表人工已核对、允许导出并附带 warning，
-            不代表规则自动通过，也不改变合规分。缺数据/未实现类 skipped 不能在这里确认。
-            已确认项可“撤销确认”或“驳回”，操作后会立即重算闸门并回到待确认（保留撤销/驳回人和时间）。
+            仅“手动录入类”skipped 可逐条记录人工核对：确认只代表人工已核对，不代表规则自动通过，也不改变合规分；
+            平台参考页不做导出拦截，导出门禁只看通用 8 条的高风险。缺数据/未实现类 skipped 不能在这里确认。
+            已确认项可“撤销确认”或“驳回”（保留撤销/驳回人和时间）。
           </p>
         </div>
         <span
@@ -194,11 +194,11 @@ export function ManualReviewPanel({
 
       {allConfirmed ? (
         <p className="mt-3 rounded-lg border border-[#cfe0da] bg-[#f4faf7] px-3 py-2 text-[10px] leading-5 text-[#0f6b5c]">
-          全部人工复核项已确认，导出闸门放行并附带 warning；确认人/时间见下表。
+          全部人工复核项已记录为已核对；确认人/时间见下表（不影响导出闸门）。
         </p>
       ) : (
         <p className="mt-3 rounded-lg border border-[#efd3a3] bg-[#fffaf1] px-3 py-2 text-[10px] leading-5 text-[#8a5a0a]">
-          还有人工复核项未确认：导出仍会被后端 409 拒绝；请逐条勾选“已人工核对”并保存确认。
+          还有人工复核项未确认：仅影响平台参考留痕，不阻断导出；可逐条勾选“已人工核对”并保存记录。
           {pendingIds.length > 0 ? `（待确认：${pendingIds.join("、")}）` : ""}
         </p>
       )}

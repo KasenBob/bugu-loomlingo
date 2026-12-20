@@ -6,6 +6,7 @@
 
 from app.models import Generation, Product
 from app.services.compliance import check_listing
+from app.services.compliance_llm import score_checks
 
 
 def _generation(description: str, language: str) -> Generation:
@@ -71,3 +72,42 @@ def test_origin_rule_accepts_local_translations() -> None:
         result = check_listing(_generation(text, language))
         origin = next(item for item in result["checks"] if item["rule_id"] == "ORIGIN")
         assert origin["level"] == "pass", (language, origin)
+
+
+def _score_fixture(level: str) -> dict:
+    generation = _generation("Soft brief for everyday wear.", "en")
+    generation.platform = "shopee"
+    generation.product = Product(
+        id="p-score",
+        sku="SCORE-1",
+        title="Test product",
+        garment_type="bra",
+        attributes={},
+    )
+    checks = [
+        {"rule_id": rule_id, "level": "pass", "message": "ok", "suggestion": ""}
+        for rule_id in (
+            "TITLE_LENGTH",
+            "CLAIM_EFFICACY",
+            "ABSOLUTE",
+            "SIZE_CHART",
+            "FABRIC",
+            "ORIGIN",
+            "CARE",
+            "KEYWORDS",
+        )
+    ]
+    next(item for item in checks if item["rule_id"] == "ABSOLUTE")["level"] = level
+    return score_checks(generation, checks)
+
+
+def test_generic_compliance_warn_allows_export_but_high_blocks() -> None:
+    """合规 2.0：通用 warn 只进 warnings，不阻断；通用 high 仍阻断导出。"""
+    warn_result = _score_fixture("warn")
+    assert warn_result["counts"]["high"] == 0
+    assert warn_result["export_allowed"] is True
+    assert warn_result["warnings"][0]["rule_id"] == "ABSOLUTE"
+
+    high_result = _score_fixture("high")
+    assert high_result["export_allowed"] is False
+    assert high_result["warnings"] == []

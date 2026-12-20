@@ -118,10 +118,10 @@ from app.schemas import (
     AttributeUpdate,
     AutoEvidenceOut,
     AutoEvidenceRequest,
-    BatchGenerateRequest,
     BatchDeleteFailure,
     BatchDeleteOut,
     BatchDeleteRequest,
+    BatchGenerateRequest,
     BatchGenerationError,
     BatchGenerationOut,
     ComplianceCheck,
@@ -172,7 +172,6 @@ from app.services.auto_evidence import (
     auto_analyze_product,
     run_auto_evidence_for_product,
 )
-from app.services.compliance import check_listing
 from app.services.compliance_llm import (
     RULE_SPECS,
     assess_compliance,
@@ -332,6 +331,127 @@ def _product_facts_hash(product: Product) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _generation_content_hash(content: dict | None) -> str:
+    """当前文案内容的指纹；合规快照以它为准判断“报告是否还是这一版”。
+
+    只哈希 generation.content 本身（标题/描述/卖点/尺码/面料等），
+    不包含模型/成本/时间等元数据；中文与键顺序通过 sort_keys 稳定化，
+    确保同一个 dict 在任何进程/请求里得到同一 hash。
+    """
+    encoded = json.dumps(
+        content or {}, sort_keys=True, ensure_ascii=False, default=str
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _normalize_compliance_snapshot(
+    generation: Generation, result: dict
+) -> tuple[dict, datetime]:
+    """把 assess_compliance 的结果整理成可 JSONB 落库的完整快照。
+
+    参数:
+        generation: 结论所属的生成版本；
+        result: 合规服务返回的报告（真实报告含 counts/warnings/checked_at，
+            测试替身可能省略部分字段）。
+    返回:
+        (report, checked_at)：report 中 checked_at 统一为 ISO 字符串，
+        便于 JSONB 序列化；checked_at 为带时区的 datetime 供列存储。
+    回退:
+        缺失的 counts/warnings/export_allowed 从 checks 推导；它们只是同一份
+        checks 的汇总，不重新跑规则，因此仍保持“同一合规结果”。
+    """
+    checks = [dict(item) for item in (result.get("checks") or [])]
+    counts = result.get("counts")
+    if not isinstance(counts, dict):
+        counts = {"pass": 0, "warn": 0, "high": 0}
+        for item in checks:
+            level = item.get("level")
+            if level in counts:
+                counts[level] += 1
+    warnings = result.get("warnings")
+    if warnings is None:
+        warnings = [dict(item) for item in checks if item.get("level") == "warn"]
+    checked_value = result.get("checked_at")
+    if isinstance(checked_value, datetime):
+        checked_at = checked_value
+    elif isinstance(checked_value, str):
+        try:
+            checked_at = datetime.fromisoformat(checked_value)
+        except ValueError:
+            checked_at = datetime.now(UTC)
+    else:
+        checked_at = datetime.now(UTC)
+    if checked_at.tzinfo is None:
+        checked_at = checked_at.replace(tzinfo=UTC)
+    report = dict(result)
+    report.update(
+        {
+            "generation_id": generation.id,
+            "score": int(result.get("score") or 0),
+            "export_allowed": counts.get("high", 0) == 0,
+            "counts": counts,
+            "checks": checks,
+            "warnings": warnings,
+            "checked_at": checked_at.isoformat(),
+        }
+    )
+    return report, checked_at
+
+
+def _store_generation_compliance(generation: Generation, result: dict) -> None:
+    """把一次 assess_compliance 结果连同内容 hash/检查时间/完整报告写回版本。
+
+    所有会改变合规结论的入口（检查、提交、改稿、闸门补检）都必须经由这里，
+    避免只更新 score/checks 而留下“报告对应旧正文”的半状态。
+    """
+    report, checked_at = _normalize_compliance_snapshot(generation, result)
+    generation.compliance_score = report["score"]
+    generation.compliance_checks = report["checks"]
+    generation.compliance_report = report
+    generation.compliance_checked_at = checked_at
+    generation.compliance_content_hash = _generation_content_hash(generation.content)
+
+
+def _compliance_snapshot_is_current(generation: Generation) -> bool:
+    """判断已保存的合规快照是否可直接复用。
+
+    必须同时满足：有完整报告与检查时间、记录的内容 hash 等于当前正文、
+    报告属于当前 generation、报告的 checks/score 与版本上的冗余列一致。
+    缺任一项都视为缺失/过期，由调用方重新 assess 并落库；不会回退到
+    另一套本地规则重算。
+    """
+    report = generation.compliance_report
+    if not isinstance(report, dict):
+        return False
+    if generation.compliance_checks is None or generation.compliance_checked_at is None:
+        return False
+    if generation.compliance_content_hash != _generation_content_hash(generation.content):
+        return False
+    if report.get("generation_id") != generation.id:
+        return False
+    if not report.get("checked_at"):
+        return False
+    if report.get("checks") != generation.compliance_checks:
+        return False
+    return report.get("score") == generation.compliance_score
+
+
+def _ensure_generation_compliance(db: Session, generation: Generation) -> dict:
+    """闸门复用的唯一合规入口：快照有效就读取，缺失/过期才重跑 assess。
+
+    为什么在闸门里补检并 commit：旧数据、改稿后 recheck=false、或合规列被
+    人工/迁移改动时，版本上可能只有旧分甚至没有明细；如果各入口各自决定
+    “要不要算”，就会再次出现检查弹窗与导出报告不一致。这里统一落库，
+    后续确认/套图/长图/模特/导出拿到的是同一份报告。
+    """
+    if not _compliance_snapshot_is_current(generation):
+        result = assess_compliance(generation)
+        _store_generation_compliance(generation, result)
+        db.commit()
+        db.refresh(generation)
+    return generation.compliance_report or {}
+
+
 def _revoke_manual_reviews(generation: Generation, reason: str) -> None:
     """内容/商品事实变化后，旧的人工复核确认立即作废（保留审计字段）。"""
     reviews = (
@@ -356,6 +476,9 @@ def _invalidate_generation_content(generation: Generation) -> None:
     generation.content_confirmed_at = None
     generation.compliance_score = None
     generation.compliance_checks = None
+    generation.compliance_content_hash = None
+    generation.compliance_checked_at = None
+    generation.compliance_report = None
     _revoke_manual_reviews(generation, "文案已修改，原人工复核确认失效，请重新确认")
 
 
@@ -368,71 +491,21 @@ def _mark_generations_stale(db: Session, product: Product, reason: str) -> None:
         generation.content_confirmed_at = None
         generation.compliance_score = None
         generation.compliance_checks = None
+        generation.compliance_content_hash = None
+        generation.compliance_checked_at = None
+        generation.compliance_report = None
         generation.facts_hash = STALE_FACTS_HASH
         _revoke_manual_reviews(generation, reason)
-
-
-def _platform_gate_error(platform_report: dict) -> str | None:
-    """TikTok 平台闸门的统一错误文案；None 表示可放行。"""
-    if platform_report.get("market_region_required"):
-        return (
-            platform_report.get("platform_error")
-            or "TikTok 必须选择目标市场（market_region）后再导出"
-        )
-    if (
-        platform_report.get("manual_review_required")
-        and not platform_report.get("manual_review_confirmed", True)
-        and platform_report.get("platform_export_allowed")
-    ):
-        pending = list(platform_report.get("manual_review_pending_rule_ids") or [])
-        details = {
-            item["rule_id"]: item
-            for item in platform_report.get("rules_skipped_details", [])
-            if item.get("rule_id") in set(pending)
-        }
-        reasons: list[str] = []
-        for rule_id in pending[:8]:
-            detail = details.get(rule_id, {})
-            fields = detail.get("missing_fields") or detail.get("manual_fields") or []
-            field_text = "、".join(fields) if fields else "（未记录字段）"
-            reasons.append(f"{rule_id}（字段：{field_text}）")
-        if not reasons:
-            reasons.append("存在未确认的人工复核规则")
-        return "TikTok 人工复核项未全部确认，禁止导出：" + "；".join(reasons)
-    if not platform_report.get("platform_export_allowed"):
-        failed = [
-            item
-            for item in platform_report.get("platform_checks", [])
-            if item["level"] in {"warn", "high"}
-        ]
-        blocking_ids = set(platform_report.get("platform_blocking_skipped") or [])
-        blocking = [
-            item
-            for item in platform_report.get("rules_skipped_details", [])
-            if item["rule_id"] in blocking_ids
-        ]
-        reasons: list[str] = []
-        if platform_report.get("platform_fallback"):
-            reasons.append("TikTok 平台规则数据未加载，无法完成平台合规检查")
-        for item in failed[:8]:
-            reasons.append(f"{item['rule_id']}（{item['level']}）：{item['message']}")
-        for item in blocking[:8]:
-            missing = "、".join(item.get("missing_fields") or [])
-            extra = f"；缺 {missing}" if missing else ""
-            reasons.append(f"{item['rule_id']}：{item['detail']}{extra}")
-        if not reasons:
-            reasons.append("平台规则未全部通过")
-        return "TikTok 平台合规未通过，禁止导出：" + "；".join(reasons)
-    return None
 
 
 def _build_platform_report(
     db: Session, generation: Generation, content: dict
 ) -> dict:
-    """计算 TikTok 平台报告，并以数据库中的 manual_reviews 为唯一事实来源。
+    """计算 TikTok 平台参考报告（不参与导出/流程闸门）。
 
     evaluate_platform_rules 只负责规则；人工确认状态在这里用 ORM 记录覆盖，
-    避免测试/插件返回缓存报告或客户端字段导致“未确认被当成通过”。
+    供“平台参考”页面/导出 manifest 展示。报告永远 reference_only=True，
+    其 platform_export_allowed 只是平台口径参考，绝不改通用 export_allowed。
     """
     product = generation.product
     snapshot = Generation(
@@ -494,6 +567,7 @@ def _build_platform_report(
         for review in reviews
         if review.status == "confirmed"
     ]
+    platform_report["reference_only"] = True
     return platform_report
 
 
@@ -505,14 +579,15 @@ def require_generation_ready(
     action: str = "image-set",
     require_confirmed: bool = True,
     content: dict | None = None,
-    platform_report_out: dict | None = None,
 ) -> Generation:
     """所有“使用文案产物”的入口共用的就绪闸门。
 
-    校验顺序：active 版本 → 商品事实指纹（stale）→ 人工确认 → 合规分 100
-    → 通用检查项 → TikTok 平台导出闸门（含人工复核确认）。
-    图片套图、AI 模特图、产品套图导出、ZIP/文本导出都只调用这里，避免
-    各入口各写一套判断导致某个入口漏掉新规则。
+    合规 2.0 校验顺序：active 版本 → 商品事实指纹（stale）→ 人工确认 →
+    读取/补检当前正文的合规快照 → 通用合规无高风险项（high==0；warn 可放行）。
+    快照缺失或内容 hash 不一致时调用同一个 assess_compliance 并落库，绝不
+    回退到另一套本地 check_listing。TikTok 平台规则仅作参考，本闸门不读取、
+    不阻断。
+    图片套图、AI 模特图、产品套图导出、ZIP/文本导出都只调用这里。
 
     异常:
         404 由调用方先查资源；409 为任一前置条件未满足（中文可读原因）。
@@ -528,6 +603,8 @@ def require_generation_ready(
             detail = "只能导出当前文案版本，请先切换版本"
         elif action == "confirm":
             detail = "只能确认当前文案版本，请先切换版本"
+        elif action == "long-image":
+            detail = "只能为当前文案版本生成长图，请先切换版本"
         else:
             detail = "只能为当前文案版本生成套图，请先切换版本"
         raise HTTPException(status_code=409, detail=detail)
@@ -540,42 +617,24 @@ def require_generation_ready(
             status_code=409,
             detail="商品信息已变更，当前文案已失效（stale），请重新生成文案并确认",
         )
+    if content is not None and content != target.content:
+        # 导出 payload 覆盖正文视为一次改稿：旧确认/旧合规快照立即失效。
+        # 先落正文再走确认闸门，未重新确认的覆盖稿不能带着旧报告导出。
+        target.content = content
+        _invalidate_generation_content(target)
     if require_confirmed and target.content_confirmed_at is None:
         detail = "请先确认对外文案后再导出" if action == "export" else "请先确认对外文案"
         raise HTTPException(status_code=409, detail=detail)
-    if target.compliance_score is None:
-        detail = (
-            "请先完成合规检查后再导出"
-            if action == "export"
-            else "当前文案未通过合规检查，请先完成第 4 步"
-        )
-        raise HTTPException(status_code=409, detail=detail)
-    if target.compliance_score < 100:
-        detail = (
-            f"当前合规分 {target.compliance_score}，需 100 分才能导出"
-            if action == "export"
-            else "当前文案未通过合规检查，请先完成第 4 步"
-        )
-        raise HTTPException(status_code=409, detail=detail)
+    _ensure_generation_compliance(db, target)
     checks = target.compliance_checks or []
-    if checks and any(item.get("level") != "pass" for item in checks):
+    if any(item.get("level") == "high" for item in checks):
+        # 合规 2.0：只有 high 是红线；warn 只展示不阻断。
         detail = (
-            "当前通用合规检查未通过，请先修复问题后再导出"
+            "当前合规存在高风险项，请先修复后再导出"
             if action == "export"
-            else "当前文案未通过合规检查，请先完成第 4 步"
+            else "当前文案存在合规高风险项，请先处理后再继续"
         )
         raise HTTPException(status_code=409, detail=detail)
-    # 真实检查后的 generation 一定有非空 checks；种子/旧数据 checks 为空时
-    # 保持历史兼容（仅按分数判断）。导出动作始终跑平台规则。
-    if target.platform == "tiktok" and (action == "export" or checks):
-        platform_report = _build_platform_report(
-            db, target, content if content is not None else target.content
-        )
-        error = _platform_gate_error(platform_report)
-        if error:
-            raise HTTPException(status_code=409, detail=error)
-        if platform_report_out is not None:
-            platform_report_out["platform_report"] = platform_report
     return target
 
 
@@ -1266,12 +1325,13 @@ def generate_image_set(
     db: Session = Depends(get_db),
     user: User = Depends(require_content_editor),
 ) -> list[ProductImage]:
-    """为当前已确认、已过合规的文案生成 5 张 AI 套图（不生成 AI 背景）。
+    """为当前已确认、无通用合规高风险的文案生成 5 张 AI 套图（不生成 AI 背景）。
 
     第 6 步已收敛为“5 张标准套图 + 独立长图/导出”；组合背景入口
     ``/image-set/generate-with-background`` 已下线，本端点不读取 scene。
     前置校验顺序（都返回 409，告诉前端该先做哪一步）:
-    1. 有 active 文案；2. 指定版本就是 active；3. 文案已确认；4. 合规分 100。
+    1. 有 active 文案；2. 指定版本就是 active；3. 文案已确认；
+    4. 通用合规无 high（warn 可放行；TikTok 平台规则仅作参考，不参与阻断）。
     并发：对 product 行加 FOR UPDATE，防止两个请求各自保留一套生成图；
     渲染：先在内存生成全部图片，成功后才删旧行——失败不会毁掉已有套图；
     写盘：新文件落盘 → 插新行 → 删旧 generated 行 → 上传图后移到 5 之后；
@@ -1418,14 +1478,17 @@ def reorder_product_images(
 
 @router.get("/products/{product_id}/long-image.png")
 def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Response:
-    """按 sort_order 把套图拼成一张长图（PNG），公开可访问。
+    """按 sort_order 把套图拼成一张长图（PNG）；必须先通过统一文案闸门。
 
     没有图片时返回 409 而不是空图：前端可提示“先上传或生成套图”；
     Cache-Control: no-store 防止浏览器缓存旧长图（套图会变）。
+    长图可能被直接用作投放素材，因此这里也要求当前 active 文案已确认、
+    商品事实未 stale、通用合规无 high（warn 可放行）；未确认稿返回 409。
     """
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    require_generation_ready(db, product, action="long-image")
     images = (
         db.query(ProductImage)
         .filter(ProductImage.product_id == product_id)
@@ -2302,13 +2365,17 @@ def list_generations(
 
 @router.get("/generations/{generation_id}/detail-page.png")
 def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Response:
-    """把文案渲染成详情页 PNG（公开）；生成/样衣不存在返回 404。"""
+    """把文案渲染成详情页 PNG；要求该版本是 active 且已通过统一闸门。
+
+    生成/样衣不存在返回 404；非当前 active、未确认或通用合规 high 返回 409。
+    """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     product = db.get(Product, generation.product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    require_generation_ready(db, product, generation, action="long-image")
     png = build_detail_page(generation, product)
     return Response(
         content=png,
@@ -2350,8 +2417,7 @@ def update_generation_content(
         if content_changed:
             _invalidate_generation_content(generation)
         result = assess_compliance(generation)
-        generation.compliance_score = result["score"]
-        generation.compliance_checks = result["checks"]
+        _store_generation_compliance(generation, result)
     db.commit()
     db.refresh(generation)
     return generation
@@ -2367,7 +2433,8 @@ def confirm_generation_content(
 
     只能确认 active 版本：避免用户切到 A 版本却确认了 B 版本，
     之后套图/导出拿到的是未确认稿。确认前走统一就绪闸门（active、非 stale、
-    合规 100 分、checks 全 pass，TikTok 再跑平台规则），但这里不重算合规分。
+    通用合规无 high；warn 可放行；平台规则仅参考）；快照缺失/过期时由闸门
+    用同一个 assess_compliance 补检并落库。
     original_content 为空时补当前稿，保证第 5 步有对照基线。
     """
     generation = db.get(Generation, generation_id)
@@ -2412,8 +2479,7 @@ def check_generation(
     _assert_generation_access(generation, user)
 
     result = assess_compliance(generation)
-    generation.compliance_score = result["score"]
-    generation.compliance_checks = result["checks"]
+    _store_generation_compliance(generation, result)
     db.commit()
     db.refresh(generation)
     return result
@@ -2454,8 +2520,7 @@ def commit_generation_compliance(
         result = score_checks(generation, merged)
     else:
         result = assess_compliance(generation)
-    generation.compliance_score = result["score"]
-    generation.compliance_checks = result["checks"]
+    _store_generation_compliance(generation, result)
     db.commit()
     db.refresh(generation)
     return result
@@ -2726,11 +2791,12 @@ def export_generation(
 ) -> Response:
     """导出文案包 zip：listing、尺码表、合规、属性、套图、manifest。
 
-    未确认返回 409；必须是当前 active 版本，且 compliance_score=100、
-    本地合规报告 export_allowed=true。分数为空/未检查也 409，不生成 ZIP
-    或临时文件；闸门与 manifest 使用同一份 report。
-    payload.content 可覆盖快照，但覆盖后的内容同样要过合规报告闸门。
-    长图失败不阻断导出（只少一张图），manifest 记录文件清单与合规结论。
+    合规 2.0：未确认/非 active/stale/通用高风险(high) 返回 409；通用 warn
+    不再阻断导出，而是写入 warnings header 与 manifest。TikTok 平台规则
+    仅作参考（reference_only=true），计算失败也不阻断；payload.content
+    覆盖时视为改稿，旧确认/合规快照失效，必须重新确认后再导出。导出的
+    通用报告直接复用闸门确认过的同一份 generation.compliance_report，
+    不再调用 check_listing 另算一套。长图失败不阻断导出。
     """
     generation = db.get(Generation, generation_id)
     if not generation:
@@ -2738,15 +2804,13 @@ def export_generation(
     _assert_generation_access(generation, user)
     product = generation.product
     content = payload.content if payload and payload.content else generation.content
-    # 统一闸门：active、确认、商品事实 stale、合规分/检查、TikTok 平台/人工复核。
-    platform_report_out: dict = {}
+    # 统一闸门：active、确认、商品事实 stale、通用合规无 high。
     require_generation_ready(
         db,
         product,
         generation,
         action="export",
         content=content,
-        platform_report_out=platform_report_out,
     )
     snapshot = Generation(
         id=generation.id,
@@ -2766,55 +2830,88 @@ def export_generation(
         created_at=generation.created_at,
     )
     snapshot.product = product
-    report = check_listing(snapshot)
-    if (
-        not report["export_allowed"]
-        or report["score"] < 100
-        or any(item["level"] != "pass" for item in report["checks"])
-    ):
+    # 复用闸门刚确认过的同一份报告；深拷一份再叠加平台参考字段，
+    # 避免把请求级的 platform_* 覆盖写回数据库快照。
+    report = json.loads(json.dumps(generation.compliance_report or {}))
+    # 只有通用高风险(high)阻断；warn 与低分（由 warn 造成）允许导出并带警告。
+    if (report.get("counts") or {}).get("high", 0) > 0:
         raise HTTPException(
             status_code=409,
-            detail="当前通用合规检查未通过，请先修复问题后再导出",
+            detail="当前合规存在高风险项，请先修复后再导出",
         )
-    # t84 TikTok 硬闸门：通用 8 条全 pass 后，再跑平台规则。
-    # 平台层仍有 warn/high、缺数据（可补）或未实现规则时拒绝导出；
-    # 仅“人工复核”类 skipped 可以放行，但必须在响应与 manifest 留下 warning，
-    # 不能把“没自动验证”伪装成“平台审核通过”。
+    report["reference_only"] = True
+    # TikTok 平台报告仅作为参考附带进 manifest/compliance_report：
+    # 即使平台有 warn/high、缺数据、未确认人工项或计算失败，也不改变
+    # 通用 export_allowed，不阻断导出。
     if generation.platform == "tiktok":
-        platform_report = platform_report_out.get("platform_report")
-        if platform_report is None:
+        try:
             platform_report = _build_platform_report(db, generation, content)
-        report.update(
-            {
-                "platform": "tiktok",
-                "platform_score": platform_report["platform_score"],
-                "platform_export_allowed": platform_report["platform_export_allowed"],
-                "platform_checks": platform_report["platform_checks"],
-                "platform_skipped": platform_report["platform_skipped"],
-                "manual_review_required": platform_report["manual_review_required"],
-                "manual_fields": platform_report["manual_fields"],
-                "manual_review_rule_ids": platform_report["manual_review_rule_ids"],
-                "manual_review_warning": platform_report["manual_review_warning"],
-                "manual_reviews": platform_report.get("manual_reviews", []),
-                "manual_review_confirmed": platform_report.get(
-                    "manual_review_confirmed", False
-                ),
-                "manual_review_pending_rule_ids": platform_report.get(
-                    "manual_review_pending_rule_ids", []
-                ),
-                "platform_blocking_skipped": platform_report["platform_blocking_skipped"],
-                "rules_version": platform_report["rules_version"] or report["rules_version"],
-                "rules_applied": platform_report["rules_applied"],
-                "rules_skipped": platform_report["rules_skipped"],
-                "rules_skipped_details": platform_report["rules_skipped_details"],
-                "rule_sources": platform_report["rule_sources"],
-                "market_region": platform_report["market_region"],
-                "export_allowed": bool(
-                    report["export_allowed"]
-                    and platform_report["platform_export_allowed"]
-                ),
-            }
-        )
+        except Exception:  # noqa: BLE001 - 平台参考失败不能影响通用导出
+            platform_report = None
+        if platform_report is not None:
+            report.update(
+                {
+                    "platform": "tiktok",
+                    "platform_score": platform_report.get("platform_score"),
+                    "platform_export_allowed": platform_report.get(
+                        "platform_export_allowed"
+                    ),
+                    "platform_checks": platform_report.get("platform_checks", []),
+                    "platform_skipped": platform_report.get("platform_skipped", 0),
+                    "platform_fallback": platform_report.get("platform_fallback", False),
+                    "manual_review_required": platform_report.get(
+                        "manual_review_required", False
+                    ),
+                    "manual_fields": platform_report.get("manual_fields", []),
+                    "manual_review_rule_ids": platform_report.get(
+                        "manual_review_rule_ids", []
+                    ),
+                    "manual_review_warning": platform_report.get(
+                        "manual_review_warning"
+                    ),
+                    "manual_reviews": platform_report.get("manual_reviews", []),
+                    "manual_review_confirmed": platform_report.get(
+                        "manual_review_confirmed", False
+                    ),
+                    "manual_review_pending_rule_ids": platform_report.get(
+                        "manual_review_pending_rule_ids", []
+                    ),
+                    "platform_blocking_skipped": platform_report.get(
+                        "platform_blocking_skipped", []
+                    ),
+                    "rules_version": platform_report.get("rules_version")
+                    or report["rules_version"],
+                    "rules_applied": platform_report.get("rules_applied", []),
+                    "rules_skipped": platform_report.get("rules_skipped", []),
+                    "rules_skipped_details": platform_report.get(
+                        "rules_skipped_details", []
+                    ),
+                    "rule_sources": platform_report.get("rule_sources", []),
+                    "market_region": platform_report.get("market_region", "GLOBAL"),
+                    "platform_error": platform_report.get("platform_error"),
+                    "reference_only": True,
+                }
+            )
+        else:
+            report.update(
+                {
+                    "platform": "tiktok",
+                    "platform_checks": [],
+                    "platform_score": None,
+                    "platform_export_allowed": None,
+                    "platform_fallback": True,
+                    "platform_error": "平台规则参考暂不可用，不影响通用合规与导出",
+                    "manual_review_required": False,
+                    "manual_fields": [],
+                    "manual_review_rule_ids": [],
+                    "manual_review_warning": None,
+                    "manual_reviews": [],
+                    "manual_review_confirmed": True,
+                    "manual_review_pending_rule_ids": [],
+                    "platform_blocking_skipped": [],
+                    "reference_only": True,
+                }
+            )
     # 历史 AI 背景不再进入第 6 步素材包；只导出标准套图、AI 模特和用户自定义图。
     set_images = [
         image
@@ -2835,6 +2932,14 @@ def export_generation(
         "Content-Disposition": f'attachment; filename="{filename}"',
         "X-Export-Files": "listing,size_chart,compliance,attributes,images,manifest",
     }
+    warnings = report.get("warnings") or []
+    if warnings:
+        # 警告列表进响应头（ASCII JSON，避免中文 header 编码问题）和 manifest，
+        # 调用方不必解压也能看到“这次导出带了哪些非阻断提醒”。
+        headers["X-Compliance-Warning-Count"] = str(len(warnings))
+        headers["X-Compliance-Warnings"] = json.dumps(
+            warnings, ensure_ascii=True, separators=(",", ":")
+        )
     if report.get("manual_review_required"):
         headers["X-Compliance-Warning"] = "manual-review-required"
         headers["X-Manual-Review-Fields"] = ",".join(report.get("manual_fields") or [])

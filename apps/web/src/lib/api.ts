@@ -809,7 +809,8 @@ export function generateListing(
 }
 
 /**
- * 合规规则等级：pass 通过、warn 建议修改、high 必须修改（high/warn 都会阻止导出）。
+ * 合规规则等级：pass 通过、warn 建议修改、high 必须修改。
+ * 合规 2.0 起只有 high 会阻断导出；warn 只作为导出前需要用户知晓的提示。
  */
 type ComplianceLevel = "pass" | "warn" | "high";
 
@@ -851,15 +852,14 @@ export type ComplianceRuleSource = {
 };
 
 /**
- * 合规结果：score + export_allowed 决定能否导出，
- * checks 是逐条通用规则命中项，counts 用于顶部汇总。
+ * 合规结果：score + 通用 checks 用于展示，export_allowed 是唯一导出闸门。
  *
- * t84：TikTok 的平台规则已接入硬闸门，export_allowed 变为最终闸门：
- * - 非 TikTok：只看通用 8 条；
- * - TikTok：通用 8 条 + 平台规则都必须通过；平台 skipped 里只有“人工复核”类
- *   可以放行（导出时附带 manual_review_warning），缺数据/未实现类会阻断导出。
- * 页面要展示阻断原因时必须读取 platform_blocking_skipped / manual_review_*，
- * 不能只根据 platform_score 推断（分数高也可能有阻断 skipped）。
+ * 合规 2.0（t162 后端契约）：
+ * - export_allowed 只看通用 8 条里的高风险（counts.high === 0）；
+ * - warn 不阻断导出，而是随响应进入 warnings，导出前由用户确认“已知晓”；
+ * - 平台规则（platform_checks / platform_score / manual_review_* 等）改为
+ *   reference_only 的参考数据，异常也不会改变通用闸门，页面只在“平台参考”展示；
+ * - 人工复核记录仍保留在 manual_reviews 中，作为参考留痕，不再阻断主流程。
  */
 export type ComplianceResult = {
   generation_id: string;
@@ -867,6 +867,10 @@ export type ComplianceResult = {
   export_allowed: boolean;
   counts: { pass: number; warn: number; high: number };
   checks: ComplianceCheck[];
+  /** t162：通用 warn 列表（不阻断导出，导出前需确认已知晓）；缺省时回退到 checks 里的 warn。 */
+  warnings?: ComplianceCheck[];
+  /** t162：true 表示平台规则仅供参考，不参与导出闸门。 */
+  reference_only?: boolean;
   rules_version: string;
   checked_at: string;
   platform?: string;

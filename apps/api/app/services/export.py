@@ -23,7 +23,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 from app.models import Generation, Product
-from app.services.compliance import check_listing
+from app.services.compliance_llm import assess_compliance
 from app.services.detail_page import build_detail_page
 from app.services.media import resolve_media_path as _media_path
 
@@ -186,6 +186,7 @@ def _listing_markdown(product: Product, generation: Generation, report: dict[str
         f"- Export allowed: {report['export_allowed']}",
         f"- Counts: pass={report['counts']['pass']}, warn={report['counts']['warn']}, high={report['counts']['high']}",
         f"- Rules version: {report['rules_version']}",
+        f"- Warnings: {len(report.get('warnings') or [])}（warn 不阻断导出）",
         "",
         "> 本文件由布谷织译生成，当前为 Mock 内容；上架前请人工复核平台规则与图片授权。",
         "",
@@ -421,7 +422,7 @@ def _upload_guide(product: Product, generation: Generation, report: dict[str, An
 
 ## 二、推荐上传顺序
 
-1. **先看合规报告**：确认 `compliance_report.json` 里 `export_allowed` 为 `true`；有 `warn`/`high` 先回系统修。
+1. **先看合规报告**：确认 `compliance_report.json` 里 `export_allowed` 为 `true`；有 `high` 必须先回系统修，`warn` 按提示人工复核后仍可导出。
 2. **传主图**：`images/main.*` 放第 1 张；平台一般要求 1:1 或 3:4，白底/浅底，主体完整。
 3. **传副图/套图**：`images/set/01-*` 到 `05-*` 按顺序传；`images/scene.png` 可放最后一张。
 4. **填标题与卖点**：从 `listing.txt` 复制标题、5 条卖点；不要一次把整段描述塞进标题。
@@ -563,7 +564,8 @@ def build_image_set_export(
 
 
 # 完整包：listing.md/txt、size_chart.csv、attributes.json、
-# compliance_report.json（用规则引擎重算一次，保证报告与当前文案一致）、
+# compliance_report.json（优先复用版本上已保存的合规快照；缺省时用同一
+# assess_compliance 引擎补算，不再走另一套本地 check_listing）、
 # images/main、images/scene（合成图，失败则跳过）、long-image.png
 # （优先用传入的，避免重复生成）、images/set/*、upload-guide.md、README.txt、
 # manifest.json（记录商品/版本/合规/文件清单，便于排查"包里到底有什么"）。
@@ -579,7 +581,8 @@ def build_export(
 
     参数：generation —— 文案版本；product —— 商品；images —— 可选套图行；
           detail_png —— 可选已生成详情长图（缺省时现场合成）；
-          report —— 路由已算好的合规报告（导出闸门同源，缺省时这里重算）。
+          report —— 路由已算好的合规报告（导出闸门同源）；缺省时优先读取
+          generation.compliance_report，再没有才用同一 assess_compliance 补算。
     返回：(zip_bytes, 文件名)，文件名含 SKU/平台/语言/版本。
     回退：场景图/详情页合成失败只是少文件；图片缺失跳过；始终附带
           upload-guide 与 manifest，不抛业务异常。
@@ -587,7 +590,12 @@ def build_export(
     """
     content = generation.content or {}
     if report is None:
-        report = check_listing(generation)
+        saved_report = getattr(generation, "compliance_report", None)
+        report = (
+            saved_report
+            if isinstance(saved_report, dict)
+            else assess_compliance(generation)
+        )
     files: dict[str, bytes] = {}
 
     files["listing.md"] = _listing_markdown(product, generation, report).encode("utf-8")
@@ -672,23 +680,36 @@ def build_export(
             "counts": report["counts"],
             "rules_version": report["rules_version"],
             "checked_at": report["checked_at"],
+            # 合规 2.0：warn 列表不阻断导出；平台字段仅为平台参考，reference_only=true。
+            "warnings": report.get("warnings", []),
+            "reference_only": report.get("reference_only", True),
             # t84：TikTok 平台层与人工复核 warning 一并写进 manifest；
             # 下载方不打开合规报告也能看到“哪些是自动判定、哪些需人工”。
             "platform": report.get("platform"),
             "platform_score": report.get("platform_score"),
             "platform_export_allowed": report.get("platform_export_allowed"),
+            "platform_error": report.get("platform_error"),
+            "platform_fallback": report.get("platform_fallback", False),
+            "platform_checks": report.get("platform_checks", []),
+            "platform_blocking_skipped": report.get(
+                "platform_blocking_skipped", []
+            ),
             "platform_skipped": report.get("platform_skipped", 0),
             "manual_review_required": report.get("manual_review_required", False),
             "manual_fields": report.get("manual_fields", []),
             "manual_review_rule_ids": report.get("manual_review_rule_ids", []),
             "manual_review_warning": report.get("manual_review_warning"),
-            # t89：人工确认记录与总标记；只有全部 manual-only 项确认后才允许导出。
+            # t89：人工确认记录与总标记；合规 2.0 起只作平台参考，不阻断导出。
             "manual_reviews": report.get("manual_reviews", []),
             "manual_review_confirmed": report.get("manual_review_confirmed", False),
             "manual_review_pending_rule_ids": report.get(
                 "manual_review_pending_rule_ids", []
             ),
             "rules_skipped": report.get("rules_skipped", []),
+            "rules_skipped_details": report.get("rules_skipped_details", []),
+            "rules_applied": report.get("rules_applied", []),
+            "rule_sources": report.get("rule_sources", []),
+            "market_region": report.get("market_region", "GLOBAL"),
         },
         "files": sorted([*files.keys(), "manifest.json"]),
     }

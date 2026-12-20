@@ -3,10 +3,10 @@
 【输入】generation（platform、content、product.attributes、product.images）。
 【输出】平台规则检查项、适用规则 id、来源清单、平台分；供 ComplianceOut 使用。
 【外部 API】无。只读本地 JSON，离线可跑，不把网络故障带进合规检查。
-【六步位置】第 4 步「合规检查」：TikTok 平台规则是**附加层**，
-        通用 8 条规则仍由 compliance.py / compliance_llm.py 负责。
-        这样既能让 TikTok 命中官方规则，又不改变原有 8 条规则的
-        评分、单条重检、导出闸门，避免历史行为回归。
+【六步位置】第 4 步「合规检查」：TikTok 平台规则是**只读参考层**
+        （reference_only=true），通用 8 条规则仍由 compliance.py /
+        compliance_llm.py 负责。合规 2.0 起平台规则不参与 export_allowed、
+        workflow 或导出/套图闸门；缺数据/计算失败也不阻断通用流程。
 【规则文件】优先 docs/平台规则/tiktok.rules.json（仓库根），
         部署时可用 app/data/platform_rules/tiktok.rules.json 副本。
 """
@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import date, datetime
 from functools import lru_cache
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from app.services.auto_evidence import AUTO_EVIDENCE_MIN_CONFIDENCE
+
+logger = logging.getLogger(__name__)
 
 PLATFORM = "tiktok"
 
@@ -1612,6 +1615,7 @@ def _check_dict(rule: dict[str, Any], result: tuple[str, str, str]) -> dict[str,
         "applicable": True,
         "skipped": False,
         "missing_fields": [],
+        "reference_only": True,
     }
 
 
@@ -1808,6 +1812,7 @@ def evaluate_platform_rules(generation: Any) -> dict[str, Any]:
             "platform_blocking_skipped": [],
             "platform_error": None,
             "market_region_required": False,
+            "reference_only": True,
         }
 
     if platform == PLATFORM and region == "GLOBAL":
@@ -1838,6 +1843,7 @@ def evaluate_platform_rules(generation: Any) -> dict[str, Any]:
             "platform_blocking_skipped": [],
             "platform_error": message,
             "market_region_required": True,
+            "reference_only": True,
         }
 
     ctx = _Context(generation)
@@ -1952,6 +1958,8 @@ def evaluate_platform_rules(generation: Any) -> dict[str, Any]:
         "platform_blocking_skipped": [item["rule_id"] for item in blocking_skipped],
         "platform_error": None,
         "market_region_required": False,
+        # 合规 2.0：平台规则只作为“平台参考”，不参与 export_allowed/workflow 判定。
+        "reference_only": True,
     }
 
 
@@ -2030,11 +2038,44 @@ def report_region(generation: Any) -> str:
 
 
 def attach_platform_fields(generation: Any, result: dict[str, Any]) -> dict[str, Any]:
-    """把平台层附加到通用合规结果；通用 score/export_allowed 保持原语义。"""
+    """把平台层作为参考信息附加到通用合规结果。
+
+    合规 2.0 起平台规则只读：不修改通用 score/export_allowed，不抛异常。
+    平台规则缺失/计算失败时 response 仍返回 reference_only=True 与可读错误，
+    通用合规与导出继续工作。
+    """
     platform = str(getattr(generation, "platform", "") or "unknown")
     base_version = str(result.get("rules_version") or "")
     if platform == PLATFORM:
-        report = evaluate_platform_rules(generation)
+        try:
+            report = evaluate_platform_rules(generation)
+        except Exception:
+            logger.exception("platform reference rules failed; keeping generic compliance")
+            report = {
+                "platform": platform,
+                "platform_checks": [],
+                "platform_score": None,
+                "platform_export_allowed": False,
+                "platform_fallback": True,
+                "rules_version": "",
+                "rule_sources": [],
+                "rules_applied": [],
+                "rules_skipped": [],
+                "rules_skipped_details": [],
+                "rules_not_applicable": [],
+                "market_region": report_region(generation),
+                "platform_skipped": 0,
+                "manual_review_required": False,
+                "manual_fields": [],
+                "manual_review_rule_ids": [],
+                "manual_review_warning": None,
+                "manual_reviews": [],
+                "manual_review_confirmed": True,
+                "manual_review_pending_rule_ids": [],
+                "platform_blocking_skipped": [],
+                "platform_error": "平台规则参考暂不可用，不影响通用合规检查与导出",
+                "market_region_required": False,
+            }
         version = str(report.get("rules_version") or "")
         if base_version.endswith("-fallback") and version:
             version = f"{version}-fallback"
@@ -2069,16 +2110,7 @@ def attach_platform_fields(generation: Any, result: dict[str, Any]) -> dict[str,
             platform_blocking_skipped=report.get("platform_blocking_skipped", []),
             platform_error=report.get("platform_error"),
             market_region_required=report.get("market_region_required", False),
-        )
-        # t89：TikTok 的 export_allowed 必须同时满足通用 8 条、平台硬闸门与
-        # manual-only skipped 的人工确认；t84 的“仅人工项可放行”不再无条件成立。
-        # 非 TikTok 在下面的分支维持原语义不动。
-        manual_required = bool(report.get("manual_review_required", False))
-        manual_confirmed = bool(result.get("manual_review_confirmed", True))
-        result["export_allowed"] = bool(
-            result.get("export_allowed")
-            and report.get("platform_export_allowed")
-            and (not manual_required or manual_confirmed)
+            reference_only=True,
         )
         return result
 
@@ -2107,5 +2139,6 @@ def attach_platform_fields(generation: Any, result: dict[str, Any]) -> dict[str,
         platform_blocking_skipped=[],
         platform_error=None,
         market_region_required=False,
+        reference_only=True,
     )
     return result

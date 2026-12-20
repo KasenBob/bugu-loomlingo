@@ -388,6 +388,7 @@ class PlatformComplianceCheck(ComplianceCheck):
     applicable: bool = True
     skipped: bool = False
     missing_fields: list[str] = Field(default_factory=list)
+    reference_only: bool = True
 
 
 class ComplianceFixSuggestionRequest(BaseModel):
@@ -571,10 +572,11 @@ class ManualReviewOut(BaseModel):
 class ComplianceOut(BaseModel):
     """合规检查响应。
 
-    score 是导出分（0–100）；TikTok 下 export_allowed 还要求平台规则无
-    warn/high 且没有“缺数据/未实现”类 skipped（仅人工复核 skipped 可放行并带 warning）；
-    counts 按 high/warn/pass 统计，前端据此显示红黄绿；
-    rules_version 记录规则集版本，便于解释“为什么上次能过这次不能”。
+    score 是展示分（0–100）；合规 2.0 起 export_allowed 只取决于通用高风险
+    (high)==0，warn 不再阻断导出，warnings 会列出这些提示项。
+    TikTok 平台规则仅作平台参考（reference_only=true），不参与 export_allowed、
+    workflow 或套图/导出闸门；平台缺数据/失败也不会阻断通用流程。
+    counts 按 high/warn/pass 统计；rules_version 记录规则集版本。
     """
     generation_id: str
     score: int
@@ -583,6 +585,8 @@ class ComplianceOut(BaseModel):
     checks: list[ComplianceCheck]
     rules_version: str
     checked_at: datetime
+    # 合规 2.0：warnings 是通用 8 条中 level=warn 的检查项副本（不阻断导出）。
+    warnings: list[dict[str, Any]] = Field(default_factory=list)
     # --- 平台规则元数据：checks 仍是通用 8 条，platform_checks 单独放 TikTok
     # 平台规则；score/export_allowed 保持原有通用规则语义，方便老客户端兼容。---
     platform: str = "generic"
@@ -595,26 +599,28 @@ class ComplianceOut(BaseModel):
     rules_skipped_details: list[dict[str, Any]] = Field(default_factory=list)
     rules_not_applicable: list[str] = Field(default_factory=list)
     market_region: str = "GLOBAL"
-    # t88：TikTok 未选市场时这里是中文错误，export_allowed=false；
-    # GLOBAL 不再按全量规则误判。非 TikTok 为 null/false。
+    # t88：TikTok 未选市场时这里是平台参考的中文错误；合规 2.0 起它只影响
+    # 平台参考字段，不改变通用 export_allowed。非 TikTok 为 null/false。
     platform_error: str | None = None
     market_region_required: bool = False
     platform_checks: list[PlatformComplianceCheck] = Field(default_factory=list)
     platform_score: int | None = None
     platform_export_allowed: bool | None = None
-    # --- t84 硬闸门：TikTok 的 export_allowed 同时要求通用 8 条与平台规则
-    # 通过；仅“人工复核”类 skipped 放行并在响应/导出 manifest 带 warning。---
+    # --- t84/t89 的平台硬闸门字段保留用于“平台参考”页面与旧数据展示；
+    # 合规 2.0 起这些字段不再参与通用 export_allowed/workflow 闸门。---
     platform_skipped: int = 0
     manual_review_required: bool = False
     manual_fields: list[str] = Field(default_factory=list)
     manual_review_rule_ids: list[str] = Field(default_factory=list)
     manual_review_warning: str | None = None
-    # t89：人工确认记录与“是否全部确认”。没有 manual-only skipped 时视为已确认，
-    # 不影响非 TikTok / 无人工项的导出行为。
+    # t89：人工确认记录与“是否全部确认”。没有 manual-only skipped 时视为已确认；
+    # 合规 2.0 起仅作平台参考，不阻断导出。
     manual_reviews: list[dict[str, Any]] = Field(default_factory=list)
     manual_review_confirmed: bool = True
     manual_review_pending_rule_ids: list[str] = Field(default_factory=list)
     platform_blocking_skipped: list[str] = Field(default_factory=list)
+    # 平台字段仅用于“平台参考”，永远不参与通用 export_allowed/workflow 判定。
+    reference_only: bool = True
 
 
 # ==================== 标注 / 复核 ====================

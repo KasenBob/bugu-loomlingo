@@ -31,7 +31,6 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 class Base(DeclarativeBase):
     """所有 ORM 模型的声明式基类；`Base.metadata` 是建表和测试清库的唯一来源。"""
-    pass
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -171,6 +170,12 @@ def init_db() -> None:
                 "add column if not exists facts_hash varchar(64)"
             )
         )
+        for statement in (
+            "alter table if exists generations add column if not exists compliance_content_hash varchar(64)",
+            "alter table if exists generations add column if not exists compliance_checked_at timestamptz",
+            "alter table if exists generations add column if not exists compliance_report jsonb",
+        ):
+            conn.execute(text(statement))
         # 旧数据里已有 Annotation 的样衣视为标注数据集，其余默认 workflow；
         # 重复执行幂等，方便本地旧库升级。
         conn.execute(

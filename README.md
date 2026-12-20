@@ -118,12 +118,12 @@ pnpm dev
 | 1 上传并识别 | 产品已识别，或已有 8 属性 `items` | 锁定后续步骤 |
 | 2 确认属性 | 状态为 `confirmed`/`annotated` 且 8 属性齐全 | `POST /products/{id}/generate` 返回 409 中文原因 |
 | 3 生成内容 | 至少一条 generation | 合规模块无文案可查 |
-| 4 合规检查 | 最新 generation 的 `compliance_score == 100`（无 warn/high） | 套图生成、完整导出返回 409 中文原因 |
+| 4 合规检查 | 通用 8 条无 high（warn 仅警告，导出前需逐项确认）；平台规则只作参考 | 存在 high 时套图生成、完整导出返回 409 中文原因 |
 | 5 套图与导出 | 已生成套图或上传图片 | 导出入口保持锁定 |
 
 - `GET /api/v1/products/{id}/workflow` 返回 `current_step`、每步 `completed/locked/blocking_reason`、`latest_generation_id`、`generation_count`、`compliance_score`、`images_count`。
 - 越级写操作统一返回 `409`，`detail` 为可读中文；套图/导出沿用前端已读取的 `{message, score, counts}` 结构。
-- 模板文案的 `compliance_score` 只是生成预估（stable 96），不代表合规通过；必须调用合规检查拿到 100 才能继续。
+- 模板文案的 `compliance_score` 只是生成预估（stable 96），不代表合规通过；必须调用合规检查，确认通用 8 条无 high（warn 需在导出前逐项确认）才能继续。平台规则（TikTok/Shopee/Lazada）在合规参考页展示，不参与导出闸门，页面与导出以“合规预检 + 人工复核”为口径。
 - 前端产品详情页按 `workflow` 锁定二级 tab，不再允许任意跳转。
 
 ## 模型配置
@@ -155,7 +155,7 @@ pnpm dev
 - [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
 - [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
 - [x] 多平台/多语言 listing（TikTok/Shopee/Lazada × EN/ID/TH/中文原版，三版；生成任一外语时同步生成中文原版；DeepSeek 真实生成 + 模板回退）
-- [x] 合规检查（8 类规则 v0.3 LLM 语义判定 + 规则兜底、25 条人工校准集、全项可编辑+自动翻译、导出闸门）
+- [x] 合规检查（通用 8 类规则 v0.3 LLM 语义判定 + 规则兜底、25 条人工校准集、全项可编辑+自动翻译、通用 high 导出闸门 + 平台规则参考页）
 - [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
 - [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
 - [x] 合规后生成 5 张套图（`/products/[id]/gallery`，可插入/删除/导出，含长图）
