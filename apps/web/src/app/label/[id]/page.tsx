@@ -126,26 +126,32 @@ function LabelDetailView() {
     }
   }, [authLoading, user, router]);
 
-  // 同时拉“任务详情”和“字段定义”：前者给数据，后者决定渲染哪些下拉框。
+  // 先拉“任务详情”，再用商品自己的 garment_type 拉“字段定义”：前者给数据，
+  // 后者决定渲染哪些下拉框。不能直接 getAnnotationFields() 走默认值 "bra"，
+  // 否则男裤/女裤会显示成文胸的 8 个属性（杯型/肩带/花边）。
   // 后端返回的 labels 作为本地表单初值；之后以本地草稿为准，保存时再整体提交。
   // cancelled 防止快速切换任务时旧响应覆盖新任务。
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getAnnotation(productId), getAnnotationFields()])
-      .then(([detail, fieldData]) => {
+    (async () => {
+      try {
+        const detail = await getAnnotation(productId);
         if (cancelled) return;
         setProduct(detail.product);
         setAnnotation(detail.annotation);
         setLabels(detail.annotation?.labels ?? {});
         setNotes(detail.annotation?.notes ?? "");
+        const fieldData = await getAnnotationFields(
+          detail.product.garment_type ?? "bra",
+        );
+        if (cancelled) return;
         setFields(fieldData.fields);
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         if (!cancelled) setError(err instanceof Error ? err.message : "加载标注任务失败");
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };

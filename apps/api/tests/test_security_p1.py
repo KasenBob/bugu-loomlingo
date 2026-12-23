@@ -181,19 +181,17 @@ def _annotation_product(client, headers) -> str:
 def test_annotation_rbac_blocks_normal_user_reviewer_submit_and_rejected_leak(
     client, auth
 ) -> None:
+    # 用合法词条：本用例只验证 RBAC/状态机，不应依赖“任意值都能保存”的旧行为。
     labels = {
         "labels": {
-            field: "其他"
-            for field in (
-                "category",
-                "cup",
-                "strap",
-                "lace",
-                "fabric",
-                "craft",
-                "style",
-                "selling_points",
-            )
+            "category": "文胸",
+            "cup": "3/4 杯",
+            "strap": "固定",
+            "lace": "蕾丝",
+            "fabric": "锦纶/氨纶",
+            "craft": "无感标签",
+            "style": "通勤",
+            "selling_points": "透气",
         }
     }
     normal = _register_normal(client)

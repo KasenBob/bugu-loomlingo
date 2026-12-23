@@ -201,6 +201,56 @@ def validate_structured_fields(labels: dict[str, str] | None) -> list[str]:
     return errors
 
 
+# 8 个识别属性的值必须落在当前品类的允许词条里。前端下拉框虽然限制了
+# 选项，但接口也会被脚本、旧客户端或手工请求调用；不在后端兜底的话，
+# 错字或跨品类词条（如男裤填“3/4 杯”）会直接进入 reviewed 训练导出。
+_OPTION_SEPARATOR = re.compile(r"[/／、,，;；]+")
+_MULTI_VALUE_KEYS = frozenset({"selling_points"})
+
+
+def validate_option_values(
+    labels: dict[str, str] | None, garment_type: str = "bra"
+) -> list[str]:
+    """校验已填写的 8 个属性值是否都属于该品类允许词条。
+
+    参数:
+        labels: 原始标注映射，允许包含空值、未知键和未填字段。
+        garment_type: bra / women_panty / men_panty，决定字段集和词条。
+    返回:
+        list[str]：中文错误列表；[] 表示通过。
+    规则:
+        - 只校验已填的非空值；缺失项交给 validate_for_submit 报错；
+        - 非 selling_points 字段必须与 options 中某项完全相等；
+        - selling_points 是多选，按 ``/``、``／``、``、``、逗号、分号拆开后逐项校验。
+    """
+    source = labels or {}
+    errors: list[str] = []
+    for field in fields_for(garment_type):
+        key = field["key"]
+        value = source.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        text = value.strip()
+        options = field["options"]
+        if key in _MULTI_VALUE_KEYS:
+            parts = [
+                part.strip()
+                for part in _OPTION_SEPARATOR.split(text)
+                if part.strip()
+            ]
+            if not parts:
+                errors.append(f"{field['label']}不能为空")
+                continue
+            invalid = [part for part in parts if part not in options]
+            if invalid:
+                errors.append(
+                    f"{field['label']}包含不在允许词条中的值：{'、'.join(invalid)}"
+                )
+        elif text not in options:
+            errors.append(f"{field['label']}不在允许词条中：{text}")
+    return errors
+
+
 # 已填字段数（0~8），前端进度条直接用；
 # 基于归一化结果计算，所以"填了空格"不算完成。
 def progress(labels: dict[str, str] | None, garment_type: str = "bra") -> int:

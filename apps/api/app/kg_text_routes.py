@@ -43,14 +43,14 @@ from app.schemas import (
     KGTextSampleStats,
     KGTextSampleUpdate,
 )
+from app.services import kg_teacher
+from app.services.kg_teacher import TeacherCorpusError, TeacherInputError, build_facts
 from app.services.kg_text import (
     ALLOWED_CATEGORIES,
     SPLITS,
     split_for_product,
     validate_for_submit,
 )
-from app.services import kg_teacher
-from app.services.kg_teacher import TeacherCorpusError, TeacherInputError, build_facts
 
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)

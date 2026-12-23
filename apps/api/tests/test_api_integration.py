@@ -917,6 +917,122 @@ def test_annotation_structured_fields_validation_and_export(client, auth, users)
         assert record["labels"][key] == value
 
 
+@pytest.mark.parametrize(
+    ("garment_type", "labels", "bad_field"),
+    [
+        (
+            "bra",
+            _labels(selling_points="聚拢 / 透气 / 舒适"),
+            "cup",
+        ),
+        (
+            "women_panty",
+            {
+                "category": "女裤",
+                "waist_type": "高腰",
+                "fit": "三角裤",
+                "fabric": "棉/氨纶",
+                "craft": "蕾丝拼接",
+                "style": "休闲",
+                "gusset": "纯棉裆",
+                "selling_points": "透气 / 无痕 / 舒适",
+            },
+            "waist_type",
+        ),
+        (
+            "men_panty",
+            {
+                "category": "男裤",
+                "waist_type": "中腰",
+                "fit": "平角裤",
+                "fabric": "冰丝",
+                "craft": "U凸立体",
+                "style": "休闲",
+                "gusset": "U凸",
+                "selling_points": "透气 / 不勒 / 支撑",
+            },
+            "waist_type",
+        ),
+    ],
+)
+def test_annotation_option_values_are_validated_per_category(
+    client, auth, garment_type: str, labels: dict[str, str], bad_field: str
+) -> None:
+    """三品类词条保护：跨类目值与不存在的卖点必须在保存/提交时 422。"""
+    fields = client.get(
+        f"/api/v1/annotations/fields?garment_type={garment_type}",
+        headers=auth["labeler"],
+    )
+    assert fields.status_code == 200
+    field_map = {item["key"]: item for item in fields.json()["fields"]}
+    for key, value in labels.items():
+        field = field_map[key]
+        if key == "selling_points":
+            assert all(part in field["options"] for part in value.split(" / "))
+        else:
+            assert value in field["options"], (garment_type, key, value)
+
+    created = client.post(
+        "/api/v1/products",
+        json={
+            "sku": f"ANN-{uuid4().hex[:8]}",
+            "title": f"{garment_type} 词条校验样衣",
+            "garment_type": garment_type,
+            "dataset_type": "annotation",
+        },
+        headers=auth["admin"],
+    )
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+
+    bad = dict(labels)
+    bad[bad_field] = "不在词条里的值"
+    response = client.put(
+        f"/api/v1/annotations/{product_id}",
+        json={"labels": bad},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 422
+    assert "不在允许词条中" in response.json()["detail"]
+    with SessionLocal() as db:
+        assert db.query(Annotation).filter_by(product_id=product_id).count() == 0
+
+    bad_points = dict(labels)
+    bad_points["selling_points"] = "透气 / 不存在的卖点"
+    response = client.put(
+        f"/api/v1/annotations/{product_id}",
+        json={"labels": bad_points},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 422
+    assert "卖点" in response.json()["detail"]
+
+    saved = client.put(
+        f"/api/v1/annotations/{product_id}",
+        json={"labels": labels, "notes": "词条校验"},
+        headers=auth["labeler"],
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["labels"] == labels
+
+    # 提交接口也单独校验，防止旧草稿/脚本绕过保存接口直接提交非法值。
+    invalid_submit = client.post(
+        f"/api/v1/annotations/{product_id}/submit",
+        json={"labels": bad},
+        headers=auth["labeler"],
+    )
+    assert invalid_submit.status_code == 422
+    assert "不在允许词条中" in invalid_submit.json()["detail"]
+
+    submitted = client.post(
+        f"/api/v1/annotations/{product_id}/submit",
+        json={"labels": labels},
+        headers=auth["labeler"],
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["status"] == "submitted"
+
+
 def test_annotation_stats_and_queue_follow_role_visibility(client, auth) -> None:
     """stats 与 queue 必须按 labeler/reviewer/admin 同一口径，rejected 单独计数。"""
 

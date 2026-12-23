@@ -165,6 +165,7 @@ from app.services.annotation import (
     submitted_jsonl,
     upsert_annotation,
     validate_for_submit,
+    validate_option_values,
     validate_structured_fields,
 )
 from app.services.auto_evidence import (
@@ -3198,7 +3199,9 @@ def save_annotation(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    errors = validate_structured_fields(payload.labels)
+    errors = validate_option_values(
+        payload.labels, product.garment_type
+    ) + validate_structured_fields(payload.labels)
     if errors:
         raise HTTPException(status_code=422, detail="；".join(errors))
 
@@ -3246,7 +3249,9 @@ def submit_annotation(
     product = db.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    errors = validate_structured_fields(payload.labels)
+    errors = validate_option_values(
+        payload.labels, product.garment_type
+    ) + validate_structured_fields(payload.labels)
     if errors:
         raise HTTPException(status_code=422, detail="；".join(errors))
 
