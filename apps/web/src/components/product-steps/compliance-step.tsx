@@ -392,7 +392,9 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
         ? "亚洲尺码，购买前请测量腰围和臀围（cm），并按尺码表选择。"
         : "亚洲尺码，购买前请测量下胸围和上胸围（cm），并按尺码表选择。"
       : check.rule_id === "ORIGIN"
-        ? "中国广东普宁制造。"
+        ? product?.origin_country?.trim()
+          ? `原产地：${product.origin_country.trim()}。`
+          : "中国广东普宁制造。"
         : check.rule_id === "CLAIM_EFFICACY"
           ? "舒适承托，日常穿着不勒不闷。"
           : check.rule_id === "ABSOLUTE"

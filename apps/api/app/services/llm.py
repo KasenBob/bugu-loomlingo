@@ -84,7 +84,7 @@ class CopyGenerationError(RuntimeError):
 # 从源头上减少"没给的信息模型自己编"的机会。
 def _facts(product: Product) -> dict[str, Any]:
     """
-    把商品 8 项属性压成"事实清单"，供提示词逐条引用。
+    把商品 8 项属性与卖家资料里的原产地压成"事实清单"，供提示词逐条引用。
 
     参数：product —— 商品，读取 attributes.items（兼容 dict/字符串两种老格式）。
     返回：dict，字段名 → 属性值；缺失的属性给空串而不是省略。
@@ -107,6 +107,7 @@ def _facts(product: Product) -> dict[str, Any]:
         return {
             "sku": product.sku,
             "title": product.title,
+            "origin_country": str(getattr(product, "origin_country", "") or "").strip(),
             "category": value("category"),
             "waist_type": value("waist_type"),
             "fit": value("fit"),
@@ -123,6 +124,7 @@ def _facts(product: Product) -> dict[str, Any]:
     return {
         "sku": product.sku,
         "title": product.title,
+        "origin_country": str(getattr(product, "origin_country", "") or "").strip(),
         "category": value("category"),
         "cup": value("cup"),
         "strap": value("strap"),
@@ -137,11 +139,12 @@ def _facts(product: Product) -> dict[str, Any]:
     }
 
 
-# 提示词 = 角色 + 事实 + 知识库 + 平台/语言/版本 + 6 条硬性规则 + 输出格式。
-# 6 条规则各自对应一类线上事故：
+# 提示词 = 角色 + 事实 + 知识库 + 平台/语言/版本 + 7 条硬性规则 + 输出格式。
+# 7 条规则各自对应一类线上事故：
 # ① 不编造未提供参数（虚假宣传）；② 不做医疗/功效承诺（平台下架）；
 # ③ 不用绝对化用语（广告法）；④ 稳健版禁促销词（品牌调性）；
-# ⑤ 外语不得夹中文（模型偷懒）；⑥ 只输出 JSON（可解析）。
+# ⑤ 外语不得夹中文（模型偷懒）；⑥ 只输出 JSON（可解析）；
+# ⑦ 原产地只能来自商品事实 origin_country，有值必须写、空值不得编造。
 def _prompt(
     product: Product,
     platform: str,
@@ -163,6 +166,7 @@ def _prompt(
     流程：第3步 生成内容。
     """
     facts = json.dumps(_facts(product), ensure_ascii=False, indent=2)
+    origin_country = str(getattr(product, "origin_country", "") or "").strip()
     is_women = getattr(product, "garment_type", "bra") == "women_panty"
     is_men = getattr(product, "garment_type", "bra") == "men_panty"
     role = (
@@ -173,11 +177,23 @@ def _prompt(
         else "你是普宁内衣产业带的出海文案编辑"
     )
     extra_rule = (
-        "\n7. 这是女裤：不得出现文胸术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、bra、cup、underwire）。"
+        "\n8. 这是女裤：不得出现文胸术语（杯型、罩杯、肩带、钢圈、聚拢、下胸围、上胸围、bra、cup、underwire）。"
         if is_women
-        else "\n7. 这是男裤：只用 waistband（腰头）、care label（洗标）、pouch/U-pouch（囊袋）、leg opening（裤脚）；不得出现文胸/女裤术语（back neck、neck label、neckline、bra、underwire、cup、women's、panty、女裤、胸围、下胸围）。版型只用平角裤/三角裤/运动/宽松。\n8. 面料为“其他”时只写 fabric composition as per care label，禁止编造百分比或具体纤维。"
+        else "\n8. 这是男裤：只用 waistband（腰头）、care label（洗标）、pouch/U-pouch（囊袋）、leg opening（裤脚）；不得出现文胸/女裤术语（back neck、neck label、neckline、bra、underwire、cup、women's、panty、女裤、胸围、下胸围）。版型只用平角裤/三角裤/运动/宽松。\n9. 面料为“其他”时只写 fabric composition as per care label，禁止编造百分比或具体纤维。"
         if is_men
         else ""
+    )
+    # 原产地由商品事实决定：有真实值就必须写进描述，没有值就明确禁止编造。
+    # 不能做成固定“Made in China”，否则非中国产地的商品会生成虚假原产地。
+    origin_rule = (
+        "\n7. 原产地：商品事实中的 origin_country 为"
+        f"“{origin_country}”，description 必须明确写出该国家/地区的原产地或制造地"
+        "（按目标语言写，中文如“原产地：<中文国名>”或“<中文国名>制造”，"
+        "外文如 Made in <country> / Country of Origin: <country>）；"
+        "不得只写城市/工厂，不得写成其他国家，也不得编造进口商信息。"
+        if origin_country
+        else "\n7. 原产地：商品事实未提供 origin_country，不得编造原产地、制造国或进口商信息，"
+        "description 中不要写此类信息。"
     )
     source_lines = (
         "\n".join(
@@ -226,7 +242,7 @@ def _prompt(
 3. 不得写绝对化用语：Best Seller、No.1、Top 1、100%、顶级、最。
 4. 稳健版不得写 Last chance、30% off、限时、秒杀；促销版可以写，但必须真实可证明。
 5. 英文/印尼语/泰语文案里不得出现中文；中文原版必须用中文。
-6. 只输出 JSON，不要 markdown，不要解释。{extra_rule}
+6. 只输出 JSON，不要 markdown，不要解释。{origin_rule}{extra_rule}
 
 【输出格式】
 {{
@@ -635,6 +651,7 @@ def suggest_compliance_fix(
     settings = get_settings()
     facts = _facts(product)
     content = generation.content or {}
+    origin_country = str(getattr(product, "origin_country", "") or "").strip()
     size_hint = (
         "亚洲尺码，购买前请测量腰围和臀围，并按尺码表选择。"
         if getattr(product, "garment_type", "bra") in {"women_panty", "men_panty"}
@@ -642,7 +659,9 @@ def suggest_compliance_fix(
     )
     fallback_text = {
         "SIZE_CHART": size_hint,
-        "ORIGIN": "中国广东普宁制造。",
+        # 修复建议兜底也跟随卖家资料里的 origin_country；为空时保留原有
+        # 普宁默认文案，让运营可以手改成真实产地，而不是固定写死中国。
+        "ORIGIN": f"原产地：{origin_country}。" if origin_country else "中国广东普宁制造。",
         "CLAIM_EFFICACY": "舒适承托，日常穿着不勒不闷。",
         "ABSOLUTE": "普宁工厂直供，品质稳定。",
         "PROMO": "常规款，长期在售。",
@@ -669,7 +688,11 @@ def suggest_compliance_fix(
         else "下胸围、上胸围"
     )
     rule_scope = {
-        "ORIGIN": "只写原产地/制造商，例如“中国广东普宁制造。”；禁止提成分、尺码、功效、图片或其他规则。",
+        "ORIGIN": (
+            "只写原产地/制造商；国家/地区必须取自商品事实 origin_country"
+            f"（{origin_country or '未提供'}），不得编造或写成其他国家；"
+            "禁止提成分、尺码、功效、图片或其他规则。"
+        ),
         "SIZE_CHART": f"只写{size_parts}的测量方法或亚洲码换算；禁止提原产地、成分、功效或其他规则，也不要使用另一品类的量体词。",
         "COMPOSITION": "只写纤维名称、百分比和洗护；禁止提原产地、尺码、功效或其他规则。",
         "CLAIM_EFFICACY": "只改写功效表述为舒适/支撑等非医疗说法；禁止提原产地、成分、尺码或其他规则。",
