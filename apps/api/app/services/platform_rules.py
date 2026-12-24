@@ -7,8 +7,8 @@
         （reference_only=true），通用 8 条规则仍由 compliance.py /
         compliance_llm.py 负责。合规 2.0 起平台规则不参与 export_allowed、
         workflow 或导出/套图闸门；缺数据/计算失败也不阻断通用流程。
-【规则文件】优先 docs/平台规则/tiktok.rules.json（仓库根），
-        部署时可用 app/data/platform_rules/tiktok.rules.json 副本。
+【规则文件】唯一来源：随 app 分发的
+        app/data/platform_rules/tiktok.rules.json；不从仓库文档目录或仓库根读取。
 """
 
 from __future__ import annotations
@@ -66,28 +66,24 @@ _UNIT_RE = re.compile(
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
 
 
-def _rule_paths() -> tuple[Path, Path]:
-    repo_root = Path(__file__).resolve().parents[3]
-    return (
-        repo_root / "docs" / "平台规则" / "tiktok.rules.json",
-        Path(__file__).resolve().parents[1] / "data" / "platform_rules" / "tiktok.rules.json",
-    )
+def _rule_path() -> Path:
+    """返回随 app 分发的平台规则文件路径（单一来源）。"""
+    return Path(__file__).resolve().parents[1] / "data" / "platform_rules" / "tiktok.rules.json"
 
 
 @lru_cache(maxsize=1)
 def _load() -> tuple[dict[str, Any] | None, str, str]:
     """返回 (规则 JSON, 平台版本号, 规则文件路径)；读不到时返回 (None, '', '')。"""
-    for path in _rule_paths():
-        if not path.is_file():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        schema = str(data.get("schema_version") or "1.0.0")
-        verified = str(data.get("last_verified") or data.get("generated_at") or "unknown")
-        return data, f"{PLATFORM}-{schema}-{verified}", str(path)
-    return None, "", ""
+    path = _rule_path()
+    if not path.is_file():
+        return None, "", ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, "", ""
+    schema = str(data.get("schema_version") or "1.0.0")
+    verified = str(data.get("last_verified") or data.get("generated_at") or "unknown")
+    return data, f"{PLATFORM}-{schema}-{verified}", str(path)
 
 
 def platform_rules_version() -> str:

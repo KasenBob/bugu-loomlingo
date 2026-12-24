@@ -6,7 +6,7 @@
    （7 个 ontology 关系 + NONE）。关系候选只来自 ontology 的 relation_types，
    不按实体类型硬编码领域/范围规则，也不把答案/类型提示拼进模型输入。
 
-数据：docs/知识图谱/model/dataset/{train,dev,test}.jsonl（t122 的 100/20/30，
+数据：apps/api/scripts/kg/assets/model/dataset/{train,dev,test}.jsonl（t122 的 100/20/30，
 按 product_id 切分，test 冻结，训练/调参过程不读取 test 标签——test 只在训练结束后
 用最佳 dev checkpoint 做一次最终评估）。
 
@@ -17,7 +17,7 @@
 
 产出：
 - 权重/checkpoint：models/kg-extractor/{ner,relation,tokenizer}/（不进 Git）
-- 文档产物：docs/知识图谱/model/{metrics.json,predictions_test.jsonl,error_cases.md}
+- 文档产物：apps/api/scripts/kg/assets/model/{metrics.json,predictions_test.jsonl,error_cases.md}
 """
 
 from __future__ import annotations

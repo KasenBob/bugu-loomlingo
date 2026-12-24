@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_DATA_DIR = REPO_ROOT / "docs" / "知识图谱" / "model" / "dataset"
-DEFAULT_ONTOLOGY = REPO_ROOT / "docs" / "知识图谱" / "ontology.json"
+KG_ASSET_DIR = Path(__file__).resolve().parent / "assets" / "model"
+DEFAULT_DATA_DIR = KG_ASSET_DIR / "dataset"
+DEFAULT_ONTOLOGY = REPO_ROOT / "apps" / "api" / "app" / "data" / "kg" / "ontology.json"
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "models" / "kg-extractor"
-DEFAULT_ARTIFACT_DIR = REPO_ROOT / "docs" / "知识图谱" / "model"
+DEFAULT_ARTIFACT_DIR = KG_ASSET_DIR
 
 # BERT 词表自带的 [unused1]~[unused4] 作为实体边界标记。
 # 不能把 "[unused1]" 直接拼进文本再交给 tokenizer：普通词表切分会把方括号拆开，

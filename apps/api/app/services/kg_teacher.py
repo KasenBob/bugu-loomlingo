@@ -2,7 +2,8 @@
 
 【职责】
 1. 把 reviewed Annotation 的字段值整理成事实清单，要求教师模型逐字覆盖；
-2. 实体/关系不交给模型自由发挥：按 ontology training_only 的固定映射，
+2. 实体/关系不交给模型自由发挥：按随 app 分发的 ontology（经 kg_text 读取）
+   training_only 的固定映射，
    用字符串查找计算 offset，保证“文本 ↔ 实体 ↔ 关系”一一可训练；
 3. 校验失败重试，重试仍失败则该风格不写库；全部失败由路由返回 502。
 

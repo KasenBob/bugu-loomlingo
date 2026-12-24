@@ -1,0 +1,589 @@
+{
+  "experiment": "kg-extraction-mvp-t123",
+  "notice": "仅离线实验：150 条小样本（real=0 / augmented=4 / synthetic=146），指标不代表生产；未接六步流程、未接生产 API；test 冻结且未回流训练。",
+  "dataset": {
+    "dir": "apps/api/scripts/kg/assets/model/dataset",
+    "counts": {
+      "train": 100,
+      "dev": 20,
+      "test": 30
+    },
+    "sha256": {
+      "train": "8bfc9e6c69ae5858d933d91d1cba09d63c8b6454255d70e5e708d88071ea00dc",
+      "dev": "0aadf4c0229aa9fa6ac0661a64f49434c132ed0245ad82deb6edd950d5ee09bf",
+      "test": "df6f570c56739050188081ab6eebaeaa3c8778ce6a6481313746e75b6f9484cc"
+    },
+    "split_strategy": "group_by_product_id",
+    "source_composition": {
+      "real": 0,
+      "augmented": 4,
+      "synthetic": 146
+    },
+    "negatives_ratio": 0.24
+  },
+  "ontology": {
+    "path": "apps/api/app/data/kg/ontology.json",
+    "entity_types": [
+      "Product",
+      "Craft",
+      "Cup",
+      "Fabric",
+      "Feature",
+      "Scenario",
+      "Fit",
+      "Gusset"
+    ],
+    "relation_types": [
+      "HAS_CRAFT",
+      "HAS_CUP",
+      "HAS_FABRIC",
+      "HAS_FEATURE",
+      "HAS_FIT",
+      "HAS_GUSSET",
+      "SUITABLE_FOR"
+    ]
+  },
+  "model": {
+    "backbone": "bert-base-chinese",
+    "entity_task": "char-level BIO token classification",
+    "relation_task": "sequence classification over ontology relations + NONE",
+    "random_seed": 42,
+    "device": "mps",
+    "hyperparams": {
+      "ner_epochs": 10,
+      "relation_epochs": 10,
+      "lr": 5e-05,
+      "batch_size": 16,
+      "max_length": 128,
+      "relation_train_negative_ratio": 2.0,
+      "weight_decay": 0.01
+    }
+  },
+  "selection": {
+    "ner_best_epoch": 4,
+    "ner_selection_metric": "dev_entity_micro_f1",
+    "ner_dev_micro_f1": 1.0,
+    "relation_best_epoch": 7,
+    "relation_selection_metric": "dev_relation_micro_f1_with_gold_entities",
+    "relation_dev_micro_f1": 0.9927536231884058,
+    "note": "NER 与关系模型分别按各自 dev micro F1 选最佳 epoch；test 只用最佳 checkpoint 评估一次。"
+  },
+  "dev": {
+    "entity": {
+      "micro": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "predicted": 158,
+        "gold": 158,
+        "correct": 158
+      },
+      "per_type": {
+        "Craft": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 19,
+          "gold": 19,
+          "correct": 19
+        },
+        "Cup": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 9,
+          "gold": 9,
+          "correct": 9
+        },
+        "Fabric": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 37,
+          "gold": 37,
+          "correct": 37
+        },
+        "Feature": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 37,
+          "gold": 37,
+          "correct": 37
+        },
+        "Fit": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 9,
+          "gold": 9,
+          "correct": 9
+        },
+        "Gusset": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 9,
+          "gold": 9,
+          "correct": 9
+        },
+        "Product": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 20,
+          "gold": 20,
+          "correct": 20
+        },
+        "Scenario": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 18,
+          "gold": 18,
+          "correct": 18
+        }
+      }
+    },
+    "relation_pipeline": {
+      "micro": {
+        "precision": 0.9927536231884058,
+        "recall": 0.9927536231884058,
+        "f1": 0.9927536231884058,
+        "predicted": 138,
+        "gold": 138,
+        "correct": 137
+      },
+      "per_type": {
+        "HAS_CRAFT": {
+          "precision": 1.0,
+          "recall": 0.9473684210526315,
+          "f1": 0.972972972972973,
+          "predicted": 18,
+          "gold": 19,
+          "correct": 18
+        },
+        "HAS_CUP": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 9,
+          "gold": 9,
+          "correct": 9
+        },
+        "HAS_FABRIC": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 37,
+          "gold": 37,
+          "correct": 37
+        },
+        "HAS_FEATURE": {
+          "precision": 0.9736842105263158,
+          "recall": 1.0,
+          "f1": 0.9866666666666666,
+          "predicted": 38,
+          "gold": 37,
+          "correct": 37
+        },
+        "HAS_FIT": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 9,
+          "gold": 9,
+          "correct": 9
+        },
+        "HAS_GUSSET": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 9,
+          "gold": 9,
+          "correct": 9
+        },
+        "SUITABLE_FOR": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 18,
+          "gold": 18,
+          "correct": 18
+        }
+      }
+    }
+  },
+  "test": {
+    "entity": {
+      "micro": {
+        "precision": 0.9879032258064516,
+        "recall": 1.0,
+        "f1": 0.9939148073022313,
+        "predicted": 248,
+        "gold": 245,
+        "correct": 245
+      },
+      "per_type": {
+        "Craft": {
+          "precision": 0.9666666666666667,
+          "recall": 1.0,
+          "f1": 0.983050847457627,
+          "predicted": 30,
+          "gold": 29,
+          "correct": 29
+        },
+        "Cup": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 13,
+          "gold": 13,
+          "correct": 13
+        },
+        "Fabric": {
+          "precision": 0.9827586206896551,
+          "recall": 1.0,
+          "f1": 0.9913043478260869,
+          "predicted": 58,
+          "gold": 57,
+          "correct": 57
+        },
+        "Feature": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 58,
+          "gold": 58,
+          "correct": 58
+        },
+        "Fit": {
+          "precision": 0.9411764705882353,
+          "recall": 1.0,
+          "f1": 0.9696969696969697,
+          "predicted": 17,
+          "gold": 16,
+          "correct": 16
+        },
+        "Gusset": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 16,
+          "gold": 16,
+          "correct": 16
+        },
+        "Product": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 30,
+          "gold": 30,
+          "correct": 30
+        },
+        "Scenario": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 26,
+          "gold": 26,
+          "correct": 26
+        }
+      }
+    },
+    "relation_pipeline": {
+      "micro": {
+        "precision": 0.981651376146789,
+        "recall": 0.9953488372093023,
+        "f1": 0.9884526558891455,
+        "predicted": 218,
+        "gold": 215,
+        "correct": 214
+      },
+      "per_type": {
+        "HAS_CRAFT": {
+          "precision": 0.9354838709677419,
+          "recall": 1.0,
+          "f1": 0.9666666666666666,
+          "predicted": 31,
+          "gold": 29,
+          "correct": 29
+        },
+        "HAS_CUP": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 13,
+          "gold": 13,
+          "correct": 13
+        },
+        "HAS_FABRIC": {
+          "precision": 0.9827586206896551,
+          "recall": 1.0,
+          "f1": 0.9913043478260869,
+          "predicted": 58,
+          "gold": 57,
+          "correct": 57
+        },
+        "HAS_FEATURE": {
+          "precision": 0.9830508474576272,
+          "recall": 1.0,
+          "f1": 0.9914529914529915,
+          "predicted": 59,
+          "gold": 58,
+          "correct": 58
+        },
+        "HAS_FIT": {
+          "precision": 1.0,
+          "recall": 0.9375,
+          "f1": 0.967741935483871,
+          "predicted": 15,
+          "gold": 16,
+          "correct": 15
+        },
+        "HAS_GUSSET": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 16,
+          "gold": 16,
+          "correct": 16
+        },
+        "SUITABLE_FOR": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 26,
+          "gold": 26,
+          "correct": 26
+        }
+      }
+    },
+    "relation_oracle_entities": {
+      "micro": {
+        "precision": 0.9953488372093023,
+        "recall": 0.9953488372093023,
+        "f1": 0.9953488372093023,
+        "predicted": 215,
+        "gold": 215,
+        "correct": 214
+      },
+      "per_type": {
+        "HAS_CRAFT": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 29,
+          "gold": 29,
+          "correct": 29
+        },
+        "HAS_CUP": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 13,
+          "gold": 13,
+          "correct": 13
+        },
+        "HAS_FABRIC": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 57,
+          "gold": 57,
+          "correct": 57
+        },
+        "HAS_FEATURE": {
+          "precision": 0.9830508474576272,
+          "recall": 1.0,
+          "f1": 0.9914529914529915,
+          "predicted": 59,
+          "gold": 58,
+          "correct": 58
+        },
+        "HAS_FIT": {
+          "precision": 1.0,
+          "recall": 0.9375,
+          "f1": 0.967741935483871,
+          "predicted": 15,
+          "gold": 16,
+          "correct": 15
+        },
+        "HAS_GUSSET": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 16,
+          "gold": 16,
+          "correct": 16
+        },
+        "SUITABLE_FOR": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "predicted": 26,
+          "gold": 26,
+          "correct": 26
+        }
+      }
+    }
+  },
+  "train_history": {
+    "ner": [
+      {
+        "epoch": 1,
+        "train_loss": 1.7243013978004456,
+        "dev_entity_micro_f1": 0.6666666666666666,
+        "dev_entity_precision": 0.6149732620320856,
+        "dev_entity_recall": 0.7278481012658228
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.4133575941835131,
+        "dev_entity_micro_f1": 0.9565217391304348,
+        "dev_entity_precision": 0.9390243902439024,
+        "dev_entity_recall": 0.9746835443037974
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.07240654395094939,
+        "dev_entity_micro_f1": 0.9843260188087773,
+        "dev_entity_precision": 0.9751552795031055,
+        "dev_entity_recall": 0.9936708860759493
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.012900859516646181,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.0048994802803333315,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      },
+      {
+        "epoch": 6,
+        "train_loss": 0.0027994614294064896,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      },
+      {
+        "epoch": 7,
+        "train_loss": 0.0019798039990876403,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      },
+      {
+        "epoch": 8,
+        "train_loss": 0.0015787094432328428,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      },
+      {
+        "epoch": 9,
+        "train_loss": 0.0013330675096118025,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      },
+      {
+        "epoch": 10,
+        "train_loss": 0.001177516217077417,
+        "dev_entity_micro_f1": 1.0,
+        "dev_entity_precision": 1.0,
+        "dev_entity_recall": 1.0
+      }
+    ],
+    "relation": [
+      {
+        "epoch": 1,
+        "train_loss": 0.9370061121467087,
+        "dev_relation_oracle_micro_f1": 0.26618705035971224,
+        "dev_relation_precision": 0.2642857142857143,
+        "dev_relation_recall": 0.26811594202898553
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.49853203214567016,
+        "dev_relation_oracle_micro_f1": 0.5797101449275363,
+        "dev_relation_precision": 0.5797101449275363,
+        "dev_relation_recall": 0.5797101449275363
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.23620604957471153,
+        "dev_relation_oracle_micro_f1": 0.8623188405797102,
+        "dev_relation_precision": 0.8623188405797102,
+        "dev_relation_recall": 0.8623188405797102
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.09539408249590822,
+        "dev_relation_oracle_micro_f1": 0.9637681159420289,
+        "dev_relation_precision": 0.9637681159420289,
+        "dev_relation_recall": 0.9637681159420289
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.030285429744765644,
+        "dev_relation_oracle_micro_f1": 0.9637681159420289,
+        "dev_relation_precision": 0.9637681159420289,
+        "dev_relation_recall": 0.9637681159420289
+      },
+      {
+        "epoch": 6,
+        "train_loss": 0.038962269401074286,
+        "dev_relation_oracle_micro_f1": 0.9492753623188406,
+        "dev_relation_precision": 0.9492753623188406,
+        "dev_relation_recall": 0.9492753623188406
+      },
+      {
+        "epoch": 7,
+        "train_loss": 0.026732986524304444,
+        "dev_relation_oracle_micro_f1": 0.9927536231884058,
+        "dev_relation_precision": 0.9927536231884058,
+        "dev_relation_recall": 0.9927536231884058
+      },
+      {
+        "epoch": 8,
+        "train_loss": 0.01235184861526014,
+        "dev_relation_oracle_micro_f1": 0.9782608695652174,
+        "dev_relation_precision": 0.9782608695652174,
+        "dev_relation_recall": 0.9782608695652174
+      },
+      {
+        "epoch": 9,
+        "train_loss": 0.010153790452427024,
+        "dev_relation_oracle_micro_f1": 0.9710144927536232,
+        "dev_relation_precision": 0.9710144927536232,
+        "dev_relation_recall": 0.9710144927536232
+      },
+      {
+        "epoch": 10,
+        "train_loss": 0.026756538907755856,
+        "dev_relation_oracle_micro_f1": 0.967509025270758,
+        "dev_relation_precision": 0.9640287769784173,
+        "dev_relation_recall": 0.9710144927536232
+      }
+    ]
+  },
+  "runtime": {
+    "train_seconds": 788.96,
+    "finished_at": "2026-12-16 18:54:09"
+  },
+  "weights_dir": "models/kg-extractor",
+  "predictions_file": "apps/api/scripts/kg/assets/model/predictions_test.jsonl",
+  "limitations": [
+    "训练集/验证集/测试集均以模板合成句为主（synthetic 146/150），不是真实商家文案，test 规模仅 30 条。",
+    "dev/test 之间模板句不同，但不代表真实文本分布；指标偏高不代表生产泛化。",
+    "关系分类输入只含自然文本与实体边界 marker，未加入 ontology 类型约束提示；关系模型未显式预测 negated 标记。",
+    "实体识别使用字符级 BIO，实体分词边界依赖 BERT 中文按字切分；英文/数字跨子词时按起始字符标签处理。"
+  ]
+}

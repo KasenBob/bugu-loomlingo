@@ -1,8 +1,0 @@
-2026-12-16 t121 备份恢复验证（不触碰现网 bugu 库）
-命令:
-  docker compose -f docker-compose.prod.yml exec -T db dropdb -U bugu --if-exists bugu_restore_check
-  docker compose -f docker-compose.prod.yml exec -T db createdb -U bugu bugu_restore_check
-  gunzip -c backups/deploy-0b48cbc-20261216-1815/bugu-db.sql.gz | docker compose -f docker-compose.prod.yml exec -T db psql -U bugu -d bugu_restore_check -v ON_ERROR_STOP=1
-  docker compose -f docker-compose.prod.yml exec -T db psql -U bugu -d bugu_restore_check -Atc "select (select count(*) from users),(select count(*) from products),(select count(*) from generations),(select count(*) from product_images),(select count(*) from annotations);"
-  docker compose -f docker-compose.prod.yml exec -T db dropdb -U bugu bugu_restore_check
-结果: restore_rc=0; 计数 5|4|2|5|3（与 counts-before.txt 一致）；临时库已删除。

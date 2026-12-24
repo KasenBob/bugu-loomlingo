@@ -1,7 +1,0 @@
-2026-12-16 t121 管理员密码轮换（不回显密码）
-- 旧密码登录（轮换前）：200
-- PATCH /api/v1/users/{admin_id} password：200
-- 新密码登录：200
-- 旧密码登录（轮换后）：401
-- 生产 /opt/bugu/.env：ADMIN_PASSWORD 已更新，权限 600；未写入报告/截图/Git/聊天
-- 本机密码保存：~/.dsh/secrets/bugu-server.md（权限 600，仅成功后保留一条记录）

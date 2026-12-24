@@ -1,4 +1,0 @@
-bugu-prod_bugu_pgdata
-bugu-prod_bugu_redis
-bugu-prod_bugu_uploads
-bugu-prod_uploads

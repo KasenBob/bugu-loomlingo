@@ -1,4 +1,0 @@
-2026-12-16 t121 上传卷现状（清理后）
-- 备份目录只有 uploads-before.txt 清单，没有 uploads 卷归档（本轮任务要求“数据卷清单”）。
-- 生产卷 bugu-prod_bugu_uploads 当前仍有 40 个文件，包含旧测试商品 b5b174e4 的 sets/ 生成图和旧 normalized 文件；因此 DB dump 恢复后测试商品图片仍可读。
-- 限制：若今后清理 uploads 卷文件，需要另行归档该卷才能完整恢复；本轮未做卷 tar 备份。

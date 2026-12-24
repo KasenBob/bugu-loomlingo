@@ -1,5 +1,0 @@
-users|1
-products|3
-generations|6
-product_images|15
-annotations|0

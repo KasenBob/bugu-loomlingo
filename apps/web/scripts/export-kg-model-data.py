@@ -3,9 +3,9 @@
 
 用途：/lab/kg-model 只展示静态事实，构建和运行时都不加载模型。
 输入（仓库根目录下）：
-  - docs/知识图谱/model/metrics.json
-  - docs/知识图谱/model/predictions_test.jsonl
-  - docs/知识图谱/model/dataset/{train,dev,test}.jsonl
+  - apps/api/scripts/kg/assets/model/metrics.json
+  - apps/api/scripts/kg/assets/model/predictions_test.jsonl
+  - apps/api/scripts/kg/assets/model/dataset/{train,dev,test}.jsonl
   - models/kg-extractor/{ner,relation}/model.safetensors（只读文件头统计参数量/哈希）
 输出：
   - apps/web/src/lib/kg-model-data.json
@@ -27,7 +27,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-MODEL_DIR = ROOT / "docs" / "知识图谱" / "model"
+MODEL_DIR = ROOT / "apps" / "api" / "scripts" / "kg" / "assets" / "model"
+MODEL_REL = "apps/api/scripts/kg/assets/model"
 DATASET_DIR = MODEL_DIR / "dataset"
 WEIGHTS_DIR = ROOT / "models" / "kg-extractor"
 OUTPUT = ROOT / "apps" / "web" / "src" / "lib" / "kg-model-data.json"
@@ -266,7 +267,7 @@ def main() -> None:
         "meta": {
             "experiment": metrics["experiment"],
             "title": "KG 自训模型（离线实验）",
-            "generatedFrom": "t123 / docs/知识图谱/model",
+            "generatedFrom": f"t123 / {MODEL_REL}",
             "finishedAt": metrics["runtime"]["finished_at"],
             "notice": metrics["notice"],
         },
@@ -444,10 +445,10 @@ def main() -> None:
             "MPS 同种子重跑仍有约 1% 以内的数值非确定性；当前数字来自 t123 这一批产物。",
         ],
         "sourceFiles": {
-            "metrics": "docs/知识图谱/model/metrics.json",
-            "predictions": "docs/知识图谱/model/predictions_test.jsonl",
-            "errorCases": "docs/知识图谱/model/error_cases.md",
-            "modelCard": "docs/知识图谱/model/模型卡.md",
+            "metrics": f"{MODEL_REL}/metrics.json",
+            "predictions": f"{MODEL_REL}/predictions_test.jsonl",
+            "errorCases": f"{MODEL_REL}/error_cases.md",
+            "modelCard": f"{MODEL_REL}/模型卡.md",
         },
     }
 

@@ -2,7 +2,7 @@
   "meta": {
     "experiment": "kg-extraction-mvp-t123",
     "title": "KG 自训模型（离线实验）",
-    "generatedFrom": "t123 / docs/知识图谱/model",
+    "generatedFrom": "t123 / apps/api/scripts/kg/assets/model",
     "finishedAt": "2026-12-16 18:54:09",
     "notice": "仅离线实验：150 条小样本（real=0 / augmented=4 / synthetic=146），指标不代表生产；未接六步流程、未接生产 API；test 冻结且未回流训练。"
   },
@@ -1734,9 +1734,9 @@
     "MPS 同种子重跑仍有约 1% 以内的数值非确定性；当前数字来自 t123 这一批产物。"
   ],
   "sourceFiles": {
-    "metrics": "docs/知识图谱/model/metrics.json",
-    "predictions": "docs/知识图谱/model/predictions_test.jsonl",
-    "errorCases": "docs/知识图谱/model/error_cases.md",
-    "modelCard": "docs/知识图谱/model/模型卡.md"
+    "metrics": "apps/api/scripts/kg/assets/model/metrics.json",
+    "predictions": "apps/api/scripts/kg/assets/model/predictions_test.jsonl",
+    "errorCases": "apps/api/scripts/kg/assets/model/error_cases.md",
+    "modelCard": "apps/api/scripts/kg/assets/model/模型卡.md"
   }
 }

@@ -464,12 +464,9 @@ def test_api_recognize_women_product_returns_pants_fields(client, auth) -> None:
 # 这里不调用视觉/文案模型（settings 已强制 mock/template）。
 def test_real_women_pants_full_export(client, auth) -> None:
     client.headers.update(auth["admin"])
-    image_path = (
-        Path(__file__).resolve().parents[3]
-        / "docs/evidence/women-panty/pants-unsplash.jpg"
-    )
+    image_path = Path(__file__).resolve().parent / "fixtures" / "women-pants.jpg"
     if not image_path.exists():
-        pytest.skip("真实女裤图未随仓库分发；本地/证据环境存在时再跑完整链路")
+        pytest.skip("测试夹具 women-pants.jpg 缺失，跳过真实女裤全链路")
     upload = client.post(
         "/api/v1/uploads",
         files={"file": ("women-pants.jpg", image_path.read_bytes(), "image/jpeg")},

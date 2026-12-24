@@ -364,6 +364,10 @@ def test_training_contract_declares_strap_and_trim(monkeypatch):
     for use_fallback in (False, True):
         if use_fallback:
             monkeypatch.setattr(kg_text, "_ontology_path", lambda: None)
+        else:
+            assert kg_text._ontology_path() == (
+                Path(__file__).resolve().parents[1] / "app" / "data" / "kg" / "ontology.json"
+            )
         kg_text.training_contract.cache_clear()
         try:
             entities, relations, endpoints = training_contract()

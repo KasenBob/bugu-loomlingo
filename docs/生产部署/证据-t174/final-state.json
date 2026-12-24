@@ -1,9 +1,0 @@
-{
-  "checked_at_utc": "2026-12-24T06:28:00Z",
-  "release": "06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync",
-  "containers": {"web":"Up","api":"Up","nginx":"Up","redis":"healthy","db":"healthy"},
-  "counts_after": "21|2|6|6|12|0",
-  "counts_delta_note": "备份时为 19|2|6|6|11|0；部署/验证及之后的 06:18–06:28Z 期间外部标注流程新增 annotation 产品 lmy_06（06:18:06Z）、annotation f175085e（06:21:05Z，product 0818385d）及另一条外部 annotation 产品。不属于 t174，t174 未删除。",
-  "t174_temp_objects": "临时男裤 1d1ad3f1 创建后已 204 删除；未创建其他验收数据",
-  "log_500": {"api":0,"web":0,"api_traceback":0}
-}

@@ -4,7 +4,7 @@
  * 位置：`/kg-data` 列表页与 `/kg-data/[id]` 标注页共用；不依赖 React/DOM，
  * 因此可以直接被 Node 的 `--experimental-strip-types` 最小检查脚本 import。
  *
- * 这里的 ontology 常量镜像 `docs/知识图谱/ontology.json` 的 training_only 标签层
+ * 这里的 ontology 常量镜像 `apps/api/app/data/kg/ontology.json` 的 training_only 标签层
  * （实体 10 类、关系 9 类）与 `t128` 后端允许的头尾端点。
  * 为什么前端要镜像一份：后端提交时才校验，编辑器需要即时过滤“这个头实体能连哪些关系、
  * 尾实体能选哪些类型”。如果以后 ontology 变更，必须同步这里与后端；页面上的报错只是
@@ -54,7 +54,7 @@ export const KG_RELATION_TYPES = [
 
 export type KgRelationType = (typeof KG_RELATION_TYPES)[number];
 
-/** 实体类型的中文展示名；与 `docs/知识图谱/ontology.md` 的 training_only 层一致。 */
+/** 实体类型的中文展示名；与 `apps/api/app/data/kg/ontology.json` 的 training_only 层一致。 */
 export const KG_ENTITY_LABELS: Record<KgEntityType, string> = {
   Product: "商品/品类",
   Craft: "工艺",

@@ -3,7 +3,7 @@
 
 用途
 ----
-按 docs/知识图谱/model/数据规范.md（v0.1）生成：
+按 apps/api/scripts/kg/assets/model/数据规范.md（v0.1）生成：
   * train.jsonl 100 条 / dev.jsonl 20 条 / test.jsonl 30 条
   * manifest.json（切分、来源、负例、别名、类型覆盖、文件哈希）
   * 数据卡.md（真实/合成比例、构建方法、限制）
@@ -20,8 +20,8 @@
 前置
 ----
 * 只依赖 Python 标准库；建议使用 apps/api/.venv/bin/python。
-* 需要 docs/知识图谱/ontology.json 的 extraction_training 标签层（v0.2.0）。
-* augmented 来源文件为仓库内 docs/交付文档/... 下的历史 reviewed 导出 JSONL。
+* 需要 apps/api/app/data/kg/ontology.json 的 extraction_training 标签层（v0.2.0）。
+* augmented 来源文件为 apps/api/scripts/kg/sources/ 下的历史 reviewed 导出 JSONL。
 
 会写哪些文件
 ------------
@@ -59,8 +59,12 @@ from pathlib import Path
 from typing import Any, Iterable
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_ONTOLOGY = REPO_ROOT / "docs" / "知识图谱" / "ontology.json"
-DEFAULT_OUTPUT = REPO_ROOT / "docs" / "知识图谱" / "model" / "dataset"
+KG_SCRIPTS_DIR = Path(__file__).resolve().parent
+ONTOLOGY_REL = "apps/api/app/data/kg/ontology.json"
+ASSET_MODEL_REL = "apps/api/scripts/kg/assets/model"
+SOURCE_ROOT_REL = "apps/api/scripts/kg/sources"
+DEFAULT_ONTOLOGY = REPO_ROOT / ONTOLOGY_REL
+DEFAULT_OUTPUT = KG_SCRIPTS_DIR / "assets" / "model" / "dataset"
 DEFAULT_SEED = 20261216
 BUILD_DATE = "2026-12-16"
 
@@ -249,10 +253,10 @@ NO_REL_TEMPLATES: dict[str, list[str]] = {
 # 4 条 augmented 只使用历史 reviewed 导出中的标签事实，不复制原文。
 # 文本模板属于 test 专用，与 train/dev 模板不重叠。
 REVIEWED_SOURCE_FILES = [
-    "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
-    "docs/交付文档/screenshots/label-prod-fix/t105-export.jsonl",
-    "docs/交付文档/screenshots/label-prod/t102-prod-export.jsonl",
-    "docs/交付文档/evidence/label-prod/export.jsonl",
+    f"{SOURCE_ROOT_REL}/label-prod-fix/t107-export.jsonl",
+    f"{SOURCE_ROOT_REL}/label-prod-fix/t105-export.jsonl",
+    f"{SOURCE_ROOT_REL}/label-prod/t102-prod-export.jsonl",
+    f"{SOURCE_ROOT_REL}/evidence/label-prod/export.jsonl",
 ]
 
 AUGMENTED_CONFIG = [
@@ -262,7 +266,7 @@ AUGMENTED_CONFIG = [
         "fabrics": ["锦纶82%", "氨纶18%"],
         "features": ["聚拢", "不勒", "透气"], "scenario": "通勤",
         "template": "资料卡：{product}，{cup}，{craft}，面料{fabric1}与{fabric2}，{feature1}、{feature2}、{feature3}，适合{scenario}。",
-        "source_file": "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
+        "source_file": f"{SOURCE_ROOT_REL}/label-prod-fix/t107-export.jsonl",
         "source_row": 1,
         "source_mapping": "cup/craft/fabric/selling_points 直接来自 reviewed labels；style=通勤 映射为 Scenario；文本为模板重述，非原商品文案。",
     },
@@ -272,7 +276,7 @@ AUGMENTED_CONFIG = [
         "fabrics": ["棉95%", "氨纶5%"],
         "features": ["无痕"], "scenario": None,
         "template": "资料卡：{product}，{cup}，{craft}，面料{fabric1}与{fabric2}，{feature1}。",
-        "source_file": "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
+        "source_file": f"{SOURCE_ROOT_REL}/label-prod-fix/t107-export.jsonl",
         "source_row": 2,
         "source_mapping": "cup/craft/fabric/selling_points 来自 reviewed labels；notes 明确材质 95%棉/5%氨纶（模拟值）故补全成分；style=无痕 映射 Feature；文本为模板重述。",
     },
@@ -282,7 +286,7 @@ AUGMENTED_CONFIG = [
         "fabrics": ["锦纶82%", "氨纶18%"],
         "features": ["透气", "舒适", "无痕"], "scenario": "通勤",
         "template": "{craft}{cup}{product}采用{fabric1}和{fabric2}面料，{feature1}、{feature2}、{feature3}，{scenario}可穿。",
-        "source_file": "docs/交付文档/screenshots/label-prod-fix/t105-export.jsonl",
+        "source_file": f"{SOURCE_ROOT_REL}/label-prod-fix/t105-export.jsonl",
         "source_row": 1,
         "source_mapping": "cup/craft/material_composition/selling_points 来自 reviewed labels；style=通勤 映射 Scenario；文本为模板重述。",
     },
@@ -292,7 +296,7 @@ AUGMENTED_CONFIG = [
         "fabrics": ["棉95%", "氨纶5%"],
         "features": ["透气", "舒适"], "scenario": None,
         "template": "{cup}{craft}{product}，{fabric1}与{fabric2}混纺，{feature1}、{feature2}。",
-        "source_file": "docs/交付文档/screenshots/label-prod-fix/t107-export.jsonl",
+        "source_file": f"{SOURCE_ROOT_REL}/label-prod-fix/t107-export.jsonl",
         "source_row": 3,
         "source_mapping": "cup/craft/material_composition/selling_points 来自 reviewed labels；文本为模板重述。",
     },
@@ -1087,9 +1091,9 @@ def build_manifest(
         "built_on": BUILD_DATE,
         "seed": seed,
         "spec": {
-            "data_spec": "docs/知识图谱/model/数据规范.md",
+            "data_spec": f"{ASSET_MODEL_REL}/数据规范.md",
             "data_spec_version": "0.1",
-            "ontology": "docs/知识图谱/ontology.json",
+            "ontology": ONTOLOGY_REL,
             "ontology_schema_version": ontology.get("schema_version"),
             "entity_types": ontology["extraction_training"]["entity_types"],
             "relation_types": ontology["extraction_training"]["relation_types"],
@@ -1163,7 +1167,10 @@ def build_datacard(manifest: dict[str, Any], stats: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"- 数据集：`{manifest['dataset']}` v{manifest['version']}（MVP 小规模种子集）")
     lines.append(f"- 构建日期：{manifest['built_on']}；随机种子：`{manifest['seed']}`")
-    lines.append("- 规范：`docs/知识图谱/model/数据规范.md` v0.1；本体：`docs/知识图谱/ontology.json`（schema v0.2.0 的 `extraction_training` 层）")
+    lines.append(
+        f"- 规范：`{ASSET_MODEL_REL}/数据规范.md` v0.1；本体：`{ONTOLOGY_REL}`"
+        "（schema v0.2.0 的 `extraction_training` 层）"
+    )
     lines.append("- 脚本：`apps/api/scripts/kg/make_dataset.py`")
     lines.append("")
     lines.append("## 1. 概览")
@@ -1380,7 +1387,11 @@ def check_existing(output_dir: Path, ontology: dict[str, Any]) -> dict[str, Any]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="构建/校验布谷织译 KG 抽取训练集（150 条）")
-    parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="输出目录（默认 docs/知识图谱/model/dataset）")
+    parser.add_argument(
+        "--output",
+        default=str(DEFAULT_OUTPUT),
+        help="输出目录（默认 apps/api/scripts/kg/assets/model/dataset）",
+    )
     parser.add_argument("--ontology", default=str(DEFAULT_ONTOLOGY), help="ontology.json 路径")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="随机种子（模板与抽检）")
     parser.add_argument("--bio", action="store_true", help="额外生成字符级 BIO 标签文件到 <output>/bio/")

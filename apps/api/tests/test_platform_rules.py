@@ -6,9 +6,10 @@ fallback、单条重查能返回平台规则。通用 8 条规则仍单独断言
 """
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from app.models import ComplianceManualReview, Generation, Product, ProductImage
-from app.services import compliance_llm
+from app.services import compliance_llm, platform_rules
 from app.services.platform_rules import (
     attach_platform_fields,
     evaluate_platform_rule,
@@ -82,6 +83,14 @@ def test_tiktok_platform_checks_are_traceable(monkeypatch) -> None:
     monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: _pass_all())
     result = compliance_llm.assess_compliance(_generation())
 
+    expected_rules_file = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "data"
+        / "platform_rules"
+        / "tiktok.rules.json"
+    )
+    assert platform_rules._load()[2] == str(expected_rules_file)
     assert result["platform"] == "tiktok"
     assert result["platform_fallback"] is False
     assert result["rules_version"] == platform_rules_version()

@@ -3,7 +3,7 @@
 
 职责
 ----
-读取标注系统的 reviewed JSONL，按 docs/知识图谱/ontology.json 的节点/边契约生成
+读取标注系统的 reviewed JSONL，按随 app 分发的 app/data/kg/ontology.json 的节点/边契约生成
 nodes.jsonl、edges.jsonl、stats.json。只做离线构建，不写数据库、不改 API。
 
 数据流
@@ -50,8 +50,10 @@ from pathlib import Path
 from typing import Any, Iterable
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_ONTOLOGY = REPO_ROOT / "docs" / "知识图谱" / "ontology.json"
-DEFAULT_RULES = REPO_ROOT / "docs" / "平台规则" / "tiktok.rules.json"
+DEFAULT_ONTOLOGY = REPO_ROOT / "apps" / "api" / "app" / "data" / "kg" / "ontology.json"
+DEFAULT_RULES = (
+    REPO_ROOT / "apps" / "api" / "app" / "data" / "platform_rules" / "tiktok.rules.json"
+)
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "output"
 DEFAULT_EXTRACTOR_VERSION = "kg-triples-1.0"
 

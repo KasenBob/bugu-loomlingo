@@ -1,13 +1,13 @@
 """知识图谱抽取语料的校验与 split 规则（t128）。
 
 【职责】
-1. 从 docs/知识图谱/ontology.json 的 extraction_training 层读取实体/关系标签；
+1. 从随 app 分发的 app/data/kg/ontology.json 的 extraction_training 层读取实体/关系标签；
 2. 提交时校验文案长度、实体 offset、实体不重叠、关系引用和端点类型；
 3. 按 product_id 稳定计算 train/dev/test，保证同一商品不跨 split，
    test 一旦分出就永远不回流。
 
 【为什么单独放 service】路由只负责权限与持久化，校验规则要能被脚本和测试复用；
-  ontology 缺失时使用内置快照兜底，避免部署环境没带 docs 目录时直接 500。
+  ontology 缺失时使用内置快照兜底，规则数据随 app 分发，不依赖仓库 docs 目录。
 """
 from __future__ import annotations
 
@@ -56,14 +56,9 @@ ALLOWED_CATEGORIES = ("bra", "women_panty", "men_panty")
 SPLITS = ("train", "dev", "test")
 
 
-def _ontology_path() -> Path | None:
-    """向上查找仓库里的 ontology.json；找不到时返回 None 交给兜底常量。"""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "docs" / "知识图谱" / "ontology.json"
-        if candidate.is_file():
-            return candidate
-    return None
+def _ontology_path() -> Path:
+    """返回随 app 分发的 ontology.json；文件缺失时由 training_contract() 回退内置快照。"""
+    return Path(__file__).resolve().parents[1] / "data" / "kg" / "ontology.json"
 
 
 @lru_cache(maxsize=1)
