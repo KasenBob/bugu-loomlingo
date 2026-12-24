@@ -111,13 +111,11 @@ uv run python scripts/build_eval.py      # 构建评测结果（eval/results.jso
 uv run python scripts/kg/...             # KG 三元组/标注/训练数据构建（见 scripts/kg/）
 ```
 
-模型/KG 数据文档在 `docs/知识图谱/model/`；规则 JSON 在 `docs/平台规则/tiktok.rules.json`（代码引用，勿移动）。脚本会读取 `docs/交付文档/` 下部分 JSONL/证据，勿移动这些目录。
+模型/KG 数据文档在 `scripts/kg/assets/model/`，本体在 `apps/api/app/data/kg/ontology.json`，规则 JSON 在 `apps/api/app/data/platform_rules/tiktok.rules.json`（代码引用，勿移动）。
 
 ## 7. 延伸阅读
 
-- 根 [`README.md`](../../README.md)、[`docs/README.md`](../../docs/README.md)
-- [`docs/系统功能设计.md`](../../docs/系统功能设计.md)、[`docs/代码阅读指南.md`](../../docs/代码阅读指南.md)
-- 合规 2.0：[`docs/合规2.0-后端.md`](../../docs/合规2.0-后端.md)、[`docs/合规2.0-导出一致性修复.md`](../../docs/合规2.0-导出一致性修复.md)
-- 标注/语料：[`docs/标注规范/学生标注与语料简明教程.md`](../../docs/标注规范/学生标注与语料简明教程.md)、[`docs/知识图谱/ontology.md`](../../docs/知识图谱/ontology.md)
-- 生产部署：[`docs/生产部署/`](../../docs/生产部署/) 最新记录、[`deploy/README.md`](../../deploy/README.md)
-- 当前文档清理：[`docs/清理-审计.md`](../../docs/清理-审计.md)、[`docs/清理-验收-材料.md`](../../docs/清理-验收-材料.md)
+- 根 [`README.md`](../../README.md)
+- [`docs/接口API文档.md`](../../docs/接口API文档.md)、[`docs/数据库设计说明与数据字典.md`](../../docs/数据库设计说明与数据字典.md)
+- [`docs/系统架构与部署图.md`](../../docs/系统架构与部署图.md)、[`docs/部署手册.md`](../../docs/部署手册.md)
+- [`docs/用户操作手册.md`](../../docs/用户操作手册.md)、[`docs/系统配置与账号权限清单.md`](../../docs/系统配置与账号权限清单.md)

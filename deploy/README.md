@@ -1,7 +1,7 @@
 # 布谷织译 · 部署与运维说明
 
 > 本文是 2026-12-24 文档清理后**当前部署方式**的入口，只描述可从仓库与生产记录验证的流程。
-> 当前生产实际状态与最近一次操作记录以 [`docs/生产部署/`](../docs/生产部署/) 下最新文件为准；最近记录是 [清理与文档同步部署（06cc5ec）](../docs/生产部署/清理与文档同步部署.md)。**t174 已把清理与文档同步到生产并重新部署 api/web。**
+> 当前生产实际状态以服务器 `/opt/bugu/RELEASE` 与 `/opt/bugu/backups/` 中的发布记录为准；流程说明见 [`docs/部署手册.md`](../docs/部署手册.md)。
 
 ## 1. 当前生产拓扑
 
@@ -14,7 +14,7 @@
   - `nginx`：由 [`Dockerfile.nginx`](Dockerfile.nginx) 构建，对外 `80` / `8088`，配置见 [`nginx-docker.conf`](nginx-docker.conf)；`/api` 转发 API、`/media` 读取上传目录。
 - 生产环境变量放在服务器 `/opt/bugu/.env`，由 Compose 注入；**不要**把 `.env`、管理员密码、API Key、Token 或 SSH 私钥写入仓库、README 或提交历史。`.env.example` 只放本地示例默认值。
 
-已记录的生产版本（2026-12-24）：`06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync`，`RELEASE` 文件在 `/opt/bugu/RELEASE`。回滚目标为上一版 `bc4d3af / 2026-12-23 15:52 CST / origin-generation-fix`，镜像回滚标签与备份见部署记录。
+已记录的生产版本（2026-12-24）：`e7dd0b8 / 2026-12-24 16:29 CST / docs-rebuild-deploy`，`RELEASE` 文件在 `/opt/bugu/RELEASE`。回滚目标为上一版 `06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync`，镜像回滚标签与备份见部署记录。
 
 ## 2. 本地开发（Mac）
 
@@ -39,7 +39,7 @@ pnpm dev                      # http://127.0.0.1:3000
 
 ## 3. 生产发布（当前流程）
 
-> 以下步骤与 [清理与文档同步部署（06cc5ec）](../docs/生产部署/清理与文档同步部署.md) 及 [原产地生成修复部署（bc4d3af）](../docs/生产部署/原产地生成修复部署-bc4d3af.md) 的记录一致，是当前容器化发布方式。执行前确认 `.env` 与备份正常；`POSTGRES_PASSWORD` 为必填，禁止在命令行或日志里打印密钥。
+> 以下步骤是当前容器化发布方式；每次发布的命令、版本、备份、验证与回滚信息写入服务器 `/opt/bugu/backups/` 与 `RELEASE`。执行前确认 `.env` 与备份正常；`POSTGRES_PASSWORD` 为必填，禁止在命令行或日志里打印密钥。
 
 1. **打包**：本地以要发布的 commit 打源码包（例如 `git archive --format=tar.gz -o /tmp/bugu-<sha>.tar.gz <sha>`），上传到服务器临时目录并核对 SHA-256。
 2. **备份**：在 `/opt/bugu` 建当次备份目录，保存 `db.sql.gz`、旧源码包、`.env` 备份、`RELEASE`、compose ps/镜像/数据计数和校验和；给当前 api/web 镜像打 `rollback-*` 标签，便于回滚。
@@ -58,7 +58,7 @@ pnpm dev                      # http://127.0.0.1:3000
    ```
 
 5. **迁移**：本仓库没有自动 Alembic 迁移管线。`scripts.init_db` 只做建表/幂等 DDL，不会替旧库执行全部增量变更加；涉及模型/表结构变化时，必须按当次发布记录执行 `apps/api/migrations/00X_*.sql`。没有迁移的发布（如 2026-12-23 原产地修复）不应改库。
-6. **验收**：确认 `api`/`web` 容器 Up、db/redis healthy；检查 `GET /api/v1/health`、`/api/v1/readyz`、Web `/login` 与登录接口；核对发布前后业务计数无异常。具体断言和证据写进当次 `docs/生产部署/` 记录。
+6. **验收**：确认 `api`/`web` 容器 Up、db/redis healthy；检查 `GET /api/v1/health`、`/api/v1/readyz`、Web `/login` 与登录接口；核对发布前后业务计数无异常。具体断言和证据写进服务器 `/opt/bugu/backups/` 当次发布记录。
 
 ## 4. 生产只读测试（不污染业务数据）
 
@@ -89,7 +89,7 @@ docker compose -p bugu-prod -f docker-compose.prod.yml run --rm --no-deps \
    ```
 
 3. 若发布包含数据库迁移，先按迁移的反向方案恢复（本次 2026-12-23 原产地修复无迁移，回滚不改库）；恢复前先验证数据计数。
-4. 回滚后重新跑 health/readyz/登录验收，并把回滚原因、时间、镜像与版本写进 `docs/生产部署/`。
+4. 回滚后重新跑 health/readyz/登录验收，并把回滚原因、时间、镜像与版本写进服务器 `/opt/bugu/backups/` 当次发布记录。
 
 ## 6. 历史脚本与文件（legacy，不作为当前生产流程）
 
@@ -105,7 +105,7 @@ docker compose -p bugu-prod -f docker-compose.prod.yml run --rm --no-deps \
 ## 7. 相关入口
 
 - 根 [README.md](../README.md)：功能、启动、测试、文档导航与当前状态。
-- [docs/README.md](../docs/README.md)：完整文档索引。
-- [docs/生产部署/](../docs/生产部署/)：按时间排列的发布、验收、回滚记录与证据；**以最新记录为准**。
+- [docs/部署手册.md](../docs/部署手册.md)：开发/生产发布、备份、回滚与 smoke。
+- [docs/系统架构与部署图.md](../docs/系统架构与部署图.md)、[docs/系统配置与账号权限清单.md](../docs/系统配置与账号权限清单.md)
+- [docs/接口API文档.md](../docs/接口API文档.md)、[docs/数据库设计说明与数据字典.md](../docs/数据库设计说明与数据字典.md)
 - [apps/api/README.md](../apps/api/README.md)：后端目录、环境变量、启动、测试与脚本。
-- [docs/清理-README.md](../docs/清理-README.md) 与 [docs/清理-验收-材料.md](../docs/清理-验收-材料.md)：本轮文档清理改动、断链检查与 t173/t174 边界。
