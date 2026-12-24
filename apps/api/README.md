@@ -1,166 +1,123 @@
 # 布谷织译 API 后端
 
-FastAPI + SQLAlchemy 2.x + PostgreSQL（pgvector）+ Redis。
-
-对前端提供 `/api/v1` 下的样衣、文案生成、合规、套图、标注与评测接口；模型未配置时默认走
-Mock 识别与模板文案，离线也能跑通六步流程。
+FastAPI + SQLAlchemy 2 + PostgreSQL 16(pgvector) 后端，提供样衣六步流程、标注、语料/KG、导出、评测与用户管理接口。前端在 `apps/web`，总入口见根 [`README.md`](../../README.md)。
 
 ## 1. 模块地图
 
-| 路径 | 职责 | 读代码时先看什么 |
-| --- | --- | --- |
-| `app/main.py` | 创建 FastAPI 实例，挂 CORS、`/media` 静态目录和三个 Router；lifespan 建表/建首个管理员 | `/health` 与 `/readyz` 的区别、production 启动失败策略 |
-| `app/config.py` | pydantic-settings 配置中心，环境变量 > `.env` > 默认值 | 哪些开关会改变行为（`VISION_MODE`/`CONTENT_MODE`） |
-| `app/db.py` | Engine、SessionLocal、`Base`、`get_db()`、幂等 `init_db()` | 为什么 `autoflush=False`、事务由谁提交 |
-| `app/models.py` | 6 张表：users / products / generations / product_images / knowledge_chunks / annotations | `active_generation_id` 循环外键、状态取值 |
-| `app/schemas.py` | 全部请求/响应 Pydantic 模型 | 字段约束与 `from_attributes` |
-| `app/auth.py` | 密码哈希、JWT 签发/解析、`get_current_user` / `require_roles` | 401 与 403 的分界 |
-| `app/auth_routes.py` | 注册、登录、登出、当前用户、管理员用户 CRUD | HttpOnly Cookie、管理员自我保护 |
-| `app/routes.py` | 业务路由总入口：校验 + 调 services + 落库 | 按文件内分组 banner 读，不要从头到尾平铺 |
-| `app/services/recognition.py` | 第 1 步：Qwen-VL / Mock 识别 8 属性 | qwen 失败返回 502、mock 显式模式与 `mock` 门禁 |
-| `app/services/content.py` | 第 3 步：模板优先 + DeepSeek 增强的 listing | 平台/语言/版本、RAG 注入 |
-| `app/services/llm.py` | OpenAI 兼容客户端（DeepSeek） | 无 Key/超时如何回退 |
-| `app/services/compliance_llm.py` | 第 4 步：LLM 语义合规 + 规则兜底 | 三层回退、医疗/绝对化硬拦截 |
-| `app/services/compliance.py` | 纯规则合规引擎（8 类检查、百分制） | 评分公式与离线可测 |
-| `app/services/workflow.py` | 六步状态派生，不新增表 | `active_generation`、每步 409 原因 |
-| `app/services/image_edit.py` | AI 模特图/商品保真合成（DashScope 异步任务） | 失败如何转 502 |
-| `app/services/detail_page.py` | 1200 宽详情长图（PIL） | 缺图/缺字体的留白策略 |
-| `app/services/image_set.py` | 5 张套图（主图/卖点/材质/尺码/场景） | 整批失败语义、图片顺序 |
-| `app/services/media.py` | `resolve_media_path()`：把库里的 `/media/...` 地址还原成磁盘路径 | 路径穿越防护、http 图不下载 |
-| `app/services/visual_detail.py` | 正面装饰 vs 背面内衬识别，给 AI 模特图补保真约束 | 失败不阻断生图，改为提示人工复核 |
-| `app/services/long_image.py` | 多图竖向拼接长图 | 坏图跳过、全坏才报错 |
-| `app/services/export.py` | 导出 ZIP（文案/尺码/合规报告/图片/指南） | 单附件失败不拖垮整包 |
-| `app/services/annotation.py` | 标注校验、提交/复核、JSONL 导出 | 权限与 422 缺失字段 |
-| `app/services/retrieval.py` | pgvector 知识库检索 | 无库/空查询直接返回空 |
-| `app/services/embeddings.py` | 本地哈希向量（1536 维） | 零依赖、确定性 |
-| `app/eval/` | 合规校准集与评测结果 JSON | `compliance_cases.json` |
-| `scripts/` | 建库、灌知识、评测脚本 | `init_db.py`、`seed_knowledge.py`、`eval_*.py` |
-| `tests/` | 真实 PostgreSQL 上的接口/单元测试 | `conftest.py` 的 fixture 契约 |
+```text
+app/
+  main.py          FastAPI 应用、lifespan、健康/就绪检查、挂载 4 个 router
+  config.py        .env / 环境变量配置
+  db.py            Engine/SessionLocal/Base、get_db、init_db、check_db
+  models.py        8 张 ORM 表（users/products/generations/product_images/
+                   compliance_manual_reviews/knowledge_chunks/annotations/kg_text_samples）
+  schemas.py       请求/响应 Pydantic 契约
+  auth.py          密码哈希、JWT、get_current_user/require_roles/ensure_admin
+  auth_routes.py   auth_router（注册/登录/登出/me）+ users_router（用户管理，仅 admin）
+  routes.py        主业务路由（样衣/图片/生成/合规/导出/标注/评测/检索）
+  kg_text_routes.py 语料/KG 路由（含教师生成入口与训练包导出）
+services/
+  workflow.py        六步工作流、阻塞原因、生成就绪判断
+  recognition.py     视觉识别（mock/qwen）
+  content.py/llm.py  文案生成（DeepSeek/模板降级）；llm::_facts/_prompt
+  compliance.py      本地合规规则与兜底校准（8 条）
+  compliance_llm.py  LLM 合规判定（8 条规则、RULES_VERSION、归一化）
+  platform_rules.py  TikTok 参考规则（JSON 27 条、自动证据、人工确认/撤销/驳回）
+  export.py          导出 manifest/报告/素材包
+  image_set.py/model_edit.py/image_normalize.py/long_image.py/detail_page.py/media.py
+                     图片规范化、套图、AI 模特/多图编辑、长图与详情图、媒体落盘
+  annotation.py      标注字段、词条校验、统计辅助
+  kg_text.py/kg_teacher.py  语料校验/来源规则、教师合成 3 风格
+  retrieval.py/embeddings.py  知识检索与嵌入
+  auto_evidence.py   商品自动证据汇总
+migrations/          SQL 迁移 001..010（新库由 init_db 建表；旧库按变更执行对应 SQL）
+scripts/             init_db、build_eval、eval_compliance、eval_rag、seed_knowledge、kg/*
+tests/               24 个 pytest 测试文件（独立 _test 库）
+```
+
+4 个 router 均在 `main.py` 挂载：`router`、`auth_router`、`users_router`、`kg_text_router`；统一前缀 `/api/v1`（用户管理/认证在 `/api/v1/auth`、`/api/v1/users`）。
 
 ## 2. 本地启动
 
-前置：Python 3.12 + [uv](https://docs.astral.sh/uv/)，以及仓库根目录的 PostgreSQL(pgvector) 与
-Redis（`docker compose up -d`）。
-
 ```bash
-# 仓库根目录：准备环境变量（至少确认 DATABASE_URL）
+# 仓库根目录
 cp .env.example .env
 docker compose up -d
 
 cd apps/api
 uv sync
+uv run python -m scripts.init_db       # 建扩展/表、确保首个 admin（不替代迁移）
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- API 文档：<http://127.0.0.1:8000/docs>
-- 轻量健康检查：`GET /api/v1/health`（只检查数据库连接）
-- 就绪探针：`GET /api/v1/readyz`（数据库 + 表 + 管理员 + 存储目录，失败返回 503）
-- 上传文件默认落 `apps/api/data/uploads`，通过 `/media/...` 访问。
-
-常用环境变量（完整列表见 `app/config.py`）：
-
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `DATABASE_URL` | `postgresql+psycopg://bugu:bugu_dev@127.0.0.1:5432/bugu` | 业务库 |
-| `REDIS_URL` | `redis://127.0.0.1:6379/0` | 缓存/限流；测试用 db 15 |
-| `STORAGE_DIR` | `./data/uploads` | 上传与生成图片目录 |
-| `APP_ENV` | `development` | `production` 时强制校验并覆盖默认密钥 |
-| `AUTH_SECRET_KEY` | 开发占位值 | 生产必须覆盖；`APP_ENV=production` 使用默认值时启动直接报错 |
-| `ADMIN_PASSWORD` | `admin12345` | 生产必须覆盖；`APP_ENV=production` 使用默认值时启动直接报错 |
-| `ALLOWED_IMAGE_HOSTS` | 空 | 远程图片 URL 白名单（逗号分隔 host）；默认禁用远程 URL |
-| `VISION_MODE` | `mock` | `mock` 离线；`qwen` 调 DashScope |
-| `CONTENT_MODE` | `auto` | `auto`/`deepseek`/`template` |
-| `DASHSCOPE_API_KEY` / `DEEPSEEK_API_KEY` | 空 | 为空自动回退 Mock/模板 |
-
-首次启动会自动建表并创建管理员（默认 `admin` / `admin12345`，用 `ADMIN_USERNAME` /
-`ADMIN_PASSWORD` 覆盖）。开发环境数据库没起来时启动不会崩，`/health` 报 `degraded`；
-生产环境建表失败会让进程直接退出，避免“假健康”。
-
-> **生产 fail-closed**：`APP_ENV=production` 时必须显式设置非默认的 `AUTH_SECRET_KEY` 与
-> `ADMIN_PASSWORD`，否则 `Settings` 校验直接失败、uvicorn/导入 `app.main` 启动报错；
-> 默认值只用于课堂/开发离线启动。远程图片默认禁用，识别/视觉/自动取证只读取本站
-> `storage_dir` 下、经 containment 校验的 `/media/...` 文件；确需远程 URL 时用
-> `ALLOWED_IMAGE_HOSTS` 精确配置 host（逗号分隔）。
+- 文档：http://127.0.0.1:8000/docs
+- 健康：`/api/v1/health`；就绪：`/api/v1/readyz`（检查 DB/关键依赖）
+- 环境变量见 `.env.example`（根）与 `app/config.py`；模型相关：`VISION_MODE=mock|qwen`、`CONTENT_MODE=auto`、`DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY` 等。
+- 上传目录默认 `apps/api/data/uploads`（`STORAGE_DIR` 可改，向后端提供 `/media/...` 访问）。
+- **旧库升级**：`init_db` 只做创建与幂等 DDL（补列/索引/外键）；结构变更请按版本执行 `migrations/00X_*.sql`：
+  ```bash
+  docker compose exec -T db psql -U bugu -d bugu < apps/api/migrations/008_add_kg_text_samples.sql
+  ```
+  （实际文件名以 `migrations/` 目录为准；生产按最新部署记录执行。）
 
 ## 3. 测试
 
 ```bash
 cd apps/api
 uv run pytest -q
+uv run ruff check --select F,E9,I app scripts tests
 ```
 
-当前用例数：**165 passed**（真实 PostgreSQL，非 SQLite）。
-
-独立测试库的注意事项：
-
-1. 默认连接 `<业务库名>_test`（如 `bugu_test`），可用 `TEST_DATABASE_URL` 覆盖；
-   测试启动时会尝试自动建库。
-2. 库名必须以 `_test` 结尾，否则 `conftest.py` 直接 `RuntimeError`，防止误清开发/生产数据。
-3. PostgreSQL 连不上时，DB 相关用例整体 `skip` 而不是失败；纯单元测试仍可跑。
-4. 每个用例前后 `TRUNCATE ... RESTART IDENTITY CASCADE`，用例之间互不影响。
-5. `tests/conftest.py` 在导入 `app` **之前**写好环境变量：测试库、`APP_ENV=test`、
-   `CONTENT_MODE=template`、`VISION_MODE=mock`、临时 `STORAGE_DIR`、Redis db15，
-   避免测试打到真实 Key 或真实上传目录。
-6. 测试会真实读写文件与数据库，不要指向共享环境；本地失败先确认 Docker 数据库是否在跑。
-
-单独跑某个模块：
-
-```bash
-uv run pytest tests/test_api_integration.py -q
-uv run pytest tests/test_image_set.py -q
-```
+- 测试需要可连接的 PostgreSQL（含 pgvector）。默认使用当前库名追加 `_test` 的独立测试库（库名必须以 `_test` 结尾，自动创建/重建）；可用 `TEST_DATABASE_URL` 显式覆盖。
+- 2026-12-24 t170 清理后记录：`322 passed, 2 warnings`；ruff（F/E9/I）All checks passed。测试数字随代码增长，以实际输出为准。
+- 需要数据库的用例在库不可达时可能跳过；不要把 skip 当通过。最近新增：`test_origin_generation.py`（原产地进入生成提示/事实）、`test_kg_teacher_corpus.py`、`test_men_panty.py` 等。
 
 ## 4. 六步流程与 services 对应
 
-状态全部从 `products` / `generations` / `product_images` 派生，`services/workflow.py` 是唯一
-口径；前端进度条和各写接口的 409 门禁都读它。
+| 步骤 | 主要路由（前缀 `/api/v1`） | 服务 |
+|---|---|---|
+| 1 上传与识别 | `POST /uploads`、`POST /products`、`PATCH /products/{id}/attributes`、`POST /products/{id}/recognize` | `media.py`、`recognition.py` |
+| 2 属性/尺码确认 | `PATCH /size-chart`、`POST /confirm`、`GET /workflow`、`PATCH /active-generation` | `workflow.py`、`routes.py` 守卫 |
+| 3 生成内容 | `POST /products/{id}/generate`、`POST /products/{id}/generations/batch`、`PATCH /generations/{id}/content` | `content.py`、`llm.py` |
+| 4 合规检查 | `POST /generations/{id}/compliance`、`.../compliance/commit`、`.../compliance/{rule_id}`、`.../suggest`、`manual-reviews*` | `compliance.py`、`compliance_llm.py`、`platform_rules.py` |
+| 5 文案确认 | `POST /generations/{id}/confirm` | `routes.py` + 工作流守卫 |
+| 6 套图与导出 | `POST /products/{id}/image-set/generate`、`model-image/*`、`GET /long-image.png`、`GET /images/export`、`POST /generations/{id}/export` | `image_set.py`、`model_edit.py`、`export.py`、`long_image.py` |
 
-| 步骤 | 完成条件 | 主要代码 |
-| --- | --- | --- |
-| 1 上传并识别 | 已上传样衣图并识别出 8 属性，或手工填好 `items` | `routes.upload_image`、`routes.recognize_product`、`services/recognition.py` |
-| 2 确认属性 | `status in (confirmed, annotated)` 且 8 属性齐全 | `routes.update_product_attribute`、`routes.confirm_product_attributes` |
-| 3 生成内容 | 至少一条 generation | `routes.generate_listing` / `generate_batch`、`services/content.py`、`services/llm.py`、`services/retrieval.py` |
-| 4 合规检查 | 当前版本 `compliance_score == 100`（无 warn/high） | `services/compliance_llm.py` + `services/compliance.py` |
-| 5 文案确认 | `content_confirmed_at` 非空 | `routes.confirm_generation_content` |
-| 6 套图与导出 | 已有套图/上传图，且文案已确认、合规通过 | `services/image_set.py`、`detail_page.py`、`long_image.py`、`export.py`、`image_edit.py` |
+实现要点：
 
-旁路：`services/annotation.py` 负责标注与复核；`routes.py` 末尾的 annotations 路由是标注队列/
-保存/提交/复核入口。评测与知识库检索在 `routes.eval_summary` / `knowledge_search`。
+- `require_generation_ready`：任一生成/确认/导出动作前依次检查 `active_generation`、内容/属性是否过期、确认时间、合规快照与当前内容哈希一致、通用合规没有 `high`。属性/尺码/文案改动会调用 `_invalidate_generation_content` 清空确认与合规快照，必须重新生成/检查/确认。
+- 合规 2.0：8 条通用规则固定（`COMPOSITION/SIZE_CHART/ORIGIN/IMAGE/CLAIM_EFFICACY/ABSOLUTE/PROMO/IP`）；`high` 阻断，`warn` 仅提示并随导出写入 warnings/manifest。TikTok 平台规则（27 条）为参考层，失败不阻断导出；人工确认/撤销/驳回只影响参考状态。
+- 图片：单款最多 20 张；批量/并发图片生成有容量与失败保护（不破坏旧图）；`GET /generations/{id}/detail-page.png` 保留兼容。
+- 列表接口只接受 `limit`（默认 200，取数时 1–500），无 `offset`；前端在返回结果内分页。
+- 标注：独立 `dataset_type=annotation` 数据集；`GET /annotations/fields?garment_type=bra|women_panty|men_panty` 下发字段与词条；保存/提交校验必填与选项；复核仅 reviewer/admin 且不能自审。
+- 语料：来源必须为已复核标注（`annotation` 数据集）；教师生成 3 风格为草稿；语料复核通过才进入训练包导出（按 `product_id` 稳定 train/dev/test）。
+- 生成/识别/合规/教师均可能降级或失败，接口返回明确错误；不要假定 AI 成功。
 
 ## 5. 请求处理约定
 
-- **依赖注入**：`Depends(get_db)` 给每个请求一个 Session；`Depends(get_current_user)` 解析
-  Bearer 或 HttpOnly Cookie；`Depends(require_roles(...))` 在登录基础上做角色白名单。
-- **角色**：内容写 = admin/labeler/user；标注 = labeler/reviewer/admin；删除样衣 = admin；
-  复核 = reviewer/admin，且禁止自审。普通用户只能操作自己的样衣。
-- **active_generation**：`products.active_generation_id` 是用户选中的当前版本，为空回退最新版；
-  套图、确认、导出都要求目标版本就是 active，否则 409。
-- **状态码**：401 未登录/凭证失效；403 角色不够/账号停用；404 不存在或无权知道存在；
-  409 业务前置未完成（未识别、未确认、未过合规、版本不对）。
-- **事务与文件**：上传/普通生成/套图先写文件再 commit，commit 失败回滚并清理新文件；
-  删除类先 commit 再删文件；`model-image/generate` 与 `model-image/composite` 均先预检
-  容量、落盘成功后再 commit。
-- **分页/排序**：列表用固定上限（商品 50、生成记录 20、标注队列 1–200）；套图按
-  `sort_order, created_at`，上传图从 0、AI 套图从 5 开始。
+- 鉴权：登录返回 JWT（同时写 HttpOnly cookie）；写接口必须登录；未登录 `401`，角色不足 `403`，资源不存在 `404`，状态/校验错误 `409/422`（按路由）。管理员/复核员/普通用户界面限制不等于后端权限，权限必须写在后端。
+- 事务：`get_db` 只负责关闭 Session；路由完成全部校验后显式 `commit`，失败回滚。批量生成每线程独立 Session、互不共享事务。
+- 幂等/状态：生成记录通过 `active_generation_id` 选当前版本；合规快照通过 `compliance_content_hash` 绑定内容；确认/导出都走同一守卫。不要绕过 `require_generation_ready` 直接导出。
+- 导出：`POST /generations/{id}/export` 返回 ZIP（manifest 含 warnings、`reference_only`/平台参考字段）；成功响应头有 `X-Compliance-Warning-Count` 等。通用 `high` 阻断导出。
+- 文件/安全：上传使用 `services/media.py` 规范化与路径 containment；不要直接信任用户文件名路径。
 
 ## 6. 常用脚本
 
-在 `apps/api` 目录下用 `-m` 以“模块”方式运行；直接 `python scripts/xxx.py` 会因
-`app` 不在 `sys.path` 而报 `ModuleNotFoundError`。
-
 ```bash
-uv run python -m scripts.init_db          # 建表（幂等，可重复执行）
-uv run python -m scripts.seed_knowledge   # 灌知识库（幂等）
-uv run python -m scripts.eval_rag         # RAG 检索评测，写 app/eval/rag_results.json
-uv run python -m scripts.eval_compliance  # 合规校准集评测，写 app/eval/compliance_results.json
+cd apps/api
+uv run python -m scripts.init_db          # 建扩展/表 + 确保 admin（不自动迁移旧表）
+uv run python scripts/seed_knowledge.py  # 本地知识库种子
+uv run python scripts/build_eval.py      # 构建评测结果（eval/results.json）
+uv run python scripts/kg/...             # KG 三元组/标注/训练数据构建（见 scripts/kg/）
 ```
+
+模型/KG 数据文档在 `docs/知识图谱/model/`；规则 JSON 在 `docs/平台规则/tiktok.rules.json`（代码引用，勿移动）。脚本会读取 `docs/交付文档/` 下部分 JSONL/证据，勿移动这些目录。
 
 ## 7. 延伸阅读
 
-- 后端核心逐文件教学注释：[../../docs/代码注释-后端核心.md](../../docs/代码注释-后端核心.md)
-- AI 服务与脚本测试注释：[../../docs/代码注释-AI服务.md](../../docs/代码注释-AI服务.md)、
-  [../../docs/代码注释-脚本测试.md](../../docs/代码注释-脚本测试.md)
-- 全局启动与部署：[../../README.md](../../README.md)、`../../deploy/`
-- 清理后的代码地图：[../../docs/代码清理-后端结果.md](../../docs/代码清理-后端结果.md)、
-  [../../docs/代码清理-前端结果.md](../../docs/代码清理-前端结果.md)
-- 面向学生的阅读顺序：[../../docs/代码阅读指南.md](../../docs/代码阅读指南.md)
+- 根 [`README.md`](../../README.md)、[`docs/README.md`](../../docs/README.md)
+- [`docs/系统功能设计.md`](../../docs/系统功能设计.md)、[`docs/代码阅读指南.md`](../../docs/代码阅读指南.md)
+- 合规 2.0：[`docs/合规2.0-后端.md`](../../docs/合规2.0-后端.md)、[`docs/合规2.0-导出一致性修复.md`](../../docs/合规2.0-导出一致性修复.md)
+- 标注/语料：[`docs/标注规范/学生标注与语料简明教程.md`](../../docs/标注规范/学生标注与语料简明教程.md)、[`docs/知识图谱/ontology.md`](../../docs/知识图谱/ontology.md)
+- 生产部署：[`docs/生产部署/`](../../docs/生产部署/) 最新记录、[`deploy/README.md`](../../deploy/README.md)
+- 当前文档清理：[`docs/清理-审计.md`](../../docs/清理-审计.md)、[`docs/清理-验收-材料.md`](../../docs/清理-验收-材料.md)

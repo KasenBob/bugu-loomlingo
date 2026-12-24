@@ -14,8 +14,6 @@
  */
 import type { Role } from "@/lib/api";
 
-export const PRODUCT_ROLES: readonly Role[] = ["admin", "labeler", "user"];
-
 export function canUseProductWizard(role: Role | null | undefined): boolean {
   return role === "admin" || role === "labeler" || role === "user";
 }

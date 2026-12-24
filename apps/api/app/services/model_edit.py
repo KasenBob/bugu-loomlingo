@@ -19,7 +19,6 @@ from io import BytesIO
 from PIL import Image
 
 from app.config import get_settings
-from app.services.media import resolve_media_path
 
 
 class ModelEditError(RuntimeError):
@@ -140,21 +139,3 @@ def edit_model_image(
     out = BytesIO()
     image.save(out, "PNG")
     return out.getvalue()
-
-
-def find_base_model_image(images: list) -> bytes | None:
-    """从 product.images 中取一张已有的 AI 正面模特底图字节。
-
-    只接受 kind=model/source=ai 且文件名含 front 的图；没有就返回 None，
-    由路由决定是否先现场生成一张正面底图。
-    """
-    for item in images:
-        if (
-            getattr(item, "kind", None) == "model"
-            and getattr(item, "source", None) == "ai"
-            and "front" in (getattr(item, "filename", "") or "")
-        ):
-            path = resolve_media_path(getattr(item, "image_url", None))
-            if path is not None:
-                return path.read_bytes()
-    return None

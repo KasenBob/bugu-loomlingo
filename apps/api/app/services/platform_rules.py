@@ -185,14 +185,6 @@ def _auto_features(ctx: _Context) -> dict[str, Any] | None:
     return analysis if isinstance(analysis, dict) else None
 
 
-def _auto_ocr(ctx: _Context) -> str:
-    """自动 OCR 文本；只有可用自动证据才返回，否则空串交给手工/跳过。"""
-    if ctx.product is None or not _auto_usable(ctx):
-        return ""
-    analysis = _auto_analysis(ctx.product)
-    return _as_text(analysis.get("ocr_text")) if analysis else ""
-
-
 def _image_status(ctx: _Context, data_id: str) -> str:
     """图片证据三态：低置信自动结果按 missing，手工输入保留 available 回退。"""
     product = ctx.product

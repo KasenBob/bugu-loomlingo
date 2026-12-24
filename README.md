@@ -1,50 +1,173 @@
-# 布谷织译 · 普宁内衣出海工作台
+# 布谷织译 LoomLingo · 普宁内衣出海工作台
 
-把普宁内衣工厂的工艺参数，翻译成海外消费者听得懂的商品页。
+把普宁内衣工厂的样衣图片与工艺参数，翻译成海外消费者看得懂、发得出去的商品页，并把标注员、复核员的日常工作沉淀成可训练的中文语料。
 
-> 世校赛「三自主」赛道项目 · MVP v0.1
+> 世校赛「三自主」赛道项目 · 当前版本为持续迭代中的工作台（不再是早期 MVP 演示稿）。
 
 ## 目录
 
+- [一、系统能做什么](#一系统能做什么)
+- [二、角色与权限](#二角色与权限)
+- [三、六步内容流程](#三六步内容流程)
+- [四、三品类与标注/语料](#四三品类与标注语料)
+- [五、页面入口](#五页面入口)
+- [六、目录结构](#六目录结构)
+- [七、本地启动](#七本地启动)
+- [八、验证与测试](#八验证与测试)
+- [九、部署与服务器状态](#九部署与服务器状态)
+- [十、文档导航](#十文档导航)
+- [十一、当前边界与注意事项](#十一当前边界与注意事项)
+
+## 一、系统能做什么
+
+- **三品类样衣**：文胸（`bra`）、女裤（`women_panty`）、男裤（`men_panty`），同一套六步流程。识别结果按品类显示 8 个属性，并附带 3 个选填结构化字段（材质成分、洗护说明、尺码范围）。
+- **六步内容生产**：上传样衣图 → 确认属性 → 生成多平台/多语言文案 → 合规检查 → 文案确认 → 套图与导出。
+- **合规 2.0**：通用合规 8 条（`COMPOSITION`、`SIZE_CHART`、`ORIGIN`、`IMAGE`、`CLAIM_EFFICACY`、`ABSOLUTE`、`PROMO`、`IP`）。**`high` 阻断下一步/导出，`warn` 只提示并随导出带上 warnings**；TikTok 的 27 条平台规则仅作为**参考**展示，人工确认/撤销不影响通用导出闸门。
+- **多平台文案**：TikTok / Shopee / Lazada；英文、印尼语、泰语 + 中文原稿。支持单条生成与固定 12 条批量生成；DeepSeek 不可用时回退模板，不中断流程。
+- **套图与导出**：5 张标准套图（主图/卖点/材质/尺码/场景）、AI 全躯干模特图（3 个角度）、实验性多图编辑、长图、素材包 ZIP 与导出 manifest。单款最多 20 张图；详情页长图由后端 Pillow 渲染。
+- **标注与复核**：标注员上传标注样衣，填写 8 个必填属性 + 3 个选填字段；复核员逐条复核，支持驳回重提；只有复核通过的标注才能用于语料生成与 JSONL 导出。
+- **语料 / 知识图谱**：针对复核通过的标注做「原文 + 实体 + 关系」标注，支持教师模型起草（3 种风格）、人工修改、复核、训练集打包导出（train/dev/test 按样衣稳定切分）。
+- **列表与批量操作**：样衣/标注/语料列表均支持状态筛选、分页与批量删除（按角色权限）；分页参数 `limit` 默认 200、上限 500，前端列表每页大小可调。
+- **评测与离线模型**：`/eval` 展示评测结果；`/eval/kg-annotation` 是静态教学示意；`/lab/kg-model` 展示离线中文 BERT 抽取模型卡、dev/test 指标、样例与错误分析（离线实验，不是在线推理服务）。
+- **管理后台**：`/admin/users` 创建/停用/改密/改角色（仅管理员）。
+
+## 二、角色与权限
+
+| 角色 | 典型职责 | 能看到/能做什么 | 不能做什么 |
+|---|---|---|---|
+| `user`（普通用户） | 卖家用工作台 | 自己的样衣记录、六步流程、生成、合规、套图与导出 | 看不到标注/语料/用户管理；导航只有「我的记录」 |
+| `labeler`（标注员） | 数据标注 | 样衣工作台、标注上传与自己的标注、自己的语料、样衣/评测页；可对已复核的自己的标注生成教师语料 | 不参与复核他人标注；不能管理用户 |
+| `reviewer`（复核员） | 质量控制 | 标注复核队列、语料队列、评测查看 | 不进入六步样衣向导；不能上传标注、不能创建/编辑语料、不能改用户；不能复核自己提交的标注 |
+| `admin`（管理员） | 指导教师/运维 | 全部页面与流程；用户管理；批量删除、导出训练包、合规/语料管理等管理动作 | —（仍需遵守“不能复核自己提交的标注”等业务约束） |
+
+视图层的导航限制在 `apps/web/src/components/site-header.tsx`；**真正的鉴权与角色判定以后端依赖注入为准**（`apps/api/app/auth.py`、`routes.py`、`kg_text_routes.py`）。复核接口禁止自审；未登录返回 `401`，越权返回 `403`。
+
+## 三、六步内容流程
+
+| 步骤 | 页面标题 | 做什么 | 关键规则 |
+|---|---|---|---|
+| 1 | 上传图片 | 上传样衣图、选择品类、创建样衣 | 一张图只做一个品类；单张 ≤10MB，可多选；单款最多 20 张 |
+| 2 | 确认属性 | 识别/手工填写 8 属性与尺码表 | 8 项必填；不确定可选择「其他」并写备注；确认后属性锁定，修改会重开后续步骤 |
+| 3 | 生成内容 | 生成平台/语言文案 | 单条或 12 条批量（3 平台 × 3 外语 + 3 中文原稿）；生成结果进入候选列表，默认选为 `active_generation` 的新记录 |
+| 4 | 合规检查 | 通用 8 条 + TikTok 参考规则 | 通用 `high` 未清零则不能进入确认/导出；`warn` 可带提示继续；TikTok 仅参考 |
+| 5 | 文案确认 | 确认当前文案版本 | 内容被编辑会失效已有确认；确认时服务端校验内容/合规快照与哈希 |
+| 6 | 套图与导出 | 套图/模特图/长图/导出 | 通用合规 `high` 阻断导出；导出 ZIP 含 listing、属性、尺码、合规报告、套图、长图与 manifest |
+
+- 六步的页面路由统一收敛在 `/products/[id]`；`/products/[id]/compliance|detail|gallery|platform-ref|studio` 为兼容旧地址或二级入口，会重定向到对应步骤。
+- 生成模板、识别、合规、语料教师生成的降级链路与超时设置均在 `.env` / `apps/api/app/config.py`；AI 失败时页面给出明确报错或模板回退，不伪造成功。
+- 上传、识别、生成、标注、语料相关的状态字段与流程守卫见 `apps/api/app/routes.py`（`require_generation_ready`、`_ensure_generation_compliance`、`_invalidate_generation_content` 等）。
+
+## 四、三品类与标注/语料
+
+### 4.1 三品类与标注字段
+
+| 品类 | 8 个必填属性 | 选填结构化字段 |
+|---|---|---|
+| 文胸 `bra` | 品类、杯型、肩带、花边、面料、工艺、风格、卖点（多选） | 材质成分、洗护说明、尺码范围 |
+| 女裤 `women_panty` | 品类、腰型、版型、面料、工艺、风格、内档、卖点（多选） | 同上 |
+| 男裤 `men_panty` | 品类、腰型、版型、面料、工艺、风格、囊袋/内档、卖点（多选） | 同上 |
+
+- 下拉选项与勾选值由 `GET /api/v1/annotations/fields?garment_type=...` 下发，前端和后端一起校验；完整词条见[学生标注与语料简明教程](docs/标注规范/学生标注与语料简明教程.md)。
+- 标注状态：`draft` → `submitted` → `reviewed`，或 `rejected` 后回 `draft` 重提。复核权限为 `reviewer` / `admin`，且不能复核自己提交的标注。
+- 标注样衣 `dataset_type=annotation`，与六步流程的样衣分开统计；标注员能看到未标注任务 + 自己名下任务，复核员只看到 `submitted` / `reviewed`，管理员可见全部。
+- 标注 JSONL 导出只包含已复核样本。
+
+### 4.2 语料与知识图谱
+
+- 语料来源是「来自 `/label` 标注任务的标注样衣」（`dataset_type=annotation`），不是六步流程里的商品；且要求该标注已复核（教师生成入口也要求已复核）。
+- 语料 = 一段 20–300 字的商品描述 + 在原文中圈出的实体 + 关系。实体类型与关系来自 `docs/知识图谱/ontology.json` 的 `training_only` 层（当前 10 类实体、9 类关系）。
+- 状态：`draft` → `submitted` → `reviewed` / `rejected`。复核通过才能进入训练包导出；`reviewer` 只能看已提交/已复核语料，不能编辑。
+- 教师合成：对一条已复核标注可选生成 3 种风格草稿（短标题 `listing_short`、详情长描述 `detail_long`、口语评价 `buyer_colloquial`），生成的是草稿，仍需人工修改、提交、复核。
+- 导出训练包按样衣 `product_id` 稳定切分 train/dev/test；只导出 reviewed 样本；管理员可下载 ZIP。删除已复核语料也仅管理员可操作并保留审计。
+- 相关代码：`apps/api/app/kg_text_routes.py`、`apps/api/app/services/kg_text.py`、`apps/api/app/services/kg_teacher.py`；前端 `/kg-data`、`/kg-data/[id]`。
+- 离线抽取模型实验材料在 `docs/知识图谱/model/`，对应页面 `/lab/kg-model`；页面数据来自 `apps/web/src/lib/kg-model-data.json`，不会在线上调用本地模型。
+
+## 五、页面入口
+
+| 路径 | 页面 | 适用角色 |
+|---|---|---|
+| `/` | 工作台（按角色展示不同入口与统计） | admin / labeler；reviewer 进入复核员工作台 |
+| `/products`、`/products/[id]` | 样衣任务列表 / 六步向导 | admin / labeler / user |
+| `/my`、`/my/[id]` | 我的记录（普通用户） | user（其他角色也可访问自己的记录） |
+| `/label/upload` | 上传标注样衣（选品类） | admin / labeler |
+| `/label` | 标注队列 / 复核队列（按角色切换） | admin / labeler / reviewer |
+| `/label/[id]` | 8 属性标注或复核详情 | admin / labeler / reviewer（按权限） |
+| `/kg-data`、`/kg-data/[id]` | 知识图谱训练语料列表 / 实体关系标注与复核 | admin / labeler / reviewer（按权限） |
+| `/eval`、`/eval/kg-annotation` | 评测结果 / 标注语料教学示意 | 已登录用户（普通用户导航不展示） |
+| `/lab/kg-model` | 离线 KG 抽取模型实验页 | 已登录用户（离线展示） |
+| `/admin/users` | 用户管理 | admin |
+| `/login`、`/register` | 登录 / 普通用户注册 | 未登录 |
+
+## 六、目录结构
+
 ```text
-apps/           代码（web 前端 / api 后端）
-deploy/         部署脚本、Nginx/systemd/compose 配置、部署手册
-docs/           文档、报告、验收证据、截图
-assets/         素材（test_picture 测试样衣图）
-archive/        旧版原型、旧方案、旧部署包
-docker-compose.yml  本地 Postgres(pgvector) + Redis
+apps/
+  api/                         FastAPI 后端（Python 3.12 + uv）
+    app/                       路由、鉴权、模型、服务层（见 apps/api/README.md）
+    migrations/                SQL 迁移 001–010
+    scripts/                   初始化、评测、KG 数据构建与模型实验脚本
+    tests/                     pytest 测试（需要 PostgreSQL）
+  web/                         Next.js 16 前端（App Router + Tailwind 4 + pnpm）
+    src/app/                   页面路由
+    src/components/            组件（含 product-steps 六步组件）
+    src/lib/                   API 客户端、类型、数据与辅助
+    scripts/                   数据构建/校验脚本
+docs/                          当前文档入口：[docs/README.md](docs/README.md)
+  README.md                    文档索引
+  系统功能设计.md              当前产品、权限、数据模型、API 与边界
+  代码阅读指南.md              按“数据模型 → 路由 → 服务 → 前端”阅读代码
+  代码注释-*.md                教学型中文注释（前端/后端核心/AI 服务/脚本与测试）
+  清理-*.md                    2026-12-24 文档与死代码清理记录/验收材料
+  交付文档/                    比赛与验收材料、业务逻辑、AI 模块、截图与证据（保留）
+  标注规范/                    学生标注与语料教程（V2.0 为当前版，V1.0 保留历史）
+  生产部署/                    发布、回滚、验收与部署证据（当前生产以最新记录为准）
+  平台规则/                    TikTok Shop 规则表与参考规则文档（JSON 被代码引用）
+  知识图谱/                    ontology、模型卡、数据卡、语料构造与验收文档
+  系统设计/                    系统功能架构图（HTML/PNG/SVG）
+  全量逻辑审计/                一轮全量逻辑审计报告（历史快照）
+  路演/                        路演材料
+  evidence/                    本地验证证据（默认不提交，保留用于复核）
+archive/                       历史归档（旧原型、旧资料、旧部署、81 篇过程稿）
+assets/test_picture/           测试样衣图（本地素材，默认不提交）
+backups/                       本地备份（默认不提交）
+models/kg-extractor/           离线模型实验资产（默认不提交）
+deploy/                        容器化与旧发布脚本（见 deploy/README.md）
+docker-compose.yml             本地 PostgreSQL(pgvector) + Redis
+docker-compose.prod.yml        生产容器编排（db/redis/api/web/nginx）
+archive/文档-过程稿/           2026-12-24 归档的 81 篇历史过程文档（不进入当前入口）
 ```
 
-## 本地启动
+> `archive/文档-过程稿/` 是历史过程记录，不再维护、不作为交付入口；需要回溯时再查。旧文档里的相对路径按归档位置理解，不要按原路径引用。
+
+## 七、本地启动
 
 ### 1. 环境
 
-- Node 22 + pnpm
+- Node 22 + pnpm 12
 - Python 3.12 + uv
 - Docker（OrbStack / Docker Desktop）
+- PostgreSQL + pgvector（本地 compose 已包含）
 
-### 2. 启动数据库
+### 2. 启动依赖与后端
 
 ```bash
 cp .env.example .env
 docker compose up -d
-```
 
-Postgres: `127.0.0.1:5432`，库 `bugu`，用户 `bugu`，密码 `bugu_dev`。  
-Redis: `127.0.0.1:6379`。
-
-### 3. 启动后端
-
-```bash
 cd apps/api
 uv sync
+uv run python -m scripts.init_db
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 - API 文档：http://127.0.0.1:8000/docs
 - 健康检查：http://127.0.0.1:8000/api/v1/health
+- 就绪检查：http://127.0.0.1:8000/api/v1/readyz
+- 本地 Postgres：`127.0.0.1:5432`，库 `bugu`，用户 `bugu`（默认密码见 `.env.example`）；Redis：`127.0.0.1:6379`。
 
-### 4. 启动前端
+`scripts.init_db` 会建扩展/表并确保管理员账号存在；**已存在的旧库需要按变更执行 `apps/api/migrations/00X_*.sql`**（`init_db` 只补幂等 DDL，不等同于完整迁移管理）。当前迁移列表见 `apps/api/migrations/`。
+
+### 3. 启动前端
 
 ```bash
 cd apps/web
@@ -52,208 +175,67 @@ pnpm install
 pnpm dev
 ```
 
-打开 http://localhost:3000
+打开 http://127.0.0.1:3000 。首次启动管理员账号由 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 创建（`.env.example` 的默认值仅用于本地，生产必须替换）。管理员登录后可在 `/admin/users` 创建标注员、复核员和普通用户。
 
-## API
+### 4. 模型与降级
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/v1/uploads` | 上传图片，返回 `/media/...` |
-| POST | `/api/v1/products` | 创建样衣任务 |
-| GET | `/api/v1/products` | 最近 50 条任务 |
-| GET | `/api/v1/products/{id}` | 任务详情 |
-| GET | `/api/v1/products/{id}/workflow` | 六步流程状态：当前步、锁定步、阻塞原因、最新 generation/合规分/图片数 |
-| DELETE | `/api/v1/products/{id}` | 删除样衣、标注、生成记录与图片（仅 admin） |
-| POST | `/api/v1/products/{id}/recognize` | 识别 8 属性（`VISION_MODE=qwen` 失败返回 502；`mock` 为显式演示模式） |
-| POST | `/api/v1/products/{id}/generate` | 生成 listing：平台/语言/三版；非中文时同步刷新中文原版（DeepSeek 优先，失败回退模板） |
-| GET | `/api/v1/products/{id}/generations` | 最近 20 次生成记录 |
-| POST | `/api/v1/generations/{id}/compliance` | 8 类合规检查：LLM 语义判定 + 规则兜底，返回分数/风险/修正建议 |
-| PATCH | `/api/v1/generations/{id}/content` | 保存合规修正后的 listing 内容 |
-| GET | `/api/v1/generations/{id}/detail-page.png` | 生成图文详情页长图（1200px 宽，含卖点/材质/尺码/洗护） |
-| GET | `/api/v1/products/{id}/images` | 列出套图（不含主图） |
-| POST | `/api/v1/products/{id}/images` | 上传套图（单张 multipart，最多 20 张） |
-| POST | `/api/v1/products/{id}/image-set/generate` | 按最新合规文案生成 5 张标准套图（主图/卖点/材质/尺码/场景），不生成 AI 背景 |
-| DELETE | `/api/v1/products/{id}/images/{image_id}` | 删除套图 |
-| GET | `/api/v1/products/{id}/images/export` | 导出套图 ZIP（主图 + 套图 + `images/long-image.png` + manifest） |
-| POST | `/api/v1/generations/{id}/export` | 导出 ZIP：listing、尺码表、合规报告、属性、主图/场景图/`images/long-image.png`/套图；可传修正后的 content |
-| GET | `/api/v1/eval/summary` | 评测汇总：识别/RAG/合规/成本/延迟/模型对比 |
-| GET | `/api/v1/knowledge/search?q=...` | pgvector 知识库检索，返回来源与相似度 |
-| GET | `/api/v1/annotations/queue?status=pending` | 标注队列：样衣 + 标注进度 |
-| PUT | `/api/v1/annotations/{product_id}` | 保存标注草稿 |
-| POST | `/api/v1/annotations/{product_id}/submit` | 提交标注（8 项必填） |
-| POST | `/api/v1/annotations/{product_id}/review` | 复核通过/驳回（仅 reviewer/admin，禁止自审） |
-| GET | `/api/v1/annotations/export` | 导出 JSONL（仅已复核） |
-| POST | `/api/v1/auth/register` | 普通用户自助注册，返回 token 并写 cookie |
-| POST | `/api/v1/auth/login` | 登录，返回 token 并写 HttpOnly cookie |
-| POST | `/api/v1/auth/logout` | 退出 |
-| GET | `/api/v1/auth/me` | 当前用户 |
-| GET | `/api/v1/users` | 用户列表（仅 admin） |
-| POST | `/api/v1/users` | 新建账号（仅 admin） |
-| PATCH | `/api/v1/users/{id}` | 改密码/角色/启停（仅 admin） |
+- 识别：`VISION_MODE=qwen` 调 DashScope 视觉模型；`mock` 为离线演示模式。失败会明确报错或按配置回退。
+- 文案：`CONTENT_MODE=auto` 优先 DeepSeek，超时/缺 Key 回退模板。
+- 合规：`apps/api/app/services/compliance_llm.py`（LLM 8 条 + 本地规则兜底）与 `apps/api/app/services/compliance.py`（规则兜底）。
+- TikTok 平台规则参考依赖 `docs/平台规则/tiktok.rules.json` 与 `apps/api/app/services/platform_rules.py`。
+- 离线 KG 模型实验资产在 `models/kg-extractor/`（默认不提交）；页面 `/lab/kg-model` 使用静态数据，不依赖本地模型在线运行。
 
-图片默认存到 `apps/api/data/uploads`，通过 `/media/...` 访问。
+## 八、验证与测试
 
-### 写接口鉴权
+```bash
+# 后端（需要可用的 PostgreSQL；测试库名必须以 _test 结尾，默认自动创建/重建）
+cd apps/api
+uv run pytest -q
+uv run ruff check --select F,E9,I app scripts tests
 
-所有会改变业务数据的内容写接口都必须登录，未登录返回 `401 {"detail":"请先登录"}`；角色不允许返回 `403 {"detail":"没有权限执行此操作"}`。
+# 前端
+cd apps/web
+pnpm exec tsc --noEmit
+pnpm lint
+pnpm build
+```
 
-| 操作 | 允许角色 |
+- 后端测试默认连接独立测试库（本地一般是 `bugu_test`）；可用 `TEST_DATABASE_URL` 覆盖。测试库不可达时，需要数据库的用例会跳过或失败，不能当作通过。
+- 最近一次本地全量记录（2026-12-24，t170 清理）：`322 passed, 2 warnings`；后端 ruff（F/E9/I）`All checks passed!`；前端 `tsc` / `lint`（0 errors、4 个既有 `<img>` warning）/ `build` 通过。数字以实际运行为准。
+- 评测页数据来自 `apps/api/app/eval/results.json`（生成脚本 `apps/api/scripts/build_eval.py`）；其中包含合成样例，不是生产准确率承诺。页面与数据口径见 `docs/交付文档/AI模块说明与实测记录.md`。
+- 更多测试/证据说明：`apps/api/README.md`、[清理-验收-材料](docs/清理-验收-材料.md)。
+
+## 九、部署与服务器状态
+
+- 生产服务器：`117.72.106.67`，仓库部署目录 `/opt/bugu`（容器项目 `bugu-prod`）。
+- 当前容器编排：根目录 [`docker-compose.prod.yml`](docker-compose.prod.yml) + `deploy/Dockerfile.{api,web,nginx}`（`db` / `redis` / `api` / `web` / `nginx`；Nginx 对外 80/8088，`/api` 转发 API，`/media` 指向持久化上传目录）。
+- 本地编排 [`docker-compose.yml`](docker-compose.yml) 只起 PostgreSQL(pgvector) + Redis，API/Web 在宿主机运行。
+- **发布、备份与回滚以 `docs/生产部署/` 下的最新部署记录为准**；最近记录的线上版本是 `bc4d3af`（2026-12-23，原产地生成修复，见[部署记录](docs/生产部署/原产地生成修复部署-bc4d3af.md)）。
+- 本轮 2026-12-24 的**代码/文档清理与入口文档重写只覆盖仓库**；服务器上的文档同步与容器重新部署是单独的发布动作（t174），**不要因为合入本仓库就认为线上已同步**。部署/同步完成后应在 `docs/生产部署/` 留下新记录，并更新相应验收材料。
+- 旧的 `deploy/release.sh` / `deploy/pull-release.sh` / `deploy/docker-compose.yml` / systemd 单元是历史发布方式，保留作参考，不是当前生产主流程；详见 [`deploy/README.md`](deploy/README.md)。
+
+## 十、文档导航
+
+完整索引见 **[docs/README.md](docs/README.md)**（含保留文档、子目录与归档说明）。最常用的入口：
+
+| 想看什么 | 从这里开始 |
 |---|---|
-| 上传、商品创建、图片增删/排序、识别/确认、属性/尺码 | `admin`、`labeler`、`user`（普通用户仅限自己样衣） |
-| 生成/批量生成、内容编辑/确认/合规/套图/导出、active-generation | `admin`、`labeler`、`user`（普通用户仅限自己样衣） |
-| 标注保存/提交/复核、标注导出 | `labeler`、`reviewer`、`admin`（普通用户 403） |
-| 删除商品 | 仅 `admin` |
-| 标注保存/提交/复核 | 沿用标注接口原有角色规则（复核仅 `reviewer`/`admin`） |
+| 系统当前功能、权限、数据模型、API | [docs/系统功能设计.md](docs/系统功能设计.md) |
+| 按顺序读代码 | [docs/代码阅读指南.md](docs/代码阅读指南.md) |
+| 后端/前端/AI/脚本注释 | [代码注释-后端核心](docs/代码注释-后端核心.md)、[前端](docs/代码注释-前端.md)、[AI 服务](docs/代码注释-AI服务.md)、[脚本与测试](docs/代码注释-脚本测试.md) |
+| 学生标注与语料教程 | [学生标注与语料简明教程](docs/标注规范/学生标注与语料简明教程.md)（V2.0；可下载 [DOCX](docs/标注规范/布谷织译_学生标注与语料简明教程_V2.0.docx) / [PDF](docs/标注规范/布谷织译_学生标注与语料简明教程_V2.0.pdf)） |
+| 合规 2.0 设计与修复 | [合规2.0-后端](docs/合规2.0-后端.md)、[合规2.0-前端](docs/合规2.0-前端.md)、[导出一致性修复](docs/合规2.0-导出一致性修复.md)、[验收报告](docs/合规2.0-验收报告.md) |
+| 知识图谱与语料 | [ontology](docs/知识图谱/ontology.md)、[语料构造-后端](docs/知识图谱/语料构造-后端.md)、[模型卡](docs/知识图谱/model/模型卡.md)、[模型实验页](docs/知识图谱/model/模型实验页.md) |
+| TikTok 规则参考 | [TikTok Shop 规则表](docs/平台规则/TikTok-Shop-规则表.md)、[tiktok.rules.json](docs/平台规则/tiktok.rules.json) |
+| 学生/演示验收记录 | [业务逻辑梳理](docs/交付文档/系统业务逻辑梳理.md)、[六项修复 E2E](docs/交付文档/六项修复E2E报告.md)、[演示验收](docs/交付文档/演示验收报告.md) |
+| 本次清理 | [清理-审计](docs/清理-审计.md)、[清理-文档结果](docs/清理-文档结果.md)、[清理-验收材料](docs/清理-验收-材料.md)、[清理-验收报告](docs/清理-验收报告.md) |
+| 代码接口说明 | [apps/api/README.md](apps/api/README.md)、[deploy/README.md](deploy/README.md) |
 
-登录使用 `POST /api/v1/auth/login`，返回 token 并写 HttpOnly cookie；脚本/外部客户端可传 `Authorization: Bearer <token>`。读接口（商品、workflow、图片、长图、套图 ZIP、评测、知识库检索等）保持公开，demo 展示不受影响。
+## 十一、当前边界与注意事项
 
-例外：`POST /api/v1/translate`、`POST /api/v1/translate/batch` 和 `POST /api/v1/generations/{id}/compliance/{rule_id}` 不落库，保持公开。前端内容写请求需携带登录态；此前未登录即可调用写接口的行为不再兼容。
-
-## 样衣流程门禁
-
-上传样衣是严格顺序向导：上一步完成并保存后，才能进入下一步。状态全部从现有 `products`、`generations`、`product_images` 派生，不新增表，旧库无需迁移。
-
-| 步骤 | 完成条件 | 未完成时 |
-|---|---|---|
-| 1 上传并识别 | 产品已识别，或已有 8 属性 `items` | 锁定后续步骤 |
-| 2 确认属性 | 状态为 `confirmed`/`annotated` 且 8 属性齐全 | `POST /products/{id}/generate` 返回 409 中文原因 |
-| 3 生成内容 | 至少一条 generation | 合规模块无文案可查 |
-| 4 合规检查 | 通用 8 条无 high（warn 仅警告，导出前需逐项确认）；平台规则只作参考 | 存在 high 时套图生成、完整导出返回 409 中文原因 |
-| 5 套图与导出 | 已生成套图或上传图片 | 导出入口保持锁定 |
-
-- `GET /api/v1/products/{id}/workflow` 返回 `current_step`、每步 `completed/locked/blocking_reason`、`latest_generation_id`、`generation_count`、`compliance_score`、`images_count`。
-- 越级写操作统一返回 `409`，`detail` 为可读中文；套图/导出沿用前端已读取的 `{message, score, counts}` 结构。
-- 模板文案的 `compliance_score` 只是生成预估（stable 96），不代表合规通过；必须调用合规检查，确认通用 8 条无 high（warn 需在导出前逐项确认）才能继续。平台规则（TikTok/Shopee/Lazada）在合规参考页展示，不参与导出闸门，页面与导出以“合规预检 + 人工复核”为口径。
-- 前端产品详情页按 `workflow` 锁定二级 tab，不再允许任意跳转。
-
-## 模型配置
-
-- 识别：`VISION_MODE=qwen` + `DASHSCOPE_API_KEY` + `QWEN_VL_MODEL`；真实失败返回 502，不清空旧属性、不改商品状态。仅 `VISION_MODE=mock` 显式演示模式返回 mock=true 的演示结果，且默认不可确认（需 `ALLOW_MOCK_CONFIRM=true`）。
-  - 按量付费：`qwen3-vl-plus` + `https://dashscope.aliyuncs.com/compatible-mode/v1`。
-  - Token Plan（`sk-sp-` Key）：`qwen3.7-plus` + `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`；代码会关闭 Qwen3 的 thinking，实测约 7–8 秒。
-- 文案：`CONTENT_MODE=deepseek` + `DEEPSEEK_API_KEY` + `DEEPSEEK_MODEL`；默认官方 `https://api.deepseek.com` / `deepseek-chat`。
-  若用百炼托管的 DeepSeek，可设 `DEEPSEEK_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`、`DEEPSEEK_MODEL=deepseek-v4.1-flash`。
-  Token Plan 则用 `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` + `deepseek-v4.1-flash`。
-- 未配置 Key 时自动回退模板，内容里 `mock=true`、`fallback_reason` 写明原因，不静默伪装成真实生成。
-
-## 合规校准
-
-- 校准集：`apps/api/app/eval/compliance_cases.json`（25 条人工标注文案片段，13 违规 / 12 正常，非平台官方判定）。
-- 规则：`apps/api/app/services/compliance_llm.py`，`RULES_VERSION=0.3.0-llm`；LLM 按 8 类规则做语义判定，允许同义/翻译/不同句式；`compliance.py` 作为无 Key/超时时的规则兜底，并对医疗功效、绝对化用语做硬拦截。
-- 评分：`score = 100 - 6*warn - 15*high`；LLM 失败时自动回退规则版，不阻断主流程。
-- 重跑：`cd apps/api && uv run python -m scripts.eval_compliance`，输出 `app/eval/compliance_results.json`，评测页自动读取。
-- 当前结果：召回 92.3%、精确率 100%、精确匹配 96.0%；已知缺口 `slimming` 未覆盖，下一版补。
-- 校准集是人工样本，不代替平台后台审核；答辩时说明来源与样本量，不把 25 条人工样本说成平台官方结论。
-
-## 当前进度
-
-- [x] Next.js + Tailwind 壳
-- [x] FastAPI + Postgres/pgvector 健康检查
-- [x] 本地 Docker 开发库
-- [x] 上传样衣
-- [x] 多模态识别（8 属性，支持 Mock / Qwen-VL，默认 Mock）
-- [x] 知识库 RAG（pgvector + 12 条知识块 + 真实检索评测）
-- [x] 内嵌标注系统（批量上传、8 属性标注、提交/复核、JSONL 导出）
-- [x] 多平台/多语言 listing（TikTok/Shopee/Lazada × EN/ID/TH/中文原版，三版；生成任一外语时同步生成中文原版；DeepSeek 真实生成 + 模板回退）
-- [x] 合规检查（通用 8 类规则 v0.3 LLM 语义判定 + 规则兜底、25 条人工校准集、全项可编辑+自动翻译、通用 high 导出闸门 + 平台规则参考页）
-- [x] 素材导出（ZIP：listing/尺码表/合规报告/属性/主图/场景图/详情页长图）
-- [x] 详情页预览（`/products/[id]/detail`，可下载 PNG）
-- [x] 合规后生成 5 张套图（`/products/[id]/gallery`，可插入/删除/导出，含长图）
-- [x] 六步顺序向导：workflow 状态派生 + 后端 409 门禁（上传→确认属性→生成→合规→文案确认→套图/导出）
-- [x] 评测与看板（100 条示例评测集、8 属性、RAG/合规/成本/延迟）
-- [x] 账号/角色：管理员、标注员、复核员、普通用户；登录、注册、建账号、停用、改角色/密码、普通用户样衣记录
-- [x] 标注权限：标注员只能改自己的；复核员不能自审；提交/复核状态机
-- [x] 管理员删除：标注队列/详情页可删除样衣，连带标注、生成记录与图片文件（二次确认，不可恢复）
-
-## 账号与角色
-
-- 角色：`admin`（管理员）、`labeler`（标注员）、`reviewer`（复核员）、`user`（普通用户）。
-- 普通用户开放自助注册（`/register`），注册后可上传样衣，并在自己的样衣上走完整六步流程，生成文案、检查合规、生成套图并导出素材；不能进入标注/复核。
-- 管理员在 `/admin/users` 建账号、改角色、停用、重置密码。
-- 首次启动自动创建管理员，默认 `admin` / `admin12345`（在 `.env` 用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 覆盖）。
-- **生产必须改默认值**：`APP_ENV=production` 时，若 `AUTH_SECRET_KEY` 仍是开发占位值或 `ADMIN_PASSWORD=admin12345`，后端启动会直接报错（不会带着默认密钥上线）。远程图片默认禁用，只读取本站 `STORAGE_DIR` 下的 `/media/...` 图片；需要放行外部图片时在 `.env` 配 `ALLOWED_IMAGE_HOSTS=host1,host2`。
-- 登录页 `/login`；登录后 token 存 localStorage，同时后端写 HttpOnly cookie。
-- 权限规则：
-  - 标注员：看未标注 + 自己的任务；只能保存/提交自己的标注。
-  - 复核员：只看 `submitted` / `reviewed`；通过或驳回，驳回必须写原因；不能复核自己标的样本。
-  - 普通用户：只看/上传自己的样衣；可在自己的样衣上生成文案、做合规、生成套图并导出；不能做标注/复核。
-  - 管理员：全部可见，可建/停用账号、改角色/密码、删除样衣及其标注/生成记录；仍不能自审。
-- 现有数据库升级（老库没有 `users` 表和标注新列）：
-
-```bash
-cd /Users/kasenbob/Documents/DSH/Workplace/布谷织译
-docker exec bugu-db psql -U bugu -d bugu -c "\
-alter table annotations add column if not exists labeler_id varchar(36);\
-alter table annotations add column if not exists reviewer_id varchar(36);\
-alter table annotations add column if not exists review_note varchar(1000);\
-alter table annotations add column if not exists reviewed_at timestamp with time zone;\
-create index if not exists ix_annotations_labeler_id on annotations(labeler_id);\
-create index if not exists ix_annotations_reviewer_id on annotations(reviewer_id);"
-```
-
-`users` 表由后端启动时的 `create_all` 创建；首次启动会建 admin。后端启动时会自动给 `products` 补 `owner_id` 列和索引。
-
-## 接入 Qwen-VL
-
-识别服务已经写好双模式适配，默认 `mock`，填 Key 后切 `qwen` 即可。
-
-1. 打开阿里云百炼 / DashScope，创建 API Key，确认已开通 Qwen-VL 模型。
-2. 在根目录 `.env` 填：
-
-```bash
-DASHSCOPE_API_KEY=sk-你的Key
-VISION_MODE=qwen
-QWEN_VL_MODEL=qwen3-vl-plus
-# 可选：按账号可用模型调整，先 GET /compatible-mode/v1/models 确认
-```
-
-3. 重启后端（`uv run uvicorn ...`），调用识别：
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/products/<product_id>/recognize
-```
-
-4. 返回里看两个字段：
-
-- `attributes.mock=false`、`attributes.model=qwen3-vl-plus`：调用成功
-- `attributes.mock=true`、`attributes.model=mock-v0`：显式 `VISION_MODE=mock` 演示结果，默认不可确认（需 `ALLOW_MOCK_CONFIRM=true`）
-- HTTP 502 `识别失败：...`：`VISION_MODE=qwen` 真实调用失败；商品状态和旧属性保持不变
-
-实现细节：
-
-- `apps/api/app/services/recognition.py` 的 `recognize_with_qwen()`。
-- 本地 `/media/...` 图会转成 base64，不需要公网图片 URL；上传图会先缩到 1280px、压成 JPEG，控制请求体积。
-- 模型输出先解析 JSON，失败重试一次，再失败回退 Mock；页面会显示回退原因。
-- 单张图约 1–3 秒；Qwen-VL 按 token 计费，先拿 20 张跑通，不要一次跑 200 张。
-- 识别结果仍写入 `products.attributes`，后续内容工厂/合规/导出不变。
-
-## 部署
-
-见 [部署手册](deploy/README.md) 与 `deploy/`。
-
-
-## 评测与看板
-
-- 页面：`/eval`
-- 数据：`apps/api/app/eval/results.json`
-- 重新生成：`cd apps/api && uv run python -m scripts.build_eval`
-- 当前为 100 条合成示例数据，用于验证评测链路；答辩前替换为学生真实标注集，重跑脚本即可，前端不需要改。
-
-
-## 知识库 RAG
-
-- 建表/写入种子：`cd apps/api && uv run python -m scripts.seed_knowledge`
-- 检索接口：`GET /api/v1/knowledge/search?q=果冻条&limit=4`
-- 生成时会先检索 4 条知识块，写入 `content.sources`（含 `score`）与 `content.rag`。
-- 当前向量是本地哈希 1536 维（无外部 API），可替换为 bge-m3/Qwen-Embedding，表结构不变。
-- 真实检索评测：`uv run python -m scripts.eval_rag`，输出 `apps/api/app/eval/rag_results.json`。
-
-
-## 内嵌标注系统
-
-- 入口：`/label`，批量上传样衣图后自动生成待标注任务。
-- 单张标注：`/label/[productId]`，8 属性选择/多选，支持保存草稿、提交、复核。
-- 数据表：`annotations`（labels JSONB、labeler_id/reviewer_id、status、notes、review_note、reviewed_at、时间戳）。
-- 导出：`GET /api/v1/annotations/export`，JSONL 每行一个**已复核**样本。
-- 权限：已接入账号/角色（见上）；标注员与复核员分离，后端强制不能自审。
-- 状态机：`draft → submitted → reviewed`；驳回为 `rejected`，标注员修改后回到 `draft`。
+- **AI 结果是辅助草稿**：识别、文案、合规、教师语料都可能出错；复核员和指导教师需按业务流程人工核对。TikTok 规则仅是参考，不替代平台最新条款与法律意见。
+- **合规 2.0 的出口条件是通用规则的 `high` 清零**，不是“总分 100”或“所有 warn 清零”；`warn` 会进入导出提醒但不阻断。
+- **2D 合成 / 多图编辑等实验能力**不保证复杂版型效果；正文、图片与导出仍以人工验收为准。
+- **评测数据含合成样例**，不能当作生产准确率；`/eval` 是静态展示，`/lab/kg-model` 是离线模型实验页。
+- **本地/生产环境差异**：生产环境变量通过 `/opt/bugu/.env` 注入容器；不要提交 `.env`、管理员密码、API Key 或 token。上传文件不纳入 Git。
+- **当前已知的文档清理状态**：过程稿已归档到 `archive/文档-过程稿/`，当前入口以本 README 与 `docs/README.md` 为准；清理中未删除证据、教程、部署回滚资料；t173 只读验收已通过（有限制：322 passed、247 条链接 0 断链 `/eval` 390px 存在既有布局溢出），t174 服务器同步/部署尚未执行。

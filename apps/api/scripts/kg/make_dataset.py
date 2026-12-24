@@ -53,7 +53,6 @@ import hashlib
 import json
 import random
 import re
-import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -1230,7 +1229,6 @@ def build_datacard(manifest: dict[str, Any], stats: dict[str, Any]) -> str:
     lines.append("")
     lines.append("| 类型 | train | dev | test | 合计 |")
     lines.append("|---|---:|---:|---:|---:|")
-    all_entities = sorted({k for s in SPLIT_ORDER for k in stats["entities_by_split"][s]})
     for etype in sorted(manifest["spec"]["entity_types"]):
         row = [stats["entities_by_split"][s].get(etype, 0) for s in SPLIT_ORDER]
         lines.append(f"| {etype} | {row[0]} | {row[1]} | {row[2]} | {sum(row)} |")

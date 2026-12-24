@@ -1,0 +1,173 @@
+{
+  "task": "t173",
+  "checked_at": "2026-12-24",
+  "scope": "只读验收；未修改业务代码/未部署",
+  "pytest": "322 passed, 2 warnings in 50.55s (TEST_DATABASE_URL=bugu_t173_test)",
+  "ruff": "F,E9,I all checks passed",
+  "diff_check": "git diff --check rc=0",
+  "tsc": "exit 0",
+  "lint": "exit 0; 4 pre-existing @next/next/no-img-element warnings",
+  "build": "exit 0",
+  "links": {
+    "checked": 227,
+    "broken": 0
+  },
+  "facts": {
+    "tiktok_rules": 27,
+    "ontology_training_entities": 10,
+    "ontology_training_relations": 9,
+    "archive_process_docs": 81,
+    "docs_root_md": 19,
+    "production_release": "bc4d3af / 2026-12-23 15:52 CST / origin-generation-fix"
+  },
+  "local_data": {
+    "users": 30,
+    "products": 1,
+    "kg_text_samples": 4,
+    "annotations_stats": {
+      "total": 6,
+      "pending": 1,
+      "submitted": 1,
+      "reviewed": 4,
+      "rejected": 0
+    }
+  },
+  "api_smoke": [
+    {
+      "path": "/health",
+      "status": 200
+    },
+    {
+      "path": "/readyz",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/me",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products/{id}",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products/{id}/workflow",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products/{id}/generations",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products/{id}/images",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products/{id}/long-image.png",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/products/{id}/images/export",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/annotations/fields?garment_type=bra",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/annotations/stats",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/annotations/queue?status=all",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/kg-text-samples",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/kg-text-samples/export/download",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/eval/summary",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/knowledge/search?q=文胸",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/users",
+      "status": 200
+    }
+  ],
+  "ui_smoke": [
+    "/products (1 row, batch table)",
+    "/products/{id}?step=6 (9 images)",
+    "/products/{id}/platform-ref",
+    "/label (6 stats, 1 queue row)",
+    "/kg-data (4 total, admin export)",
+    "/eval",
+    "/admin/users (30 rows)",
+    "/my admin redirects /products",
+    "/start",
+    "temp normal user /my -> 200, empty state (user deleted)"
+  ],
+  "mobile_390": {
+    "products": {
+      "innerWidth": 390,
+      "docW": 390
+    },
+    "label": {
+      "innerWidth": 390,
+      "docW": 390
+    },
+    "kg-data": {
+      "innerWidth": 390,
+      "docW": 390
+    },
+    "product_step6": {
+      "innerWidth": 390,
+      "docW": 390
+    },
+    "platform-ref": {
+      "innerWidth": 390,
+      "docW": 390
+    },
+    "eval_existing_issue": {
+      "innerWidth": 627,
+      "docW": 627,
+      "note": "existing /eval min width; not touched by t170/t171 cleanup"
+    }
+  },
+  "code_diff": {
+    "files": [
+      "apps/api/app/services/model_edit.py (-19)",
+      "apps/api/app/services/platform_rules.py (-8)",
+      "apps/api/scripts/kg/make_dataset.py (-2)",
+      "apps/web/src/lib/api.ts (-19)",
+      "apps/web/src/lib/product-access.ts (-2)"
+    ],
+    "routes_or_pages_changed": false
+  },
+  "production": {
+    "read_only_check": true,
+    "release": "bc4d3af",
+    "deployment": "not deployed (t174 pending)"
+  },
+  "screenshots": [
+    "docs/交付文档/evidence-cleanup/cleanup-products.png",
+    "docs/交付文档/evidence-cleanup/cleanup-product-step6.png",
+    "docs/交付文档/evidence-cleanup/cleanup-products-390.png",
+    "docs/交付文档/evidence-cleanup/cleanup-label-390.png",
+    "docs/交付文档/evidence-cleanup/cleanup-kg-data-390.png",
+    "docs/交付文档/evidence-cleanup/cleanup-product-step6-390.png",
+    "docs/交付文档/evidence-cleanup/cleanup-platform-ref-390.png",
+    "docs/交付文档/evidence-cleanup/cleanup-eval-390.png"
+  ]
+}

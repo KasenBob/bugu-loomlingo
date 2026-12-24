@@ -957,13 +957,6 @@ export type ManualReview = {
   updated_at?: string;
 };
 
-/** 列表读取当前文案版本的人工复核记录（按 rule_id 排序）。 */
-export function listManualReviews(generationId: string) {
-  return request<ManualReview[]>(
-    `/api/v1/generations/${generationId}/manual-reviews`,
-  );
-}
-
 /**
  * 确认一条 manual-only skipped 规则。
  * 仅 admin/labeler/reviewer 可写；fields 省略时由后端取该规则 missing_fields；
@@ -1966,16 +1959,6 @@ export function reviewKgTextSample(id: string, input: KgReviewInput) {
   });
 }
 
-/**
- * 管理员导出已复核语料（只导出 reviewed，test 独立文件）。
- * 后端返回的是输出目录/文件路径元信息，不是文件二进制；本页不直接下载。
- */
-export function exportKgSamples() {
-  return request<KgExportResponse>("/api/v1/kg-text-samples/export", {
-    method: "POST",
-  });
-}
-
 function safeDownloadFilename(raw: string | null | undefined): string | null {
   if (!raw) return null;
   // 只取文件名本体，避免服务端错误地返回 ../ 或绝对路径时写出到意外位置。
@@ -2011,7 +1994,7 @@ function fallbackKgExportFilename() {
 /**
  * 管理员下载已复核语料训练包（ZIP）。
  *
- * 与 exportKgSamples 的区别：这里返回二进制 Blob，不走 request<T>（它会把响应读成文本）。
+ * 与旧的 JSON 元信息导出不同：这里返回二进制 Blob，不走 request<T>（它会把响应读成文本）。
  * 错误分支必须自己解析 detail 并广播 401；成功时优先用 Content-Disposition 的文件名，
  * 跨域未暴露该响应头时退回 kg-export-YYYYMMDD.zip，空文件不能触发下载。
  */
