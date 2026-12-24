@@ -1,0 +1,12 @@
+{
+  "backup_dir": "/opt/bugu/backups/deploy-06cc5ec-20261224-1418",
+  "release_before": "bc4d3af / 2026-12-23 15:52 CST / origin-generation-fix",
+  "counts_before": "19|2|6|6|11|0 (products|generations|product_images|users|annotations|kg_text_samples)",
+  "images_before": {"api":"d8bcd8424d69","web":"1226dcf18ff3"},
+  "images_after": {"api":"6ef277c98b4b","web":"92eb2416659c"},
+  "rollback_tags": ["bugu-prod-api:rollback-bc4d3af-20261224-1418","bugu-prod-web:rollback-bc4d3af-20261224-1418"],
+  "release_after": "06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync",
+  "archive_sha256": "3a038ff3f910d640836c3d90545260c3615abfa9b47d29d3952482558f0c877a",
+  "archive_size": "185M",
+  "removed_old_doc_paths": 81
+}

@@ -210,8 +210,8 @@ pnpm build
 - 生产服务器：`117.72.106.67`，仓库部署目录 `/opt/bugu`（容器项目 `bugu-prod`）。
 - 当前容器编排：根目录 [`docker-compose.prod.yml`](docker-compose.prod.yml) + `deploy/Dockerfile.{api,web,nginx}`（`db` / `redis` / `api` / `web` / `nginx`；Nginx 对外 80/8088，`/api` 转发 API，`/media` 指向持久化上传目录）。
 - 本地编排 [`docker-compose.yml`](docker-compose.yml) 只起 PostgreSQL(pgvector) + Redis，API/Web 在宿主机运行。
-- **发布、备份与回滚以 `docs/生产部署/` 下的最新部署记录为准**；最近记录的线上版本是 `bc4d3af`（2026-12-23，原产地生成修复，见[部署记录](docs/生产部署/原产地生成修复部署-bc4d3af.md)）。
-- 本轮 2026-12-24 的**代码/文档清理与入口文档重写只覆盖仓库**；服务器上的文档同步与容器重新部署是单独的发布动作（t174），**不要因为合入本仓库就认为线上已同步**。部署/同步完成后应在 `docs/生产部署/` 留下新记录，并更新相应验收材料。
+- **发布、备份与回滚以 `docs/生产部署/` 下的最新部署记录为准**；最近记录的线上版本是 `06cc5ec`（2026-12-24，清理与文档同步，见[部署记录](docs/生产部署/清理与文档同步部署.md)）。
+- 2026-12-24 的代码/文档清理与入口文档重写已提交并同步部署到生产（t174，RELEASE=`06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync`）；旧版本 `bc4d3af` 的部署记录保留用于回滚追溯。
 - 旧的 `deploy/release.sh` / `deploy/pull-release.sh` / `deploy/docker-compose.yml` / systemd 单元是历史发布方式，保留作参考，不是当前生产主流程；详见 [`deploy/README.md`](deploy/README.md)。
 
 ## 十、文档导航
@@ -238,4 +238,4 @@ pnpm build
 - **2D 合成 / 多图编辑等实验能力**不保证复杂版型效果；正文、图片与导出仍以人工验收为准。
 - **评测数据含合成样例**，不能当作生产准确率；`/eval` 是静态展示，`/lab/kg-model` 是离线模型实验页。
 - **本地/生产环境差异**：生产环境变量通过 `/opt/bugu/.env` 注入容器；不要提交 `.env`、管理员密码、API Key 或 token。上传文件不纳入 Git。
-- **当前已知的文档清理状态**：过程稿已归档到 `archive/文档-过程稿/`，当前入口以本 README 与 `docs/README.md` 为准；清理中未删除证据、教程、部署回滚资料；t173 只读验收已通过（有限制：322 passed、247 条链接 0 断链 `/eval` 390px 存在既有布局溢出），t174 服务器同步/部署尚未执行。
+- **当前已知的文档清理状态**：过程稿已归档到 `archive/文档-过程稿/`，当前入口以本 README 与 `docs/README.md` 为准；清理中未删除证据、教程、部署回滚资料；t173 只读验收已通过（有限制：322 passed、247 条链接 0 断链 `/eval` 390px 存在既有布局溢出），t174 已完成提交、push 与生产同步/部署（RELEASE `06cc5ec`）。

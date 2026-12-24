@@ -1,7 +1,7 @@
 # 布谷织译 · 部署与运维说明
 
 > 本文是 2026-12-24 文档清理后**当前部署方式**的入口，只描述可从仓库与生产记录验证的流程。
-> 当前生产实际状态与最近一次操作记录以 [`docs/生产部署/`](../docs/生产部署/) 下最新文件为准；截至本次清理，最近记录是 [原产地生成修复部署（bc4d3af）](../docs/生产部署/原产地生成修复部署-bc4d3af.md)。**本轮清理只改仓库文档，服务器同步/重新部署是 t174 的独立动作，尚未执行。**
+> 当前生产实际状态与最近一次操作记录以 [`docs/生产部署/`](../docs/生产部署/) 下最新文件为准；最近记录是 [清理与文档同步部署（06cc5ec）](../docs/生产部署/清理与文档同步部署.md)。**t174 已把清理与文档同步到生产并重新部署 api/web。**
 
 ## 1. 当前生产拓扑
 
@@ -14,7 +14,7 @@
   - `nginx`：由 [`Dockerfile.nginx`](Dockerfile.nginx) 构建，对外 `80` / `8088`，配置见 [`nginx-docker.conf`](nginx-docker.conf)；`/api` 转发 API、`/media` 读取上传目录。
 - 生产环境变量放在服务器 `/opt/bugu/.env`，由 Compose 注入；**不要**把 `.env`、管理员密码、API Key、Token 或 SSH 私钥写入仓库、README 或提交历史。`.env.example` 只放本地示例默认值。
 
-已记录的生产版本（2026-12-23）：`bc4d3af / 2026-12-23 15:52 CST / origin-generation-fix`，`RELEASE` 文件在 `/opt/bugu/RELEASE`。本次清理不改变线上版本；t174 若做服务器文档同步或重新部署，需另留 `docs/生产部署/` 记录。
+已记录的生产版本（2026-12-24）：`06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync`，`RELEASE` 文件在 `/opt/bugu/RELEASE`。回滚目标为上一版 `bc4d3af / 2026-12-23 15:52 CST / origin-generation-fix`，镜像回滚标签与备份见部署记录。
 
 ## 2. 本地开发（Mac）
 
@@ -39,7 +39,7 @@ pnpm dev                      # http://127.0.0.1:3000
 
 ## 3. 生产发布（当前流程）
 
-> 以下步骤与 [原产地生成修复部署（bc4d3af）](../docs/生产部署/原产地生成修复部署-bc4d3af.md) 的记录一致，是当前容器化发布方式。执行前确认 `.env` 与备份正常；`POSTGRES_PASSWORD` 为必填，禁止在命令行或日志里打印密钥。
+> 以下步骤与 [清理与文档同步部署（06cc5ec）](../docs/生产部署/清理与文档同步部署.md) 及 [原产地生成修复部署（bc4d3af）](../docs/生产部署/原产地生成修复部署-bc4d3af.md) 的记录一致，是当前容器化发布方式。执行前确认 `.env` 与备份正常；`POSTGRES_PASSWORD` 为必填，禁止在命令行或日志里打印密钥。
 
 1. **打包**：本地以要发布的 commit 打源码包（例如 `git archive --format=tar.gz -o /tmp/bugu-<sha>.tar.gz <sha>`），上传到服务器临时目录并核对 SHA-256。
 2. **备份**：在 `/opt/bugu` 建当次备份目录，保存 `db.sql.gz`、旧源码包、`.env` 备份、`RELEASE`、compose ps/镜像/数据计数和校验和；给当前 api/web 镜像打 `rollback-*` 标签，便于回滚。
