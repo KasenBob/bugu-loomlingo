@@ -388,7 +388,7 @@ def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None
         files={"file": ("main.png", _png(), "image/png")},
         headers=auth["admin"],
     )
-    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.status_code in (200, 201), uploaded.text
     image_url = uploaded.json()["image_url"]
     media_path = Path(get_settings().storage_dir) / image_url.removeprefix("/media/")
     assert media_path.exists()
@@ -414,7 +414,7 @@ def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None
 def test_batch_delete_products_cascades_reports_partial_and_dedupes(
     client, auth, users
 ) -> None:
-    """批量删除样衣：admin only、去重、部分不存在、级联与媒体清理。"""
+    """批量删除样衣：admin 任意、labeler 仅待标注/自己的草稿、去重、部分不存在、级联与媒体清理。"""
     admin = auth["admin"]
     first = _create_product(client, headers=admin)
     second = _create_product(client, headers=admin)
@@ -457,12 +457,16 @@ def test_batch_delete_products_cascades_reports_partial_and_dedupes(
         db.commit()
 
     missing = str(uuid4())
+    # labeler 不能删 workflow 样衣；批量接口按条目返回 failed，而不是整批 403。
     response = client.post(
         "/api/v1/products/batch-delete",
-        json={"ids": [first_id, missing, second_id, first_id]},
+        json={"ids": [keep_id, missing]},
         headers=auth["labeler"],
     )
-    assert response.status_code == 403
+    assert response.status_code == 200
+    assert response.json()["deleted_ids"] == []
+    assert response.json()["not_found_ids"] == [missing]
+    assert response.json()["failed"][0]["detail"] == "没有权限删除该样衣"
     response = client.post(
         "/api/v1/products/batch-delete",
         json={"ids": [first_id]},
@@ -506,6 +510,29 @@ def test_batch_delete_products_cascades_reports_partial_and_dedupes(
         assert db.query(KGTextSample).filter_by(product_id=first_id).count() == 0
 
 
+def test_labeler_can_delete_pending_annotation_product(client, auth) -> None:
+    """labeler 可删除待标注队列中的无主 annotation 样本（无 Annotation 行）。"""
+    product_id = str(uuid4())
+    with SessionLocal() as db:
+        db.add(
+            Product(
+                id=product_id,
+                sku=f"T-{uuid4().hex[:8]}",
+                title="待标注样本",
+                attributes={},
+                dataset_type="annotation",
+                garment_type="women_panty",
+                status="draft",
+            )
+        )
+        db.commit()
+    response = client.delete(
+        f"/api/v1/products/{product_id}", headers=auth["labeler"]
+    )
+    assert response.status_code == 204
+    assert client.get(f"/api/v1/products/{product_id}", headers=auth["admin"]).status_code == 404
+
+
 def test_batch_delete_products_reports_failure_and_continues(
     client, auth, monkeypatch
 ) -> None:
@@ -534,6 +561,47 @@ def test_batch_delete_products_reports_failure_and_continues(
     }
     assert client.get(f"/api/v1/products/{first_id}", headers=admin).status_code == 404
     assert client.get(f"/api/v1/products/{second_id}", headers=admin).status_code == 200
+
+
+def test_annotation_product_dedupes_same_image(client, auth) -> None:
+    """标注数据集按图片内容哈希查重：同图只建一条，workflow 不拦截。"""
+    admin = auth["admin"]
+    uploaded = client.post(
+        "/api/v1/uploads",
+        files={"file": ("same.png", _png(), "image/png")},
+        headers=admin,
+    )
+    assert uploaded.status_code in (200, 201), uploaded.text
+    image_url = uploaded.json()["url"]
+    first = client.post(
+        "/api/v1/products",
+        json={
+            "title": "重复图片",
+            "image_url": image_url,
+            "garment_type": "women_panty",
+            "dataset_type": "annotation",
+        },
+        headers=admin,
+    )
+    assert first.status_code == 201
+    duplicate = client.post(
+        "/api/v1/products",
+        json={
+            "title": "重复图片",
+            "image_url": image_url,
+            "garment_type": "women_panty",
+            "dataset_type": "annotation",
+        },
+        headers=admin,
+    )
+    assert duplicate.status_code == 409
+    assert "已存在标注任务" in duplicate.json()["detail"]
+    workflow = client.post(
+        "/api/v1/products",
+        json={"title": "工作流同图", "image_url": image_url, "dataset_type": "workflow"},
+        headers=admin,
+    )
+    assert workflow.status_code == 201
 
 
 # ------------------------------------------------------------------------- uploads

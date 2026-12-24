@@ -1545,6 +1545,35 @@ def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Res
 
 
 # ==================== 样衣：CRUD、识别、属性确认、active_generation ====================
+def _sha256_media_file(image_url: str | None) -> str | None:
+    """读取本地媒体文件内容哈希；远程 URL / 缺文件返回 None。"""
+    path = resolve_media_path(image_url)
+    if path is None:
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _find_duplicate_annotation_product(db: Session, image_url: str | None) -> Product | None:
+    """标注数据集按“图片内容 SHA-256”查重，避免同一张样衣被重复建档。"""
+    digest = _sha256_media_file(image_url)
+    if digest is None:
+        return None
+    candidates = (
+        db.query(Product)
+        .filter(Product.dataset_type == "annotation", Product.image_url.is_not(None))
+        .order_by(Product.created_at.desc())
+        .all()
+    )
+    for candidate in candidates:
+        if _sha256_media_file(candidate.image_url) == digest:
+            return candidate
+    return None
+
+
 @router.post("/products", response_model=ProductOut, status_code=201)
 def create_product(
     payload: ProductCreate,
@@ -1561,6 +1590,13 @@ def create_product(
         409：SKU 已存在。
     """
     sku = payload.sku or f"PN-{datetime.now():%Y%m%d}-{uuid4().hex[:4].upper()}"
+    if payload.dataset_type == "annotation":
+        duplicate = _find_duplicate_annotation_product(db, payload.image_url)
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"这张图片已存在标注任务（SKU {duplicate.sku}），请直接打开已有任务，不要重复上传",
+            )
     product = Product(
         id=str(uuid4()),
         sku=sku,
@@ -1938,19 +1974,42 @@ def _remove_media_files(targets: list[Path]) -> None:
             pass
 
 
+def _can_delete_product(db: Session, product: Product, user: User) -> bool:
+    """标注员只能删除明确的“待标注/自己的草稿或驳回”样本，管理员不受限。
+
+    待标注队列里没有任何 Annotation 行，因此无主样本对 labeler 开放；
+    已提交/已复核或他人的标注不能由 labeler 删除，避免误删复核数据。
+    """
+    if user.role == "admin":
+        return True
+    if user.role != "labeler" or product.dataset_type != "annotation":
+        return False
+    annotation = (
+        db.query(Annotation).filter(Annotation.product_id == product.id).one_or_none()
+    )
+    if annotation is None:
+        return True
+    return annotation.labeler_id == user.id and annotation.status in {"draft", "rejected"}
+
+
 @router.delete("/products/{product_id}", status_code=204)
 def delete_product(
     product_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("admin")),
+    user: User = Depends(require_roles("admin", "labeler")),
 ) -> Response:
-    """删除样衣及其文案/图片/标注（仅 admin）。
+    """删除样衣及其文案/图片/标注；admin 任意，labeler 仅待标注/自己的草稿。
 
     锁序：先对 product 行 FOR UPDATE，再动图片，和套图生成使用同一把锁，
     避免“删除 vs 重新生成套图”互相死锁。
     先收集文件路径，数据库删除 commit 成功后再删文件；
     文件删失败只留下垃圾，不会出现“数据库还有记录但文件没了”的坏页面。
     """
+    product = db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    if not _can_delete_product(db, product, user):
+        raise HTTPException(status_code=403, detail="没有权限删除该样衣")
     targets = _delete_product_record(db, product_id)
     if targets is None:
         raise HTTPException(status_code=404, detail="样衣不存在")
@@ -1962,9 +2021,9 @@ def delete_product(
 def batch_delete_products(
     payload: BatchDeleteRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("admin")),
+    user: User = Depends(require_roles("admin", "labeler")),
 ) -> BatchDeleteOut:
-    """批量删除样衣（仅 admin），逐条复用单条 DELETE 的锁序与级联。
+    """批量删除样衣；admin 任意，labeler 仅待标注/自己的草稿与驳回。
 
     每个 id 独立提交：单条异常只回滚该条并写入 `failed`，已删成功的 id 不
     会被后续失败拖回滚。`not_found_ids` 是正常结果而不是错误；文件在每条
@@ -1972,6 +2031,15 @@ def batch_delete_products(
     """
     result = BatchDeleteOut(deleted_ids=[], not_found_ids=[], failed=[])
     for product_id in payload.ids:
+        product = db.get(Product, product_id)
+        if product is None:
+            result.not_found_ids.append(product_id)
+            continue
+        if not _can_delete_product(db, product, user):
+            result.failed.append(
+                BatchDeleteFailure(id=product_id, detail="没有权限删除该样衣")
+            )
+            continue
         try:
             targets = _delete_product_record(db, product_id)
         except Exception:  # noqa: BLE001 - 批量接口必须把单条异常转成明细，不能中断其余 id

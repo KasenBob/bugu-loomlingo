@@ -162,6 +162,9 @@ function LabelDetailView() {
   const requiredFields = fields.filter((field) => !field.optional);
   const optionalFields = fields.filter((field) => field.optional);
   // 注意 selling_points 是多选，但已有值时仍只算 1 项，与后端口径一致。
+  const missingRequiredLabels = requiredFields
+    .filter((field) => !labels[field.key]?.trim())
+    .map((field) => field.label);
   const progress = requiredFields.filter((field) => labels[field.key]?.trim()).length;
   const status = annotation?.status ?? "draft";
   // 只有 labeler/admin 能从已复核图片标注生成语料；reviewer 不触发生成。
@@ -852,7 +855,9 @@ function LabelDetailView() {
                   {submitting ? "提交中…" : "提交标注"}
                 </button>
                 <span className="text-[11px] text-[#9aa8a5]">
-                  {progress < 8 ? `还差 ${8 - progress} 项` : "8 项已齐"}
+                  {progress < 8
+                    ? `还差 ${8 - progress} 项：${missingRequiredLabels.join("、")}`
+                    : "8 项已齐"}
                 </span>
               </div>
             ) : !canReviewThis ? (

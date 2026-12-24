@@ -142,6 +142,15 @@ function itemLabel(item: AnnotationQueueItem) {
 export default function LabelPage() {
   const { user, loading, canReview, isAdmin } = useAuth();
   const isReviewer = user?.role === "reviewer";
+  const isLabeler = user?.role === "labeler";
+  const canBatchDelete = isAdmin || isLabeler;
+  // 标注员只能删待标注（无 annotation）或自己的草稿/驳回；与后端 _can_delete_product 同口径。
+  const canDeleteItem = (item: AnnotationQueueItem) =>
+    isAdmin ||
+    (isLabeler &&
+      (!item.annotation ||
+        item.annotation.status === "draft" ||
+        item.annotation.status === "rejected"));
   const router = useRouter();
   const [items, setItems] = useState<AnnotationQueueItem[]>([]);
   const [stats, setStats] = useState<AnnotationStats | null>(null);
@@ -218,8 +227,19 @@ export default function LabelPage() {
     [items, currentPage, pageSize],
   );
   const selectedVisible = useMemo(
-    () => (isAdmin ? pageItems.filter((item) => selectedIds.has(item.product.id)) : []),
-    [isAdmin, pageItems, selectedIds],
+    () =>
+      canBatchDelete
+        ? pageItems.filter(
+            (item) =>
+              selectedIds.has(item.product.id) &&
+              (isAdmin ||
+                (isLabeler &&
+                  (!item.annotation ||
+                    item.annotation.status === "draft" ||
+                    item.annotation.status === "rejected"))),
+          )
+        : [],
+    [canBatchDelete, pageItems, selectedIds, isAdmin, isLabeler],
   );
 
   function toggleRow(id: string, checked: boolean) {
@@ -535,13 +555,13 @@ export default function LabelPage() {
           </p>
         ) : null}
 
-        {isAdmin ? (
+        {canBatchDelete ? (
           <div className="mt-4">
             <BatchSelectionBar
               deleting={batchDeleting}
               onClear={resetSelection}
               onDelete={openBatchDelete}
-              selectableCount={pageItems.length}
+              selectableCount={pageItems.filter(canDeleteItem).length}
               selectedCount={selectedVisible.length}
             />
           </div>
@@ -554,7 +574,7 @@ export default function LabelPage() {
             empty={emptyNode}
             getRowId={(item) => item.product.id}
             getRowLabel={(item) => itemLabel(item)}
-            isRowSelectable={() => isAdmin}
+            isRowSelectable={(item) => canDeleteItem(item)}
             loading={itemsLoading}
             minWidthClass="min-w-[1000px]"
             onToggleAll={toggleAll}
@@ -666,13 +686,13 @@ export default function LabelPage() {
                     >
                       {actionText}
                     </Link>
-                    {/* 单条删除保留原语义：管理员专属，弹窗确认后删除整个标注样衣及级联数据。 */}
-                    {isAdmin ? (
+                    {/* 管理员可删任意标注样衣；标注员只能删待标注/自己的草稿与被驳回任务。 */}
+                    {canDeleteItem(item) ? (
                       <button
                         className="rounded-lg border border-[#f0c9c0] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#a4452e] hover:bg-[#fdf0ed] disabled:opacity-60"
                         disabled={deletingId === item.product.id || batchDeleting}
                         onClick={() => void handleDelete(item)}
-                        title="仅管理员可删除"
+                        title={isAdmin ? "管理员删除" : "删除待标注/自己的草稿"}
                         type="button"
                       >
                         {deletingId === item.product.id ? "删除中…" : "删除"}
@@ -685,7 +705,7 @@ export default function LabelPage() {
             }}
             rows={pageItems}
             selectedIds={selectedIds}
-            selectionEnabled={isAdmin}
+            selectionEnabled={canBatchDelete}
           />
           {!itemsLoading && items.length > 0 ? (
             <BatchPagination
@@ -708,7 +728,7 @@ export default function LabelPage() {
         </div>
       </div>
 
-      {isAdmin ? (
+      {canBatchDelete ? (
         <BatchDeleteDialog
           count={selectedVisible.length}
           deleting={batchDeleting}
