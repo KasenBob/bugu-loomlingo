@@ -27,11 +27,12 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth import (
+    _token_from_request,
     create_access_token,
     get_current_user,
     hash_password,
@@ -152,8 +153,20 @@ def logout(response: Response) -> dict[str, bool]:
 
 
 @auth_router.get("/me", response_model=UserOut)
-def me(user: Annotated[User, Depends(get_current_user)]) -> User:
-    """返回当前登录用户；未登录由 get_current_user 抛 401。"""
+def me(
+    request: Request,
+    response: Response,
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """返回当前登录用户；同时把 Bearer 会话补写成 HttpOnly Cookie。
+
+    兼容旧客户端：localStorage 里还留着 token 但浏览器没有 Cookie 时，
+    列表接口能靠 Bearer 工作，图片却会因 /media 要求 Cookie 而 403/401。
+    前端每次加载都会调 /me，因此这里补一次 Set-Cookie 即可自动恢复图片。
+    """
+    token = _token_from_request(request)
+    if token:
+        _set_session_cookie(response, token)
     return user
 
 
