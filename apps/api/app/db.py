@@ -12,8 +12,9 @@
     “加列/加索引/加外键”的幂等 DDL，生产变更仍应使用 Alembic。
 【六步位置】所有步骤的持久化底座，本身不含业务规则。"""
 from collections.abc import Generator
+from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -56,6 +57,28 @@ def check_db() -> bool:
     with engine.connect() as conn:
         conn.execute(text("select 1"))
     return True
+
+
+def ensure_schema() -> None:
+    """生产/长期运行环境：通过 Alembic 升级到 head，不在启动时跑全量 DDL。
+
+    首次接触已有库（有 products、没有 alembic_version）时先 stamp head，
+    避免把线上已有表当空库重放 initial migration；空库则直接 upgrade head。
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    api_root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(api_root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(api_root / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", settings.database_url)
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        has_products = inspector.has_table("products")
+        has_version = inspector.has_table("alembic_version")
+    if has_products and not has_version:
+        command.stamp(cfg, "head")
+    command.upgrade(cfg, "head")
 
 
 def init_db() -> None:

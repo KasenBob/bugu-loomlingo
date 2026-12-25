@@ -39,7 +39,7 @@ from app.auth import ensure_admin, get_current_user
 from app.models import User
 from app.auth_routes import auth_router, users_router
 from app.config import get_settings
-from app.db import Base, SessionLocal, check_db, engine, init_db
+from app.db import Base, SessionLocal, check_db, engine, ensure_schema, init_db
 from app.kg_text_routes import router as kg_text_router
 from app.routes import router
 from app.schemas import HealthResponse
@@ -65,8 +65,8 @@ async def lifespan(_: FastAPI):
     if settings.app_env == "production":
         # 对外服务前先建表并补首个管理员：空库必须让启动失败，
         # 而不是让 /health 返回 200 却一登录就 500。
-        # init_db 是幂等的；真正的列变更仍应走 Alembic/迁移脚本。
-        init_db()
+        # 生产启动只跑 Alembic；已有库首次会 stamp head，空库会执行 initial migration。
+        ensure_schema()
         with SessionLocal() as db:
             ensure_admin(db)
     elif settings.app_env == "development":

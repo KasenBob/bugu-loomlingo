@@ -202,6 +202,7 @@ from app.services.platform_rules import (
     is_platform_rule,
     platform_rule_ids,
 )
+from app.services.rate_limit import check_ai_rate_limit
 from app.services.recognition import RecognitionError, recognize
 from app.services.retrieval import retrieve_for_product, search_knowledge
 from app.services.workflow import (
@@ -748,7 +749,7 @@ def translate(
 
 
 @router.post("/uploads", response_model=UploadOut)
-async def upload_image(
+def upload_image(
     file: UploadFile = File(...),
     _user: User = Depends(require_uploader),
 ) -> UploadOut:
@@ -767,7 +768,7 @@ async def upload_image(
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
 
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 10MB")
     _validate_image(content)
@@ -819,7 +820,7 @@ def list_product_images(
 @router.post(
     "/products/{product_id}/images", response_model=ProductImageOut, status_code=201
 )
-async def add_product_image(
+def add_product_image(
     product_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -841,7 +842,7 @@ async def add_product_image(
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 10MB")
     width, height = _validate_image(content)
@@ -884,55 +885,58 @@ async def add_product_image(
     return image
 
 
-def _persist_model_image(
-    db: Session, product_id: str, shot_key: str, data: bytes
-) -> ProductImage:
-    """把一张裁好的全躯干模特图落盘并插入 product_images。
+def _persist_model_images(
+    db: Session, product_id: str, shots: list[tuple[str, bytes]]
+) -> list[ProductImage]:
+    """一次落盘并插入多张 AI 模特图，整个批次只提交一次。
 
-    参数:
-        db: 当前请求的 Session；product_id: 样衣 id；
-        shot_key: front/angle35/angle65，只用于可读文件名；
-        data: 已裁成 3:4 的 PNG 字节。
-    返回:
-        ProductImage，kind=model、source=ai，sort_order 追加在所有图片之后。
-    异常:
-        写盘或 commit 失败向上抛；本函数负责删掉刚写的文件再抛，避免孤儿文件。
-    为什么单独放 models/ 目录:
-        模特图是“实验产物”，与旧 backgrounds/ 的换背景图分开存放，
-        清理/迁移时可以按目录区分，不会误删正式套图；backgrounds 端点已下线，
-        但历史 kind=background 数据仍按原目录兼容读取。
+    调用方必须已经持有样衣行锁并完成容量校验；本函数不再单独 commit 每张图，
+    避免锁在插入第一张后被提前释放。任一张写盘/入库失败时，回滚事务并删除
+    本次已写文件，不留下数据库不认识的孤儿图。
     """
     directory = Path(settings.storage_dir) / "models" / product_id
     directory.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid4().hex}.png"
-    target = directory / filename
-    target.write_bytes(data)
-    with Image.open(BytesIO(data)) as rendered:
-        width, height = rendered.size
     rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     next_order = max((item.sort_order for item in rows), default=-1) + 1
-    image = ProductImage(
-        id=str(uuid4()),
-        product_id=product_id,
-        image_url=f"/media/models/{product_id}/{filename}",
-        filename=f"ai-model-{shot_key}.png",
-        kind="model",
-        source="ai",
-        sort_order=next_order,
-        width_px=width,
-        height_px=height,
-    )
-    db.add(image)
+    written: list[Path] = []
+    images: list[ProductImage] = []
     try:
+        for offset, (shot_key, data) in enumerate(shots):
+            filename = f"{uuid4().hex}.png"
+            target = directory / filename
+            target.write_bytes(data)
+            written.append(target)
+            with Image.open(BytesIO(data)) as rendered:
+                width, height = rendered.size
+            image = ProductImage(
+                id=str(uuid4()),
+                product_id=product_id,
+                image_url=f"/media/models/{product_id}/{filename}",
+                filename=f"ai-model-{shot_key}.png",
+                kind="model",
+                source="ai",
+                sort_order=next_order + offset,
+                width_px=width,
+                height_px=height,
+            )
+            db.add(image)
+            images.append(image)
         db.commit()
+        for image in images:
+            db.refresh(image)
+        return images
     except Exception:
-        # 数据库没记住这行，磁盘文件也不能留；回滚后删除再抛给上层。
         db.rollback()
-        target.unlink(missing_ok=True)
+        for target in written:
+            target.unlink(missing_ok=True)
         raise
-    db.refresh(image)
-    return image
 
+
+def _persist_model_image(
+    db: Session, product_id: str, shot_key: str, data: bytes
+) -> ProductImage:
+    """单张兼容包装；实际仍走批量落盘/单次提交。"""
+    return _persist_model_images(db, product_id, [(shot_key, data)])[0]
 
 # 实验入口：不并入 5 张标准套图主流程，也不替换真实主图。
 # t20 结论：正面全躯干可靠；35°/65° 侧身能转但角度不可控，需要多采样人工挑；
@@ -1083,6 +1087,7 @@ def generate_product_model_image(
     _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
+    check_ai_rate_limit(user, "model-image", limit=10)
 
     generation = None
     if payload and payload.generation_id:
@@ -1094,8 +1099,8 @@ def generate_product_model_image(
 
     extra_prompt = payload.prompt if payload else None
 
-    # 锁样衣行：容量检查与最终插入之间不能有并发请求插队，否则会一起越过 20 张。
-    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    # 预先做一次无锁容量检查，避免明显超限还去调 AI。
+    # 真正的容量防越界在 AI 完成后、短事务里重新加锁校验。
     count = (
         db.query(func.count(ProductImage.id))
         .filter(ProductImage.product_id == product_id)
@@ -1148,13 +1153,17 @@ def generate_product_model_image(
     # 高腰/侧拼款复用同一套结构风险判定（避免两处口径漂移）：
     # applicable=False 表示 2D 合成会破形，AI 三图同样只能把结构“拉回一部分”，
     # 因此这里给 prompt 追加腰头/侧拼/裆布条款，并在 warning 里降级成“氛围图”。
+    garment_type = product.garment_type
     _, composite_applicable = _structure_warning(product)
-    structure = product.garment_type == "women_panty" and not composite_applicable
+    structure = garment_type == "women_panty" and not composite_applicable
+    # 进入外部 AI 调用前释放当前请求的数据库连接/事务。
+    # 生图可能 30–120 秒，不能让它一直占用连接池或持有样衣行锁。
+    db.close()
     results = generate_model_images(
         path.read_bytes(),
         extra_prompt,
         detail_analysis=detail_analysis,
-        garment_type=product.garment_type,
+        garment_type=garment_type,
         structure=structure,
     )
     succeeded = [item for item in results if item.data is not None]
@@ -1166,16 +1175,42 @@ def generate_product_model_image(
         )
         raise HTTPException(status_code=502, detail=f"AI 模特图生成失败：{details}")
 
-    images = [
-        _persist_model_image(db, product_id, item.shot.key, item.data)
-        for item in succeeded
-        if item.data is not None
-    ]
+    # AI 完成后再开短事务：重新锁样衣行、重新核对容量，批量插入并一次提交。
+    # 如果等待期间别的请求已经加图，这里会返回 400，而不是越过 20 张上限。
+    post_db = SessionLocal()
+    try:
+        locked = post_db.execute(
+            select(Product).where(Product.id == product_id).with_for_update()
+        ).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(status_code=404, detail="样衣不存在")
+        post_count = (
+            post_db.query(func.count(ProductImage.id))
+            .filter(ProductImage.product_id == product_id)
+            .scalar()
+            or 0
+        )
+        if post_count + len(succeeded) > 20:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"套图最多 20 张（含 {len(shots)} 张 AI 模特图），"
+                    "请先删除一些图片"
+                ),
+            )
+        images = _persist_model_images(
+            post_db,
+            product_id,
+            [(item.shot.key, item.data) for item in succeeded if item.data is not None],
+        )
+        image_payloads = [ProductImageOut.model_validate(image) for image in images]
+    finally:
+        post_db.close()
     # 角度 warning 始终保留；细节识别失败/正面有装饰/低置信时再追加人工复核。
     detail_warning = _detail_warning(detail_analysis)
     base_warning = (
         MODEL_LOWER_REVIEW_WARNING
-        if product.garment_type in {"women_panty", "men_panty"}
+        if garment_type in {"women_panty", "men_panty"}
         else MODEL_REVIEW_WARNING
     )
     # 结构提示只是“尽量保住”，不能让前端把它当保真图：warning 只能做加法。
@@ -1191,7 +1226,7 @@ def generate_product_model_image(
             f"已返回 {len(images)} 张成功图；{warning}"
         )
     return ModelImageOut(
-        images=[ProductImageOut.model_validate(image) for image in images],
+        images=image_payloads,
         warning=warning,
         review_required=True,
         detail_policy=_detail_policy_summary(detail_analysis),
@@ -1221,6 +1256,7 @@ def edit_product_model_image(
         raise HTTPException(status_code=404, detail="样衣不存在")
     if product.garment_type not in {"women_panty", "men_panty"}:
         raise HTTPException(status_code=400, detail="AI 多图编辑目前只支持裤装")
+    check_ai_rate_limit(user, "model-edit", limit=5)
 
     generation = None
     if payload and payload.generation_id:
@@ -1229,7 +1265,7 @@ def edit_product_model_image(
             raise HTTPException(status_code=404, detail="指定的文案不存在")
     require_generation_ready(db, product, generation, action="image-set")
 
-    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    # 与三图生成一致：这里只做无锁预检，AI 完成后再短事务加锁复核。
     count = (
         db.query(func.count(ProductImage.id))
         .filter(ProductImage.product_id == product_id)
@@ -1272,11 +1308,15 @@ def edit_product_model_image(
         if base_path is not None:
             base_bytes = base_path.read_bytes()
 
+    garment_type = product.garment_type
+    # 释放请求连接/事务后再进入可能几十秒的 AI 调用。
+    db.close()
+
     if base_bytes is None:
         # 现场生成一张正面底图，只用于本次编辑，不占容量；失败直接 502。
         try:
             generated = generate_model_images(
-                source_bytes, garment_type=product.garment_type, structure=True
+                source_bytes, garment_type=garment_type, structure=True
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("多图编辑底图生成失败")
@@ -1290,7 +1330,7 @@ def edit_product_model_image(
         data = edit_model_image(
             source_bytes,
             base_bytes,
-            product.garment_type,
+            garment_type,
             payload.prompt if payload else None,
         )
     except ModelEditError as exc:
@@ -1299,14 +1339,35 @@ def edit_product_model_image(
         logger.exception("多图编辑失败")
         raise HTTPException(status_code=502, detail="AI 多图编辑失败，请稍后重试") from exc
 
+    post_db = SessionLocal()
     try:
-        image = _persist_model_image(db, product_id, "edit", data)
+        locked = post_db.execute(
+            select(Product).where(Product.id == product_id).with_for_update()
+        ).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(status_code=404, detail="样衣不存在")
+        post_count = (
+            post_db.query(func.count(ProductImage.id))
+            .filter(ProductImage.product_id == product_id)
+            .scalar()
+            or 0
+        )
+        if post_count + 1 > 20:
+            raise HTTPException(
+                status_code=400, detail="套图最多 20 张，请先删除一些图片"
+            )
+        image = _persist_model_images(post_db, product_id, [("edit", data)])[0]
+        image_payload = ProductImageOut.model_validate(image)
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         logger.exception("多图编辑图片保存失败")
         raise HTTPException(status_code=502, detail="编辑图保存失败，请稍后重试") from exc
+    finally:
+        post_db.close()
 
     return ModelEditOut(
-        image=ProductImageOut.model_validate(image),
+        image=image_payload,
         warning=(
             "实验多图编辑：商品结构/颜色/蕾丝细节仍需人工复核；"
             "高腰/侧拼可能被简化，只能作为详情页/氛围图，不能替代真实主图。"
@@ -3087,17 +3148,24 @@ def knowledge_search(q: str, limit: int = 4, db: Session = Depends(get_db)) -> d
 
 
 # ==================== 标注 / 复核 ====================
-def _annotation_out(annotation: Annotation | None, db: Session) -> AnnotationOut | None:
+def _annotation_out(
+    annotation: Annotation | None,
+    db: Session,
+    labelers: dict[str, User] | None = None,
+) -> AnnotationOut | None:
     """把 Annotation 转成响应，并补上原标注员账号/显示名。
 
-    标注行的 ``labeler`` 是提交时的显示名快照，用户后来改名或账号盘点时
-    仅靠快照不够；复核页需要稳定的 ``labeler_username`` 与当前显示名。
+    传入 ``labelers`` 时使用批量查询结果；未传时保持单条查询兼容。
     """
     if annotation is None:
         return None
     payload = AnnotationOut.model_validate(annotation)
     if annotation.labeler_id:
-        labeler = db.get(User, annotation.labeler_id)
+        labeler = (
+            labelers.get(annotation.labeler_id)
+            if labelers is not None
+            else db.get(User, annotation.labeler_id)
+        )
         if labeler is not None:
             payload = payload.model_copy(
                 update={
@@ -3228,12 +3296,22 @@ def annotation_queue(
         query.order_by(Product.created_at.desc()).limit(max(1, min(limit, 500))).all()
     )
 
+    labeler_ids = {
+        annotation.labeler_id
+        for _, annotation in rows
+        if annotation is not None and annotation.labeler_id
+    }
+    labelers = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(labeler_ids)).all()}
+        if labeler_ids
+        else {}
+    )
     items: list[dict] = []
     for product, annotation in rows:
         items.append(
             {
                 "product": ProductOut.model_validate(product),
-                "annotation": _annotation_out(annotation, db),
+                "annotation": _annotation_out(annotation, db, labelers),
                 "progress": progress(annotation.labels, product.garment_type)
                 if annotation
                 else 0,

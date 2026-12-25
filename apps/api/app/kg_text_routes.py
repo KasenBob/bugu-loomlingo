@@ -128,6 +128,44 @@ def _out(sample: KGTextSample, db: Session) -> KGTextSampleOut:
     )
 
 
+def _out_many(samples: list[KGTextSample], db: Session) -> list[KGTextSampleOut]:
+    """批量组装语料响应，避免列表接口逐条查用户和商品。"""
+    if not samples:
+        return []
+    user_ids = {x for s in samples for x in (s.labeler_id, s.reviewer_id) if x}
+    product_ids = {s.product_id for s in samples}
+    users = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(user_ids)).all()}
+        if user_ids
+        else {}
+    )
+    products = (
+        {p.id: p for p in db.query(Product).filter(Product.id.in_(product_ids)).all()}
+        if product_ids
+        else {}
+    )
+    items: list[KGTextSampleOut] = []
+    for sample in samples:
+        payload = KGTextSampleOut.model_validate(sample)
+        labeler = users.get(sample.labeler_id or "")
+        reviewer = users.get(sample.reviewer_id or "")
+        product = products.get(sample.product_id)
+        items.append(
+            payload.model_copy(
+                update={
+                    "labeler_username": labeler.username if labeler else None,
+                    "labeler_display_name": labeler.display_name if labeler else None,
+                    "reviewer_username": reviewer.username if reviewer else None,
+                    "reviewer_display_name": reviewer.display_name if reviewer else None,
+                    "product_title": product.title if product else None,
+                    "product_sku": product.sku if product else None,
+                    "product_image_url": product.image_url if product else None,
+                }
+            )
+        )
+    return items
+
+
 def _counts(rows: list[tuple[str]]) -> dict[str, int]:
     """把状态行统计成 total/draft/submitted/reviewed/rejected 五元组。"""
     counts = {"draft": 0, "submitted": 0, "reviewed": 0, "rejected": 0}
@@ -247,7 +285,7 @@ def list_kg_text_samples(
         .limit(max(1, min(limit, 500)))
         .all()
     )
-    items = [_out(item, db) for item in rows]
+    items = _out_many(rows, db)
     return KGTextSampleList(
         items=items,
         stats=KGTextSampleStats(**stats),
