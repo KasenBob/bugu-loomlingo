@@ -4,7 +4,7 @@ WORKDIR /app
 # 生成图片需要泰文/中文/英文 TrueType 字体；python:slim 默认没有字体，
 # 缺字体会让 Pillow 回退到内置字体，泰文显示成方框叉号。
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk \
+    && apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk fonts-thai-tlwg \
     && rm -rf /var/lib/apt/lists/*
 COPY apps/api/requirements.txt ./
 RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt

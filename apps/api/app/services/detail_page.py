@@ -185,7 +185,11 @@ def _font(size: int, language: str, bold: bool = False) -> ImageFont.FreeTypeFon
     流程：第6步 详情长图 / 套图。
     """
     if language == "th":
+        # TLWG Loma 同时覆盖泰文和拉丁字母；不用 Noto Sans Thai 单独渲染整段，
+        # 因为它没有拉丁字形，会把 SKU/数字/英文卖点画成方框叉号。
         candidates = [
+            "/usr/share/fonts/truetype/tlwg/Loma-Bold.ttf",
+            "/usr/share/fonts/truetype/tlwg/Loma.ttf",
             "/System/Library/Fonts/Supplemental/Ayuthaya.ttf",
             "/System/Library/Fonts/Supplemental/Thonburi.ttc",
             "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
