@@ -168,7 +168,7 @@ def _text(value: Any) -> str:
     回退：不抛异常，None 返回 ""。
     流程：第6步 详情长图（所有文字绘制的入口）。
     """
-    return "" if value is None else str(value)
+    return ("" if value is None else str(value)).replace("｜", "|")
 
 
 # 字体选择策略：泰文必须用专门字体（Sukhumvit/Noto Thai），
