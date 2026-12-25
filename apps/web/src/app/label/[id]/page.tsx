@@ -157,6 +157,32 @@ function LabelDetailView() {
     };
   }, [productId]);
 
+  // 复核员可能在标签员页面打开期间驳回/通过；标签员切回页面时只刷新
+  // annotation 状态，不覆盖本地正在编辑的 labels/notes，避免丢失未保存输入。
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const refreshStatus = async () => {
+      if (document.hidden) return;
+      try {
+        const detail = await getAnnotation(productId);
+        if (cancelled) return;
+        setAnnotation(detail.annotation);
+      } catch {
+        // 状态刷新失败时保留当前页面，下一次 focus/visibility 会再试。
+      }
+    };
+    window.addEventListener("focus", refreshStatus);
+    window.addEventListener("pageshow", refreshStatus);
+    document.addEventListener("visibilitychange", refreshStatus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", refreshStatus);
+      window.removeEventListener("pageshow", refreshStatus);
+      document.removeEventListener("visibilitychange", refreshStatus);
+    };
+  }, [productId, user]);
+
   // 后端下发的字段包含 3 个 optional 结构化字段（材质/洗护/尺码）。
   // 进度和提交门禁只算 8 个必填属性；选填字段不计入 8 项，避免进度出现 11/8。
   const requiredFields = fields.filter((field) => !field.optional);
@@ -588,7 +614,11 @@ function LabelDetailView() {
               </button>
             ) : null}
             <span className="rounded-full border border-[#d9e2e0] bg-white px-3 py-1 text-[10px] text-[#5b6b6b]">
-              进度 {progress}/8
+              {status === "submitted"
+                ? "已提交"
+                : status === "reviewed"
+                  ? "已复核"
+                  : `进度 ${progress}/8`}
             </span>
             <span
               className={`rounded-full border px-3 py-1 text-[10px] font-medium ${

@@ -166,6 +166,23 @@ export default function LabelPage() {
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [batchError, setBatchError] = useState("");
   const [batchResult, setBatchResult] = useState<BatchFailure | null>(null);
+  // 从详情页/复核页返回时，浏览器可能恢复旧页面状态（bfcache），
+  // 导致“已提交/已驳回”的队列仍是旧的。页面重新可见时主动再拉一次。
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    const bump = () => {
+      if (!document.hidden) setRefreshTick((value) => value + 1);
+    };
+    window.addEventListener("focus", bump);
+    window.addEventListener("pageshow", bump);
+    document.addEventListener("visibilitychange", bump);
+    return () => {
+      window.removeEventListener("focus", bump);
+      window.removeEventListener("pageshow", bump);
+      document.removeEventListener("visibilitychange", bump);
+    };
+  }, []);
 
   // 普通用户没有标注权限，直接送回“我的记录”；用 replace 避免返回键又进来。
   useEffect(() => {
@@ -196,7 +213,7 @@ export default function LabelPage() {
     return () => {
       cancelled = true;
     };
-  }, [filter, user]);
+  }, [filter, user, refreshTick]);
 
   // 删除成功后复用同一套“拉队列 + 统计”逻辑；
   // nextFilter 允许调用方指定筛选（当前删除场景传默认值）。
