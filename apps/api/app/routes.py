@@ -35,7 +35,7 @@ PATCH /generations/{id}/content、POST /generations/{id}/confirm
 GET/PUT/POST /annotations/{product_id}、POST /annotations/{product_id}/submit、/review
 
 【角色矩阵】
-匿名（get_optional_user）：商品/图片列表、长图、图片导出、详情页、评测、知识库；
+匿名：评测、知识库等只读展示；商品、图片、长图、详情页、生成历史均要求登录；
 登录用户：标注读取/保存/提交；
 内容写（admin/labeler/user）：识别、生成、合规、套图、文案导出；
 仅 admin：删除样衣；标注复核：reviewer/admin。
@@ -95,7 +95,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, get_optional_user, require_roles
+from app.auth import get_current_user, require_roles
 from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.eval.service import get_eval_summary
@@ -292,7 +292,9 @@ def _assert_product_access(product: Product | None, user: User | None) -> None:
     """
     if product is None:
         return
-    if user is not None and user.role == "user" and product.owner_id != user.id:
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    if user.role == "user" and product.owner_id != user.id:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
 
@@ -305,7 +307,11 @@ def _assert_generation_access(
         generation: 已查出的 ORM 记录（不会为 None，调用方先判 404）；
         user: 当前用户，可为 None（匿名）。
     """
-    if generation is None or user is None or user.role != "user":
+    if generation is None:
+        return
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    if user.role != "user":
         return
     product = generation.product
     if product is None or product.owner_id != user.id:
@@ -668,13 +674,19 @@ def _validate_image(content: bytes) -> tuple[int, int]:
 
 # ==================== 通用：翻译 / 上传 ====================
 @router.post("/translate/batch", response_model=TranslateBatchOut)
-def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
+def translate_batch(
+    payload: TranslateBatchRequest,
+    _: User = Depends(get_current_user),
+) -> TranslateBatchOut:
     """批量翻译（最多 20 条），用线程池并发调用翻译服务。
 
     为什么用线程池：翻译是网络 I/O，串行 20 条会让前端等十几秒；
     单条失败只记空串并计数 failed，不让整批 500。
     返回 translations 与输入等长，前端可按位置回填。
+    需要登录：翻译会消耗模型额度，不能匿名调用。
     """
+    if any(len(text) > 3000 for text in payload.texts):
+        raise HTTPException(status_code=422, detail="单条翻译文本不能超过 3000 字")
     def translate_one(text: str) -> tuple[str, str] | None:
         """翻译单条文本：成功返回 (译文, 模型名)，失败返回 None 由调用方统计 failed。
 
@@ -702,11 +714,15 @@ def translate_batch(payload: TranslateBatchRequest) -> TranslateBatchOut:
 
 
 @router.post("/translate", response_model=TranslateOut)
-def translate(payload: TranslateRequest) -> TranslateOut:
+def translate(
+    payload: TranslateRequest,
+    _: User = Depends(get_current_user),
+) -> TranslateOut:
     """单条翻译；翻译服务失败时返回 502，由前端提示稍后重试。
 
     model=="local" 表示走本地模板（未配置 DeepSeek Key 时的兜底），
     此时 mock=True，前端应提示“机器翻译草稿”。
+    需要登录：翻译会消耗模型额度，不能匿名调用。
     """
     try:
         text, model = translate_text(payload.text, payload.target_language)
@@ -770,12 +786,12 @@ async def upload_image(
 def list_product_images(
     product_id: str,
     db: Session = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> list[ProductImage]:
-    """公开读取某样衣的套图，按 sort_order、创建时间排序。
+    """读取某样衣的套图，按 sort_order、创建时间排序。
 
-    用 get_optional_user 而不是强制登录：演示页/分享页需要匿名可看；
-    但普通卖家仍受 _assert_product_access 限制，看不到他人样衣。
+    商品数据含卖家资料与图片，统一要求登录；普通卖家仍受
+    _assert_product_access 限制，看不到他人样衣。
     """
     product = db.get(Product, product_id)
     _assert_product_access(product, user)
@@ -1478,7 +1494,11 @@ def reorder_product_images(
 
 
 @router.get("/products/{product_id}/long-image.png")
-def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Response:
+def get_ordered_long_image(
+    product_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
     """按 sort_order 把套图拼成一张长图（PNG）；必须先通过统一文案闸门。
 
     没有图片时返回 409 而不是空图：前端可提示“先上传或生成套图”；
@@ -1487,6 +1507,7 @@ def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Re
     商品事实未 stale、通用合规无 high（warn 可放行）；未确认稿返回 409。
     """
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     require_generation_ready(db, product, action="long-image")
@@ -1513,13 +1534,18 @@ def get_ordered_long_image(product_id: str, db: Session = Depends(get_db)) -> Re
 
 
 @router.get("/products/{product_id}/images/export")
-def export_product_images(product_id: str, db: Session = Depends(get_db)) -> Response:
-    """导出套图 zip（含长图与 manifest），公开可访问。
+def export_product_images(
+    product_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """导出套图 zip（含长图与 manifest）；需登录且有该样衣访问权。
 
     仍要求文案已确认：导出物要带去平台投放，未确认稿不应流出；
     长图生成失败时回退到详情页拼图，保证导出不因单张图失败而整体失败。
     """
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     generation = require_generation_ready(db, product, action="image-set")
@@ -1645,9 +1671,9 @@ def create_product(
 def list_products(
     limit: int = 200,
     db: Session = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> list[Product]:
-    """样衣列表：普通卖家只看自己的，管理员/标注员看全部。
+    """样衣列表：普通卖家只看自己的，管理员/标注员/复核员看全部。
 
     limit 默认 200、夹在 1..500：既避免一次拉全库，也让前端有足够数据做
     客户端分页；返回仍是完整 list，不引入游标协议。按 created_at 倒序，
@@ -1655,7 +1681,7 @@ def list_products(
     """
     # 工作台只展示六步生图样衣；标注样本在 /label 独立维护。
     query = db.query(Product).filter(Product.dataset_type == "workflow")
-    if user is not None and user.role == "user":
+    if user.role == "user":
         query = query.filter(Product.owner_id == user.id)
     return (
         query.order_by(Product.created_at.desc())
@@ -1668,7 +1694,7 @@ def list_products(
 def get_product(
     product_id: str,
     db: Session = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> Product:
     """样衣详情；不存在或无权访问统一 404。"""
     product = db.get(Product, product_id)
@@ -1709,7 +1735,7 @@ def update_product(
 def get_product_workflow(
     product_id: str,
     db: Session = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> ProductWorkflowOut:
     """返回六步进度（不落库，每次按当前数据派生）。
 
@@ -2418,9 +2444,11 @@ def generate_batch(
 def list_generations(
     product_id: str,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> list[Generation]:
-    """某样衣的历史文案，最新 20 条；公开可读。"""
+    """某样衣的历史文案，最新 20 条；需登录并有该样衣访问权。"""
     product = db.get(Product, product_id)
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     return (
@@ -2433,15 +2461,23 @@ def list_generations(
 
 
 @router.get("/generations/{generation_id}/detail-page.png")
-def get_detail_page(generation_id: str, db: Session = Depends(get_db)) -> Response:
+def get_detail_page(
+    generation_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
     """把文案渲染成详情页 PNG；要求该版本是 active 且已通过统一闸门。
 
-    生成/样衣不存在返回 404；非当前 active、未确认或通用合规 high 返回 409。
+    需登录并有该样衣访问权；生成/样衣不存在返回 404；非当前 active、
+    未确认或通用合规 high 返回 409。
     """
     generation = db.get(Generation, generation_id)
     if not generation:
         raise HTTPException(status_code=404, detail="生成记录不存在")
     product = db.get(Product, generation.product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
     require_generation_ready(db, product, generation, action="long-image")

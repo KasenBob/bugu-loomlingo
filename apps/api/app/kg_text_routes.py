@@ -477,9 +477,12 @@ def export_kg_text_samples(
     """
     grouped = _group_by_split(_reviewed_samples(db))
     now = datetime.now(UTC)
+    # 导出目录必须在公开 media 之外：Nginx 只暴露 /data/uploads，
+    # 若写到 uploads/kg_text/export，任何人可拼 URL 下载已复核语料。
     storage = Path(get_settings().storage_dir)
-    relative_dir = Path("kg_text") / "export" / now.strftime("%Y%m%d-%H%M%S-%f")
-    export_dir = storage / relative_dir
+    private_root = storage.parent / "exports"
+    relative_dir = Path("kg_text") / now.strftime("%Y%m%d-%H%M%S-%f")
+    export_dir = private_root / relative_dir
     frozen_dir = export_dir / "frozen"
     frozen_dir.mkdir(parents=True, exist_ok=True)
 

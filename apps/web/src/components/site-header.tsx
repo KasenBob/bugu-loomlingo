@@ -180,7 +180,7 @@ export function SiteHeader() {
         <div className="flex shrink-0 items-center gap-3">
           <a
             className="hidden text-xs text-[#8a9a9a] hover:text-[#0f6b5c] sm:block"
-            href={`${API_BASE}/docs`}
+            href={`${API_BASE}/api/docs`}
             rel="noreferrer"
             target="_blank"
           >

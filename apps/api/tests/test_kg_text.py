@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 from uuid import uuid4
 
+from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Annotation, KGTextSample, Product, ProductImage
 from app.services.kg_text import split_for_product
@@ -492,6 +493,9 @@ def test_export_only_reviewed_and_test_excluded_from_training(client, auth):
     assert body["test_frozen"] is True
     export_dir = Path(body["path"])
     assert export_dir.is_dir()
+    # 显式导出不能落在公开的 /media 存储根下，否则可拼 URL 直接下载训练语料。
+    assert Path(get_settings().storage_dir) not in export_dir.parents
+    assert "exports" in export_dir.parts
     train_lines = [json.loads(line) for line in (export_dir / "train.jsonl").read_text().splitlines()]
     dev_lines = [json.loads(line) for line in (export_dir / "dev.jsonl").read_text().splitlines()]
     test_lines = [json.loads(line) for line in (export_dir / "frozen" / "test.jsonl").read_text().splitlines()]

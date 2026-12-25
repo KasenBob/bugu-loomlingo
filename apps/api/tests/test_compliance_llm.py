@@ -101,3 +101,40 @@ def test_llm_failure_falls_back(monkeypatch) -> None:
     monkeypatch.setattr(compliance_llm, "_call_llm", boom)
     result = compliance_llm.assess_compliance(_generation())
     assert result["rules_version"].endswith("-fallback")
+
+
+def test_medical_claim_overrides_llm_warn(monkeypatch) -> None:
+    """硬红线不能被模型降级：LLM 判 warn 也要升为 high。"""
+    raw = _pass_all()
+    for item in raw["checks"]:
+        if item["rule_id"] == "CLAIM_EFFICACY":
+            item.update(level="warn", message="疑似功效词")
+    monkeypatch.setattr(compliance_llm, "_call_llm", lambda generation: raw)
+    result = compliance_llm.assess_compliance(_generation("antibacterial treatment"))
+    claim = next(item for item in result["checks"] if item["rule_id"] == "CLAIM_EFFICACY")
+    assert claim["level"] == "high"
+    assert result["export_allowed"] is False
+
+
+def test_bra_prompt_has_positive_terms() -> None:
+    """文胸 prompt 同时给正例和裤装反例，避免模型默认写女裤/男裤。"""
+    from app.services import llm
+
+    product = Product(
+        id="p-bra-prompt",
+        sku="BRA-PROMPT",
+        title="无钢圈文胸",
+        garment_type="bra",
+        attributes={"category": "文胸", "craft": "无钢圈"},
+    )
+    prompt = llm._prompt(
+        product,
+        "tiktok",
+        "en",
+        "stable",
+        [],
+        {"title": 200},
+    )
+    assert "这是文胸" in prompt
+    assert "文胸正例参考" in prompt
+    assert "不得出现女裤/男裤术语" in prompt

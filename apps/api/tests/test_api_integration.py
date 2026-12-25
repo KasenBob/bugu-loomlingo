@@ -405,7 +405,8 @@ def test_delete_product_requires_admin_and_cleans_children(client, auth) -> None
         f"/api/v1/products/{product_id}", headers=auth["admin"]
     )
     assert deleted.status_code == 204
-    assert client.get(f"/api/v1/products/{product_id}").status_code == 404
+    assert client.get(f"/api/v1/products/{product_id}").status_code == 401
+    assert client.get(f"/api/v1/products/{product_id}", headers=auth["admin"]).status_code == 404
     assert not media_path.exists()
     with SessionLocal() as db:
         assert db.query(ProductImage).filter_by(product_id=product_id).count() == 0
@@ -2112,11 +2113,13 @@ def test_workflow_unknown_product_and_generation_gates(client, auth) -> None:
 
 # 保护“状态全派生”：不新增表/不迁移，老数据（status=annotated、score=100）
 # 也能正确算出进度，draft 产品则停在第 1 步。
-def test_workflow_reads_legacy_rows_without_migration(client) -> None:
+def test_workflow_reads_legacy_rows_without_migration(client, auth) -> None:
     annotated_id, _ = _seed_workflow_product(
         status="annotated", generation_score=100, with_images=True
     )
-    body = client.get(f"/api/v1/products/{annotated_id}/workflow").json()
+    body = client.get(
+        f"/api/v1/products/{annotated_id}/workflow", headers=auth["admin"]
+    ).json()
     assert body["current_step"] == 5
     assert body["blocking_reason"] == "请先确认对外文案"
     assert body["steps"][5]["locked"] is True
@@ -2124,7 +2127,9 @@ def test_workflow_reads_legacy_rows_without_migration(client) -> None:
     draft_id, _ = _seed_workflow_product(
         status="draft", with_attributes=False, generation_score=100
     )
-    body = client.get(f"/api/v1/products/{draft_id}/workflow").json()
+    body = client.get(
+        f"/api/v1/products/{draft_id}/workflow", headers=auth["admin"]
+    ).json()
     assert body["current_step"] == 1
     assert body["steps"][2]["locked"] is True
     assert body["latest_generation_id"] is not None

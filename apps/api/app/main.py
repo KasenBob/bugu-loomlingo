@@ -80,7 +80,14 @@ async def lifespan(_: FastAPI):
 
 # 全局唯一的 FastAPI 实例；uvicorn 通过 `app.main:app` 找到它。
 # lifespan 负责启动期建表/补管理员，版本号同时写进 /health 便于确认发布版本。
-app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+    redoc_url=None,
+)
 
 # CORS：前端开发服务器（localhost:3000）与后端不同源，必须显式放行；
 # allow_credentials 让浏览器带上 HttpOnly 会话 Cookie，所以 origin 不能用 *。

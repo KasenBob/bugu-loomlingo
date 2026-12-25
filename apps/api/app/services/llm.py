@@ -181,7 +181,7 @@ def _prompt(
         if is_women
         else "\n8. 这是男裤：只用 waistband（腰头）、care label（洗标）、pouch/U-pouch（囊袋）、leg opening（裤脚）；不得出现文胸/女裤术语（back neck、neck label、neckline、bra、underwire、cup、women's、panty、女裤、胸围、下胸围）。版型只用平角裤/三角裤/运动/宽松。\n9. 面料为“其他”时只写 fabric composition as per care label，禁止编造百分比或具体纤维。"
         if is_men
-        else ""
+        else "\n8. 这是文胸：可以使用文胸术语（杯型/罩杯、肩带、花边、钢圈、聚拢、下胸围/上胸围、bra、cup、underwire、push-up）；不得出现女裤/男裤术语（裤脚、囊袋、裆部、腰头、U凸、平角裤、三角裤、男士）。\n9. 文胸正例参考：3/4 杯无钢圈文胸、固定肩带、蕾丝花边、聚拢/承托；但只能写商品事实里已有的属性，不得编造。"
     )
     # 原产地由商品事实决定：有真实值就必须写进描述，没有值就明确禁止编造。
     # 不能做成固定“Made in China”，否则非中国产地的商品会生成虚假原产地。

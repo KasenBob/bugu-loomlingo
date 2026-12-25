@@ -378,7 +378,7 @@ export default function Home() {
                 <div className="flex items-center justify-between">
                   <dt className="text-[#8a9a9a]">接口文档</dt>
                   <dd>
-                    <a className="text-[#0f6b5c] hover:underline" href={`${API_BASE}/docs`} rel="noreferrer" target="_blank">
+                    <a className="text-[#0f6b5c] hover:underline" href={`${API_BASE}/api/docs`} rel="noreferrer" target="_blank">
                       打开
                     </a>
                   </dd>

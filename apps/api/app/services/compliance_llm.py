@@ -96,7 +96,15 @@ RULE_SPECS: list[dict[str, str]] = [
 
 # 本地硬拦截词表：医疗/治疗类与绝对化用语不允许模型"放行"，
 # 这是合规底线，必须由代码保证而不是提示词保证。
-_MEDICAL = re.compile(r"治疗|治愈|抗菌|杀菌|丰胸|减肥|矫正|医用|医疗级", re.IGNORECASE)
+_MEDICAL = re.compile(
+    r"治疗|治愈|抗菌|杀菌|丰胸|减肥|矫正|医用|医疗级|"
+    r"\btreatment\b|\bcure\b|\bantibacterial\b|\bantibiotic\b|\banti-?bacterial\b|"
+    r"\bbreast\s+(?:enlargement|enhancement)\b|\bslimming\b|\bweight\s*loss\b|"
+    r"\bmedical[- ]grade\b|\btherapeutic\b|"
+    r"\bmengobati\b|\bmenyembuhkan\b|\bantibakteri\b|\bpembesar\s+payudara\b|\bpelangsing\b|\bmedis\b|"
+    r"รักษา|ฆ่าเชื้อ|ลดน้ำหนัก",
+    re.IGNORECASE,
+)
 _ABSOLUTE = re.compile(r"best\s*seller|no\.?\s*1|top\s*1|第一品牌|绝对|永久|顶级", re.IGNORECASE)
 
 
@@ -302,13 +310,13 @@ def _finish(generation: Generation, checks: list[dict[str, Any]]) -> dict[str, A
     """
     text = _text(generation.content or {})
     by_id = {item["rule_id"]: item for item in checks}
-    if _MEDICAL.search(text) and by_id["CLAIM_EFFICACY"]["level"] == "pass":
+    if _MEDICAL.search(text):
         by_id["CLAIM_EFFICACY"].update(
             level="high",
             message="检测到医疗/功效类表述，需删除或改为非医疗描述。",
             suggestion="删除治疗、抗菌、丰胸、减肥、矫正、医用等表述。",
         )
-    if _ABSOLUTE.search(text) and by_id["ABSOLUTE"]["level"] == "pass":
+    if _ABSOLUTE.search(text):
         by_id["ABSOLUTE"].update(
             level="high",
             message="检测到无法证明的绝对化表述。",
