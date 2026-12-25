@@ -141,6 +141,55 @@ def build_label_maps(entity_types: list[str], relation_types: list[str]):
     return ner_labels, ner_label2id, ner_id2label, relation_labels, rel_label2id, rel_id2label
 
 
+# 边界词表修正：把 NER 切碎的 3/4杯、全罩杯、固定/交叉 等恢复成完整实体会话。
+# 只修正 Cup / Strap 的少数固定写法，不引入训练数据之外的业务规则。
+BOUNDARY_LEXICON = {
+    "Cup": ["1/2 杯", "3/4 杯", "全罩杯"],
+    "Strap": ["固定", "可拆卸", "交叉", "无肩带"],
+}
+
+
+def apply_boundary_lexicon(text: str, entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按词表把被 NER 切碎的 Cup/Strap 边界合并成完整实体。
+
+    只在原文确实出现词表短语、且该短语与已有实体重叠时替换；不凭空新增实体。
+    """
+    norm_chars: list[str] = []
+    norm_pos: list[int] = []
+    for idx, ch in enumerate(text):
+        if ch.isspace():
+            continue
+        norm_chars.append(ch)
+        norm_pos.append(idx)
+    norm_text = "".join(norm_chars)
+    matches: list[tuple[int, int, str, str]] = []
+    for etype, options in BOUNDARY_LEXICON.items():
+        for option in options:
+            needle = "".join(option.split())
+            start = norm_text.find(needle)
+            while start != -1:
+                end = start + len(needle)
+                orig_start = norm_pos[start]
+                orig_end = norm_pos[end - 1] + 1
+                matches.append((orig_start, orig_end, etype, option))
+                start = norm_text.find(needle, start + 1)
+    if not matches:
+        return entities
+    # 长短语优先；与已有实体重叠的整段删除，再放入完整实体。
+    matches.sort(key=lambda x: (x[1] - x[0]), reverse=True)
+    result = list(entities)
+    for start, end, etype, option in matches:
+        overlapping = [e for e in result if e["start"] < end and start < e["end"]]
+        if not overlapping:
+            continue
+        if len(overlapping) == 1 and overlapping[0]["text"] == option and overlapping[0]["type"] == etype:
+            continue
+        result = [e for e in result if not (e["start"] < end and start < e["end"])]
+        result.append({"id": f"lex-{start}-{end}", "type": etype, "text": text[start:end], "start": start, "end": end})
+    result.sort(key=lambda e: (e["start"], -(e["end"] - e["start"])))
+    return result
+
+
 def ner_features(
     record: dict[str, Any],
     tokenizer,

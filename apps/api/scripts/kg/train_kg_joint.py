@@ -24,6 +24,7 @@ from torch.optim import AdamW
 from transformers import AutoModel, AutoTokenizer
 
 from kg_model_common import (
+    apply_boundary_lexicon,
     DEFAULT_ARTIFACT_DIR,
     DEFAULT_DATA_DIR,
     DEFAULT_ONTOLOGY,
@@ -60,7 +61,7 @@ from train_kg_model import (
 class JointKGModel(nn.Module):
     """共享 BERT + NER 头 + 实体对注意力关系头。"""
 
-    def __init__(self, base_model: str, num_ner: int, num_rel: int):
+    def __init__(self, base_model: str, num_ner: int, num_rel: int, sparse_window: int = 6):
         super().__init__()
         self.bert = AutoModel.from_pretrained(base_model)
         hidden = self.bert.config.hidden_size
@@ -70,6 +71,7 @@ class JointKGModel(nn.Module):
         self.pair_query = nn.Linear(hidden, hidden)
         self.pair_key = nn.Linear(hidden, hidden)
         self.rel_classifier = nn.Linear(hidden * 5, num_rel)
+        self.sparse_window = sparse_window
 
     def encode(self, input_ids, attention_mask):
         return self.bert(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
@@ -77,6 +79,20 @@ class JointKGModel(nn.Module):
     def ner_logits(self, input_ids, attention_mask):
         hidden = self.encode(input_ids, attention_mask)
         return self.ner_classifier(self.ner_dropout(hidden))
+
+    @staticmethod
+    def _span_mask(input_ids, start_id: int, end_id: int):
+        bsz, seq_len = input_ids.shape
+        mask = torch.zeros((bsz, seq_len), dtype=torch.float32, device=input_ids.device)
+        for i in range(bsz):
+            starts = (input_ids[i] == start_id).nonzero(as_tuple=False)
+            ends = (input_ids[i] == end_id).nonzero(as_tuple=False)
+            if len(starts) == 0 or len(ends) == 0:
+                continue
+            s = int(starts[0].item())
+            e = int(ends[0].item())
+            mask[i, max(0, s - 1): min(seq_len, e + 1)] = 1.0
+        return mask
 
     @staticmethod
     def _span_repr(hidden, input_ids, attention_mask, start_id: int, end_id: int):
@@ -104,7 +120,23 @@ class JointKGModel(nn.Module):
         query = self.pair_query(head)
         keys = self.pair_key(hidden)
         scores = torch.einsum("bd,bld->bl", query, keys) / math.sqrt(hidden.size(-1))
-        scores = scores.masked_fill(attention_mask == 0, -1e9)
+        # 实体锚点稀疏注意力：只看头/尾实体及其附近窗口，避免全句注意力稀释关系信号。
+        head_mask = self._span_mask(input_ids, marker_ids[HEAD_START_ID], marker_ids[HEAD_END_ID])
+        tail_mask = self._span_mask(input_ids, marker_ids[TAIL_START_ID], marker_ids[TAIL_END_ID])
+        anchor = torch.clamp(head_mask + tail_mask, 0.0, 1.0)
+        window = max(0, int(self.sparse_window))
+        if window > 0:
+            expanded = anchor.clone()
+            bsz, seq_len = anchor.shape
+            for i in range(bsz):
+                positions = (anchor[i] > 0).nonzero(as_tuple=False).flatten().tolist()
+                for pos in positions:
+                    lo = max(0, int(pos) - window)
+                    hi = min(seq_len, int(pos) + window + 1)
+                    expanded[i, lo:hi] = 1.0
+            anchor = expanded
+        allowed = (attention_mask.float() * anchor) > 0
+        scores = scores.masked_fill(~allowed, -1e9)
         attn = torch.softmax(scores, dim=-1)
         context = torch.einsum("bl,bld->bd", attn, hidden)
         feat = torch.cat([cls, head, tail, context, head * tail], dim=-1)
@@ -156,6 +188,7 @@ def dev_ner_metrics_joint(model, dev_features, dev_rows, id2label, device):
     pred_by_id = {}
     for feat, pids in zip(dev_features, predict_ner_joint(model, dev_features, device)):
         pred_by_id[feat["id"]] = decode_entities(feat["text"], feat["offset_mapping"], pids, id2label)
+    pred_by_id = {k: apply_boundary_lexicon(next((r["text"] for r in dev_rows if r["id"] == k), ""), v) for k, v in pred_by_id.items()}
     return entity_metrics(dev_rows, pred_by_id)
 
 
@@ -175,7 +208,8 @@ def pipeline_joint(records, tokenizer, model, ner_label2id, ner_id2label, rel_id
     pred_ids = predict_ner_joint(model, ner_feats, device)
     pred_entities = {}
     for feat, pids in zip(ner_feats, pred_ids):
-        pred_entities[feat["id"]] = decode_entities(feat["text"], feat["offset_mapping"], pids, ner_id2label)
+        ents = decode_entities(feat["text"], feat["offset_mapping"], pids, ner_id2label)
+        pred_entities[feat["id"]] = apply_boundary_lexicon(feat["text"], ents)
     rel_label2id = {v: k for k, v in rel_id2label.items()}
     examples, meta = [], []
     for rec in records:
@@ -214,6 +248,7 @@ def main():
     parser.add_argument("--max-length", type=int, default=128)
     parser.add_argument("--relation-neg-ratio", type=float, default=2.0)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--sparse-window", type=int, default=6)
     args = parser.parse_args()
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -237,7 +272,7 @@ def main():
     dev_features = [common.ner_features(r, tokenizer, ner_label2id, args.max_length) for r in dev_rows]
     train_examples = relation_train_examples(train_rows, tokenizer, rel_label2id, marker_ids, args.max_length, args, type_ids=type_ids)
     dev_examples = relation_dev_examples(dev_rows, tokenizer, rel_label2id, marker_ids, args.max_length, type_ids=type_ids)
-    model = JointKGModel(args.model_name, len(ner_label2id), len(rel_label2id)).to(device)
+    model = JointKGModel(args.model_name, len(ner_label2id), len(rel_label2id), sparse_window=args.sparse_window).to(device)
     optimizer = AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     ner_loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
     rel_loss_fn = nn.CrossEntropyLoss()
@@ -283,7 +318,7 @@ def main():
         model.load_state_dict(torch.load(out_dir / "model_state.pt", map_location=device))
     tokenizer.save_pretrained(out_dir / "tokenizer")
     (out_dir / "joint_config.json").write_text(json.dumps({
-        "base_model": args.model_name, "entity_types": entity_types, "relation_types": relation_types,
+        "base_model": args.model_name, "entity_types": entity_types, "relation_types": relation_types, "sparse_window": args.sparse_window,
         "type_token_ids": type_ids, "marker_ids": marker_ids, "ner_label2id": ner_label2id, "rel_label2id": rel_label2id,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     test_entities, test_triples = pipeline_joint(test_rows, tokenizer, model, ner_label2id, ner_id2label, rel_id2label, marker_ids, type_ids, args, device)
