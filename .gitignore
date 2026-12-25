@@ -41,6 +41,9 @@ docs/evidence/
 docs/交付文档/screenshots/t23-fullbody/
 docs/交付文档/screenshots/t26-detail-policy/
 
+# 本地交付文档（不进 Git）
+交付文档/
+
 # 本地数据库备份（含业务数据，不入库）
 backups/
 
