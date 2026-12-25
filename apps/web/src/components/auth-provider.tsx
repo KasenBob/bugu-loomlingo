@@ -27,7 +27,6 @@ import {
 
 import {
   getMe,
-  getToken,
   login as loginRequest,
   logout as logoutRequest,
   register as registerRequest,
@@ -64,15 +63,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // 刷新会话：localStorage 里没有 token 就立即结束 loading；
-  // 有 token 才请求 /auth/me。请求失败（401 或网络错误）都清 token，
-  // 避免过期登录让页面永远停在 loading。
+  // 刷新会话：优先用 HttpOnly Cookie；localStorage token 只在旧会话里作为兼容。
+  // 即使没有 localStorage token，也请求 /auth/me，确保 HTTP Cookie 会话可用。
   const refresh = useCallback(async () => {
-    if (!getToken()) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
     try {
       setUser(await getMe());
     } catch {

@@ -410,7 +410,11 @@ function detailMessage(detail: unknown, fallback: string): string {
 // 4) 先读 text 再尝试 JSON —— 204/空响应/纯文本错误都能处理；
 // 5) 非 2xx 广播 401 并抛出带 status 的 ApiError。
 // 坑：不要用 res.json() 直接解析，空 body 会抛 SyntaxError，掩盖真正的 HTTP 错误。
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  options?: { silent401?: boolean },
+): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
@@ -433,7 +437,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    notifyAuthRequired(res.status);
+    if (!options?.silent401) notifyAuthRequired(res.status);
     const detail =
       typeof data === "object" && data && "detail" in data
         ? detailMessage((data as { detail: unknown }).detail, `请求失败（HTTP ${res.status}）`)
@@ -1627,7 +1631,8 @@ export function logout() {
  * 用当前 token 换用户信息；401 时 AuthProvider 会清 token。
  */
 export function getMe() {
-  return request<User>("/api/v1/auth/me");
+  // AuthProvider 初始化时会探测 Cookie 会话；未登录的 401 不弹“登录过期”提示。
+  return request<User>("/api/v1/auth/me", undefined, { silent401: true });
 }
 
 /**

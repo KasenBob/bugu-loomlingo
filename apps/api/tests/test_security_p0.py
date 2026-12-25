@@ -52,3 +52,52 @@ def test_translate_batch_rejects_oversized_item(client, auth) -> None:
     assert response.status_code == 422
     assert "3000" in response.text
 
+
+
+def test_media_requires_login_and_cookie_is_usable(client, users) -> None:
+    """媒体直链必须登录；HTTP 演示下 Cookie 不能带 Secure。"""
+    from app.config import get_settings
+
+    settings = get_settings()
+    path = settings.storage_dir
+    from pathlib import Path
+
+    media = Path(path) / "p0-media.txt"
+    media.write_text("private image placeholder", encoding="utf-8")
+    try:
+        assert client.get("/media/p0-media.txt").status_code == 401
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin", "password": "secret123"},
+        )
+        assert login.status_code == 200
+        assert "secure" not in login.headers.get("set-cookie", "").lower()
+        assert client.get("/media/p0-media.txt").status_code == 200
+    finally:
+        media.unlink(missing_ok=True)
+
+
+def test_labeler_cannot_see_seller_contact_fields(client, auth) -> None:
+    response = client.post(
+        "/api/v1/products",
+        headers=auth["admin"],
+        json={
+            "title": "P0 联系人脱敏测试",
+            "contact_name": "卖家甲",
+            "contact_phone": "13800000000",
+            "contact_email": "seller@example.com",
+            "contact_address": "普宁某街道",
+        },
+    )
+    assert response.status_code == 201, response.text
+    product_id = response.json()["id"]
+    admin_view = client.get(f"/api/v1/products/{product_id}", headers=auth["admin"]).json()
+    assert admin_view["contact_phone"] == "13800000000"
+    for role in ("labeler", "reviewer"):
+        view = client.get(
+            f"/api/v1/products/{product_id}", headers=auth[role]
+        ).json()
+        assert view["contact_name"] is None
+        assert view["contact_phone"] is None
+        assert view["contact_email"] is None
+        assert view["contact_address"] is None

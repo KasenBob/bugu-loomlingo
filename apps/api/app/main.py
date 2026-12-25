@@ -13,7 +13,7 @@
 【关键数据流】
 HTTP 请求 → CORSMiddleware → Router（routes.py / auth_routes.py）
 → `Depends(get_db)` 拿到 Session → PostgreSQL；
-`/media/*` 由 StaticFiles 直接读 `STORAGE_DIR`，不经过业务函数。
+`/media/*` 由鉴权后的 `serve_media` 读 `STORAGE_DIR`，匿名返回 401。
 健康检查只做 `select 1`、表/管理员探测和存储目录可写探测，不查业务表。
 
 【失败回退】
@@ -28,14 +28,15 @@ HTTP 请求 → CORSMiddleware → Router（routes.py / auth_routes.py）
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import inspect, text
 
-from app.auth import ensure_admin
+from app.auth import ensure_admin, get_current_user
+from app.models import User
 from app.auth_routes import auth_router, users_router
 from app.config import get_settings
 from app.db import Base, SessionLocal, check_db, engine, init_db
@@ -100,9 +101,16 @@ app.add_middleware(
 )
 
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
-# 上传文件落盘后只存 `/media/<name>` 相对 URL，由 StaticFiles 直接回源，
-# 业务代码不参与读文件；目录必须存在，否则 mount 时直接报错。
-app.mount("/media", StaticFiles(directory=settings.storage_dir), name="media")
+
+
+@app.get("/media/{path:path}", include_in_schema=False)
+def serve_media(path: str, _: Annotated[User, Depends(get_current_user)]) -> FileResponse:
+    """登录后读取上传文件；防止匿名通过猜 URL 下载样衣图片与模型产物。"""
+    root = Path(settings.storage_dir).resolve()
+    target = (root / path).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在")
+    return FileResponse(target)
 # 三个 Router 的 prefix 各自独立：业务 /api/v1、认证 /api/v1/auth、
 # 用户管理 /api/v1/users；拆开是为了让权限依赖一眼可见。
 app.include_router(router)

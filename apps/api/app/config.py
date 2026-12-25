@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     auth_secret_key: str = DEFAULT_AUTH_SECRET_KEY
     auth_token_expire_minutes: int = 480
     auth_cookie_name: str = "bugu_session"
+    # 是否给会话 Cookie 加 Secure。生产默认走 HTTP 时必须为 false，
+    # 否则浏览器不会保存 Cookie；切到 HTTPS 后再设为 true。
+    auth_cookie_secure: bool = False
     admin_username: str = "admin"
     admin_password: str = DEFAULT_ADMIN_PASSWORD
     admin_display_name: str = "指导教师"

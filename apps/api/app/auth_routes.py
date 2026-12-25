@@ -76,7 +76,7 @@ def _set_session_cookie(response: Response, token: str) -> None:
         value=token,
         httponly=True,
         samesite="lax",
-        secure=settings.app_env == "production",
+        secure=settings.auth_cookie_secure,
         max_age=settings.auth_token_expire_minutes * 60,
         path="/",
     )

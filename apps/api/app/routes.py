@@ -298,6 +298,17 @@ def _assert_product_access(product: Product | None, user: User | None) -> None:
         raise HTTPException(status_code=404, detail="样衣不存在")
 
 
+def _product_for_user(product: Product, user: User | None) -> ProductOut:
+    """按角色脱敏卖家联系方式：labeler/reviewer 只需要看样衣与合规事实。"""
+    data = ProductOut.model_validate(product)
+    if user is not None and user.role in {"labeler", "reviewer"}:
+        data.contact_name = None
+        data.contact_phone = None
+        data.contact_email = None
+        data.contact_address = None
+    return data
+
+
 def _assert_generation_access(
     generation: Generation | None, user: User | None
 ) -> None:
@@ -1664,7 +1675,7 @@ def create_product(
         db.rollback()
         raise HTTPException(status_code=409, detail="SKU 已存在，请更换后再试") from exc
     db.refresh(product)
-    return product
+    return _product_for_user(product, user)
 
 
 @router.get("/products", response_model=list[ProductOut])
@@ -1683,11 +1694,12 @@ def list_products(
     query = db.query(Product).filter(Product.dataset_type == "workflow")
     if user.role == "user":
         query = query.filter(Product.owner_id == user.id)
-    return (
+    products = (
         query.order_by(Product.created_at.desc())
         .limit(max(1, min(limit, 500)))
         .all()
     )
+    return [_product_for_user(product, user) for product in products]
 
 
 @router.get("/products/{product_id}", response_model=ProductOut)
@@ -1701,7 +1713,7 @@ def get_product(
     _assert_product_access(product, user)
     if not product:
         raise HTTPException(status_code=404, detail="样衣不存在")
-    return product
+    return _product_for_user(product, user)
 
 
 @router.patch("/products/{product_id}", response_model=ProductOut)
@@ -1728,7 +1740,7 @@ def update_product(
         _mark_generations_stale(db, product, "样衣标题已修改")
     db.commit()
     db.refresh(product)
-    return product
+    return _product_for_user(product, user)
 
 
 @router.get("/products/{product_id}/workflow", response_model=ProductWorkflowOut)
@@ -1775,7 +1787,7 @@ def set_active_generation(
         product.active_generation_id = generation.id
     db.commit()
     db.refresh(product)
-    return product
+    return _product_for_user(product, user)
 
 
 @router.patch("/products/{product_id}/attributes", response_model=ProductOut)
@@ -1845,7 +1857,7 @@ def update_product_attribute(
     _mark_generations_stale(db, product, "商品属性已修改")
     db.commit()
     db.refresh(product)
-    return product
+    return _product_for_user(product, user)
 
 
 @router.patch("/products/{product_id}/size-chart", response_model=ProductOut)
@@ -1900,7 +1912,7 @@ def update_size_chart(
     _mark_generations_stale(db, product, "尺码表已修改")
     db.commit()
     db.refresh(product)
-    return product
+    return _product_for_user(product, user)
 
 
 @router.post("/products/{product_id}/confirm", response_model=ProductOut)
@@ -1949,7 +1961,7 @@ def confirm_product_attributes(
     product.status = "confirmed"
     db.commit()
     db.refresh(product)
-    return product
+    return _product_for_user(product, user)
 
 
 def _delete_product_record(db: Session, product_id: str) -> list[Path] | None:
@@ -2114,7 +2126,7 @@ def recognize_product(
     db.commit()
     db.refresh(product)
     background_tasks.add_task(run_auto_evidence_for_product, product.id)
-    return product
+    return _product_for_user(product, user)
 
 
 @router.post("/products/{product_id}/auto-evidence", response_model=AutoEvidenceOut)
