@@ -146,6 +146,7 @@ def build_label_maps(entity_types: list[str], relation_types: list[str]):
 BOUNDARY_LEXICON = {
     "Cup": ["1/2 杯", "3/4 杯", "全罩杯"],
     "Strap": ["固定", "可拆卸", "交叉", "无肩带"],
+    "Craft": ["果冻条+无钢圈", "果冻条", "无感标签", "无钢圈"],
 }
 
 
@@ -188,6 +189,47 @@ def apply_boundary_lexicon(text: str, entities: list[dict[str, Any]]) -> list[di
         result.append({"id": f"lex-{start}-{end}", "type": etype, "text": text[start:end], "start": start, "end": end})
     result.sort(key=lambda e: (e["start"], -(e["end"] - e["start"])))
     return result
+
+
+def normalize_kg_text(text: str) -> tuple[str, list[int]]:
+    """给 KG 推理用的轻量规范化，并返回“规范化字符 -> 原文字符下标”的映射。
+
+    只做空格收敛，不改写实词，保证实体文本/偏移能映射回原文：
+    - 去掉首尾空格；
+    - 中文/数字/单位/斜杠/百分号之间的空格去掉，避免 `3/4 杯`、`锦纶 82% / 氨纶 18%` 被切碎；
+    - 两个 ASCII 单词之间保留一个空格，避免破坏英文。
+    """
+    chars: list[str] = []
+    mapping: list[int] = []
+    pending_space: int | None = None
+    for idx, ch in enumerate(text):
+        if ch.isspace():
+            if chars and pending_space is None:
+                pending_space = idx
+            continue
+        if pending_space is not None and chars:
+            prev = chars[-1]
+            keep = (prev.isascii() and prev.isalnum()) and (ch.isascii() and ch.isalnum())
+            if keep:
+                chars.append(" ")
+                mapping.append(pending_space)
+        chars.append(ch)
+        mapping.append(idx)
+        pending_space = None
+    return "".join(chars), mapping
+
+
+def map_spans_to_original(entities: list[dict[str, Any]], mapping: list[int], original_text: str) -> list[dict[str, Any]]:
+    """把规范化文本上的实体偏移映射回原文，并保留原文实际片段。"""
+    out: list[dict[str, Any]] = []
+    for e in entities:
+        start, end = int(e["start"]), int(e["end"])
+        if start < 0 or end <= start or end > len(mapping):
+            continue
+        orig_start = mapping[start]
+        orig_end = mapping[end - 1] + 1
+        out.append({**e, "start": orig_start, "end": orig_end, "text": original_text[orig_start:orig_end]})
+    return out
 
 
 def ner_features(

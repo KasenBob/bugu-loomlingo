@@ -23,7 +23,9 @@ from kg_model_common import (
     apply_boundary_lexicon,
     build_relation_input,
     decode_entities,
+    map_spans_to_original,
     ner_features,
+    normalize_kg_text,
     read_jsonl,
 )
 from train_kg_joint import JointKGModel, predict_ner_joint, predict_rel_joint
@@ -40,7 +42,8 @@ def pick_device(name: str) -> torch.device:
 
 
 class JointKGInference:
-    def __init__(self, model_dir: str | Path, device: str = "auto"):
+    def __init__(self, model_dir: str | Path, device: str = "auto", normalize: bool = True):
+        self.normalize = normalize
         self.model_dir = Path(model_dir)
         cfg = json.loads((self.model_dir / "joint_config.json").read_text(encoding="utf-8"))
         self.device = pick_device(device)
@@ -62,16 +65,21 @@ class JointKGInference:
 
     @torch.no_grad()
     def predict(self, text: str) -> dict:
-        text = text.strip()
+        original_text = text
+        if self.normalize:
+            text, mapping = normalize_kg_text(text)
+        else:
+            text, mapping = text.strip(), list(range(len(text.strip())))
         if not text:
-            return {"text": "", "entities": [], "triples": [], "review_required": True}
+            return {"text": original_text, "entities": [], "triples": [], "review_required": True}
         features = [ner_features({"id": "inference", "text": text, "entities": []}, self.tokenizer, self.ner_label2id, 256)]
         pred_ids = predict_ner_joint(self.model, features, self.device)
-        entities = decode_entities(text, features[0]["offset_mapping"], pred_ids[0], self.ner_id2label)
-        entities = apply_boundary_lexicon(text, entities)
+        norm_entities = decode_entities(text, features[0]["offset_mapping"], pred_ids[0], self.ner_id2label)
+        norm_entities = apply_boundary_lexicon(text, norm_entities)
+        entities = map_spans_to_original(norm_entities, mapping, original_text)
         examples, meta = [], []
-        for h in entities:
-            for t in entities:
+        for h in norm_entities:
+            for t in norm_entities:
                 if (h["start"], h["end"], h["type"]) == (t["start"], t["end"], t["type"]):
                     continue
                 ids, attn = build_relation_input(
@@ -88,14 +96,19 @@ class JointKGInference:
             label = self.rel_id2label[idx]
             if label == NONE_RELATION:
                 continue
+            mapped = map_spans_to_original([h, t], mapping, original_text)
+            if len(mapped) != 2:
+                continue
+            head, tail = mapped
             triples.append({
-                "head": {"type": h["type"], "text": h["text"], "start": h["start"], "end": h["end"]},
+                "head": {"type": head["type"], "text": head["text"], "start": head["start"], "end": head["end"]},
                 "relation": label,
-                "tail": {"type": t["type"], "text": t["text"], "start": t["start"], "end": t["end"]},
+                "tail": {"type": tail["type"], "text": tail["text"], "start": tail["start"], "end": tail["end"]},
                 "confidence": round(float(prob[idx]), 4),
             })
         return {
-            "text": text,
+            "text": original_text,
+            "normalized_text": text if self.normalize else original_text,
             "entities": [{"type": e["type"], "text": e["text"], "start": e["start"], "end": e["end"]} for e in entities],
             "triples": triples,
             "review_required": True,
@@ -108,12 +121,13 @@ def main():
     parser.add_argument("--model-dir", default="models/kg-extractor-joint")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--text", action="append", default=[])
+    parser.add_argument("--no-normalize", action="store_true", help="关闭空格规范化，用于排查")
     parser.add_argument("--input", help="可选 JSONL 文件，每行至少含 text（可含 id）")
     parser.add_argument("--output", help="输出 JSONL；省略则打印到标准输出")
     args = parser.parse_args()
     if not args.text and not args.input:
         parser.error("需要 --text 或 --input")
-    engine = JointKGInference(args.model_dir, args.device)
+    engine = JointKGInference(args.model_dir, args.device, normalize=not args.no_normalize)
     records = []
     if args.text:
         records = [{"id": f"text-{i+1}", "text": t} for i, t in enumerate(args.text)]
