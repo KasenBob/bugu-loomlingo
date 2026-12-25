@@ -666,6 +666,7 @@ class AnnotationOut(BaseModel):
     reviewer_id: str | None = None
     notes: str | None
     review_note: str | None = None
+    review_history: list[dict] = Field(default_factory=list)
     reviewed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

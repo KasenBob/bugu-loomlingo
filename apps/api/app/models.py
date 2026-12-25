@@ -316,6 +316,10 @@ class Annotation(Base):
     )
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     review_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # 复核历史只增不减：每次驳回/通过都追加一条；review_note 只保留当前待处理的驳回原因。
+    review_history: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

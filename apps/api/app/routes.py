@@ -3399,10 +3399,35 @@ def review_annotation(
     if payload.decision == "rejected" and not (payload.note or "").strip():
         raise HTTPException(status_code=422, detail="驳回必须填写原因")
 
+    if payload.decision == "reviewed":
+        # 复核通过是训练数据的最后一道门：成分合计/词条不合法时不允许通过。
+        product = db.get(Product, product_id)
+        errors = validate_option_values(
+            annotation.labels, product.garment_type if product else "bra"
+        ) + validate_structured_fields(annotation.labels)
+        if errors:
+            raise HTTPException(
+                status_code=422, detail="标注内容校验未通过：" + "；".join(errors)
+            )
+
+    now = datetime.now(UTC)
+    note = (payload.note or "").strip() or None
+    history = list(annotation.review_history or [])
+    history.append(
+        {
+            "decision": payload.decision,
+            "note": note,
+            "reviewer": user.display_name,
+            "reviewer_id": user.id,
+            "at": now.isoformat(),
+        }
+    )
     annotation.reviewer = user.display_name
     annotation.reviewer_id = user.id
-    annotation.review_note = payload.note
-    annotation.reviewed_at = datetime.now(UTC)
+    # review_note 只保留“当前生效的驳回原因”；通过后清空，历史在 review_history。
+    annotation.review_note = note if payload.decision == "rejected" else None
+    annotation.review_history = history
+    annotation.reviewed_at = now
     annotation.status = payload.decision
     db.commit()
     db.refresh(annotation)

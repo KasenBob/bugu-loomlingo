@@ -64,6 +64,17 @@ function splitPoints(value: string | undefined) {
 // 与后端 OPTIONAL_ANNOTATION_FIELDS 对应的固定 key；即使后端下发顺序变化也能稳定剥离空值。
 const OPTIONAL_KEYS = ["material_composition", "care_instructions", "size_range"] as const;
 
+/** 成分合计校验：和 API 同口径，允许 98%–102% 的四舍五入误差。 */
+function materialPercentError(value: string): string {
+  const nums = [...value.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
+  if (!nums.length) return "";
+  const total = nums.reduce((sum, n) => sum + n, 0);
+  if (total < 98 || total > 102) {
+    return `材质成分百分比合计需为 100%（允许 98%–102%），当前为 ${Number(total.toFixed(1))}%`;
+  }
+  return "";
+}
+
 const OPTIONAL_PLACEHOLDERS: Record<string, string> = {
   material_composition: "如：锦纶82%/氨纶18%",
   care_instructions: "如：手洗、不可漂白、阴凉处晾干",
@@ -273,6 +284,10 @@ function LabelDetailView() {
           // 后端 pattern 异常时不阻塞用户；最终由后端 422 兜底。
         }
       }
+      if (field.key === "material_composition") {
+        const sumError = materialPercentError(value);
+        if (sumError) return sumError;
+      }
     }
     // 即使后端旧版本没带 optional/pattern 字段，也按固定 key 做一遍兜底校验。
     const material = labels.material_composition;
@@ -283,6 +298,8 @@ function LabelDetailView() {
       if (!/\d+\s*%/.test(value)) {
         return "材质成分需包含数字百分比，如：锦纶82%/氨纶18%";
       }
+      const sumError = materialPercentError(value);
+      if (sumError) return sumError;
     }
     const care = labels.care_instructions;
     if (care !== undefined && care !== "") {
@@ -937,6 +954,37 @@ function LabelDetailView() {
             {annotation?.review_note ? (
               <div className="mt-4 rounded-lg border border-[#efd3a3] bg-[#fdf1de] px-3 py-2 text-[11px] text-[#9a6512]">
                 复核意见（驳回原因）：{annotation.review_note}
+              </div>
+            ) : null}
+
+            {annotation?.review_history?.length ? (
+              <div className="mt-4 rounded-lg border border-[#d9e2e0] bg-[#f7faf9] px-3 py-2 text-[11px] text-[#5b6b6b]">
+                <div className="font-medium text-[#0f6b5c]">
+                  复核历史（最近 {Math.min(annotation.review_history.length, 6)} 条）
+                </div>
+                <div className="mt-1 space-y-1">
+                  {annotation.review_history
+                    .slice(-6)
+                    .reverse()
+                    .map((item, index) => (
+                      <div key={`${item.at ?? "history"}-${index}`} className="flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span className="font-medium text-[#173b36]">
+                          {item.decision === "reviewed"
+                            ? "复核通过"
+                            : item.decision === "rejected"
+                              ? "驳回"
+                              : "历史备注"}
+                        </span>
+                        <span>{item.reviewer || "—"}</span>
+                        <span>
+                          {item.at
+                            ? item.at.slice(0, 16).replace("T", " ")
+                            : "—"}
+                        </span>
+                        {item.note ? <span>：{item.note}</span> : null}
+                      </div>
+                    ))}
+                </div>
               </div>
             ) : null}
 

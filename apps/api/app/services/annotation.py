@@ -198,6 +198,15 @@ def validate_structured_fields(labels: dict[str, str] | None) -> list[str]:
         pattern = field.get("pattern")
         if pattern and not re.search(pattern, text):
             errors.append(f"{field['label']}需包含数字和百分比（如 锦纶82%）")
+        if key == "material_composition":
+            # 成分是事实数据：允许四舍五入误差，但不能出现 82%+82% 或 95%+95% 这种合计明显不等于 100% 的值。
+            nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*%", text)]
+            if nums:
+                total = sum(nums)
+                if not (98 <= total <= 102):
+                    errors.append(
+                        f"材质成分百分比合计需为 100%（允许 98%–102%），当前为 {total:g}%"
+                    )
     return errors
 
 

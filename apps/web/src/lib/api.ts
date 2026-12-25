@@ -1422,6 +1422,15 @@ export type AnnotationField = {
  * 标注记录：status 是审核状态机（draft → submitted → reviewed/rejected），
  * labeler_id/reviewer_id 用于“不能自审”和“只能改自己的草稿”判断。
  */
+export type AnnotationReviewHistoryEntry = {
+  decision: "reviewed" | "rejected" | "legacy_note" | string;
+  note?: string | null;
+  reviewer?: string | null;
+  reviewer_id?: string | null;
+  at?: string | null;
+  legacy?: boolean;
+};
+
 export type AnnotationRecord = {
   id: string;
   product_id: string;
@@ -1436,6 +1445,7 @@ export type AnnotationRecord = {
   reviewer_id?: string | null;
   notes: string | null;
   review_note?: string | null;
+  review_history?: AnnotationReviewHistoryEntry[];
   reviewed_at?: string | null;
   created_at: string;
   updated_at: string;

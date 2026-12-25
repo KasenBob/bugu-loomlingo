@@ -4228,3 +4228,66 @@ def test_annotation_queue_returns_over_200_with_limit_500(client, auth) -> None:
     default = client.get("/api/v1/annotations/queue", headers=auth["admin"])
     assert default.status_code == 200
     assert len(default.json()) == 200
+
+
+def test_annotation_material_sum_and_review_history(client, auth) -> None:
+    """成分合计必须接近 100%；复核历史只增不减，通过后 review_note 清空。"""
+    client.headers.update(auth["admin"])
+    product = _create_product(client)
+    product_id = product["id"]
+
+    bad = client.put(
+        f"/api/v1/annotations/{product_id}",
+        json={"labels": _labels(material_composition="棉95%/氨纶95%")},
+        headers=auth["labeler"],
+    )
+    assert bad.status_code == 422, bad.text
+    assert "百分比合计" in bad.json()["detail"]
+
+    good_labels = _labels(material_composition="棉95%/氨纶5%")
+    assert (
+        client.put(
+            f"/api/v1/annotations/{product_id}",
+            json={"labels": good_labels},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/annotations/{product_id}/submit",
+            json={"labels": good_labels},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    rejected = client.post(
+        f"/api/v1/annotations/{product_id}/review",
+        json={"decision": "rejected", "note": "成分说明再确认"},
+        headers=auth["reviewer"],
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["review_note"] == "成分说明再确认"
+    assert rejected.json()["review_history"][-1]["decision"] == "rejected"
+
+    assert (
+        client.post(
+            f"/api/v1/annotations/{product_id}/submit",
+            json={"labels": good_labels},
+            headers=auth["labeler"],
+        ).status_code
+        == 200
+    )
+    approved = client.post(
+        f"/api/v1/annotations/{product_id}/review",
+        json={"decision": "reviewed", "note": "复核通过"},
+        headers=auth["reviewer"],
+    )
+    assert approved.status_code == 200, approved.text
+    body = approved.json()
+    assert body["review_note"] is None
+    assert [item["decision"] for item in body["review_history"]] == [
+        "rejected",
+        "reviewed",
+    ]
+    assert body["review_history"][-1]["note"] == "复核通过"
