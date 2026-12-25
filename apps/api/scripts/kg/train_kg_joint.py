@@ -124,8 +124,11 @@ class JointKGModel(nn.Module):
         head_mask = self._span_mask(input_ids, marker_ids[HEAD_START_ID], marker_ids[HEAD_END_ID])
         tail_mask = self._span_mask(input_ids, marker_ids[TAIL_START_ID], marker_ids[TAIL_END_ID])
         anchor = torch.clamp(head_mask + tail_mask, 0.0, 1.0)
-        window = max(0, int(self.sparse_window))
-        if window > 0:
+        window = int(self.sparse_window)
+        if window < 0:
+            # 负值代表关闭稀疏锚点，退化为全句注意力（消融/基线用）。
+            anchor = torch.ones_like(anchor)
+        elif window > 0:
             expanded = anchor.clone()
             bsz, seq_len = anchor.shape
             for i in range(bsz):
@@ -184,11 +187,12 @@ def predict_rel_joint(model, examples, marker_ids, type_ids, device, batch_size=
     return probs_out
 
 
-def dev_ner_metrics_joint(model, dev_features, dev_rows, id2label, device):
+def dev_ner_metrics_joint(model, dev_features, dev_rows, id2label, device, use_lexicon=True):
     pred_by_id = {}
     for feat, pids in zip(dev_features, predict_ner_joint(model, dev_features, device)):
         pred_by_id[feat["id"]] = decode_entities(feat["text"], feat["offset_mapping"], pids, id2label)
-    pred_by_id = {k: apply_boundary_lexicon(next((r["text"] for r in dev_rows if r["id"] == k), ""), v) for k, v in pred_by_id.items()}
+    if use_lexicon:
+        pred_by_id = {k: apply_boundary_lexicon(next((r["text"] for r in dev_rows if r["id"] == k), ""), v) for k, v in pred_by_id.items()}
     return entity_metrics(dev_rows, pred_by_id)
 
 
@@ -203,13 +207,13 @@ def dev_rel_metrics_joint(model, dev_examples, dev_rows, id2label, marker_ids, t
     return relation_metrics(dev_rows, pred_by_id)
 
 
-def pipeline_joint(records, tokenizer, model, ner_label2id, ner_id2label, rel_id2label, marker_ids, type_ids, args, device):
+def pipeline_joint(records, tokenizer, model, ner_label2id, ner_id2label, rel_id2label, marker_ids, type_ids, args, device, use_lexicon=True):
     ner_feats = [__import__("kg_model_common").ner_features(r, tokenizer, ner_label2id, args.max_length) for r in records]
     pred_ids = predict_ner_joint(model, ner_feats, device)
     pred_entities = {}
     for feat, pids in zip(ner_feats, pred_ids):
         ents = decode_entities(feat["text"], feat["offset_mapping"], pids, ner_id2label)
-        pred_entities[feat["id"]] = apply_boundary_lexicon(feat["text"], ents)
+        pred_entities[feat["id"]] = apply_boundary_lexicon(feat["text"], ents) if use_lexicon else ents
     rel_label2id = {v: k for k, v in rel_id2label.items()}
     examples, meta = [], []
     for rec in records:
@@ -248,7 +252,9 @@ def main():
     parser.add_argument("--max-length", type=int, default=128)
     parser.add_argument("--relation-neg-ratio", type=float, default=2.0)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--sparse-window", type=int, default=6)
+    parser.add_argument("--sparse-window", type=int, default=-1, help="关系头注意力窗口；-1=全句，0=仅实体，正整数=实体±N")
+    parser.add_argument("--no-lexicon", action="store_true", help="关闭 Cup/Strap 边界词表修正，仅用于消融")
+    parser.add_argument("--eval-only", action="store_true", help="加载 model_state.pt 只评估，不训练")
     args = parser.parse_args()
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -273,6 +279,19 @@ def main():
     train_examples = relation_train_examples(train_rows, tokenizer, rel_label2id, marker_ids, args.max_length, args, type_ids=type_ids)
     dev_examples = relation_dev_examples(dev_rows, tokenizer, rel_label2id, marker_ids, args.max_length, type_ids=type_ids)
     model = JointKGModel(args.model_name, len(ner_label2id), len(rel_label2id), sparse_window=args.sparse_window).to(device)
+    if args.eval_only:
+        model.load_state_dict(torch.load(out_dir / "model_state.pt", map_location=device))
+        tokenizer = AutoTokenizer.from_pretrained(out_dir / "tokenizer")
+        use_lexicon = not args.no_lexicon
+        dev_em = dev_ner_metrics_joint(model, dev_features, dev_rows, ner_id2label, device, use_lexicon)
+        dev_rm = dev_rel_metrics_joint(model, dev_examples, dev_rows, rel_id2label, marker_ids, type_ids, device)
+        test_entities, test_triples = pipeline_joint(test_rows, tokenizer, model, ner_label2id, ner_id2label, rel_id2label, marker_ids, type_ids, args, device, use_lexicon)
+        em = entity_metrics(test_rows, test_entities)
+        rm = relation_metrics(test_rows, test_triples)
+        suffix = "lexicon" if use_lexicon else "nolexicon"
+        (artifact_dir / f"eval_{suffix}.json").write_text(json.dumps({"dev_entity": dev_em, "dev_relation": dev_rm, "test_entity": em, "test_relation": rm}, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"[EVAL] {suffix} test_ner={em['micro']['f1']:.4f} test_rel={rm['micro']['f1']:.4f}", flush=True)
+        return
     optimizer = AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     ner_loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
     rel_loss_fn = nn.CrossEntropyLoss()
@@ -305,7 +324,7 @@ def main():
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
             rel_loss_sum += float(loss.item()); rel_steps += 1
-        dev_ner = dev_ner_metrics_joint(model, dev_features, dev_rows, ner_id2label, device)
+        dev_ner = dev_ner_metrics_joint(model, dev_features, dev_rows, ner_id2label, device, not args.no_lexicon)
         dev_rel = dev_rel_metrics_joint(model, dev_examples, dev_rows, rel_id2label, marker_ids, type_ids, device)
         ner_f1, rel_f1 = dev_ner["micro"]["f1"], dev_rel["micro"]["f1"]
         score = 0.5 * ner_f1 + 0.5 * rel_f1
@@ -321,7 +340,7 @@ def main():
         "base_model": args.model_name, "entity_types": entity_types, "relation_types": relation_types, "sparse_window": args.sparse_window,
         "type_token_ids": type_ids, "marker_ids": marker_ids, "ner_label2id": ner_label2id, "rel_label2id": rel_label2id,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
-    test_entities, test_triples = pipeline_joint(test_rows, tokenizer, model, ner_label2id, ner_id2label, rel_id2label, marker_ids, type_ids, args, device)
+    test_entities, test_triples = pipeline_joint(test_rows, tokenizer, model, ner_label2id, ner_id2label, rel_id2label, marker_ids, type_ids, args, device, not args.no_lexicon)
     em = entity_metrics(test_rows, test_entities)
     rm = relation_metrics(test_rows, test_triples)
     print(f"[DONE] elapsed={time.time()-t0:.1f}s test_ner_f1={em['micro']['f1']:.4f} test_rel_f1={rm['micro']['f1']:.4f}", flush=True)
