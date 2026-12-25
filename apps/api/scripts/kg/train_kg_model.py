@@ -47,7 +47,9 @@ from kg_model_common import (
     batcher,
     build_label_maps,
     build_relation_input,
+    allowed_relation_ids,
     decode_entities,
+    entity_type_token_ids,
     entity_metrics,
     gold_triples,
     load_ontology_labels,
@@ -225,24 +227,26 @@ def train_ner(args, tokenizer, ner_label2id, ner_id2label, train_rows, dev_rows,
     return best_model, best, history
 
 
-def relation_dev_examples(dev_rows, tokenizer, rel_label2id, marker_ids, max_length):
+def relation_dev_examples(dev_rows, tokenizer, rel_label2id, marker_ids, max_length, type_ids=None):
     rows = []
     for r in dev_rows:
-        rows.extend(relation_pair_instances(r, tokenizer, rel_label2id, marker_ids, max_length, split="dev"))
+        rows.extend(relation_pair_instances(
+            r, tokenizer, rel_label2id, marker_ids, type_ids=type_ids, max_length=max_length, split="dev"
+        ))
     return rows
 
 
-def relation_train_examples(train_rows, tokenizer, rel_label2id, marker_ids, max_length, args):
+def relation_train_examples(train_rows, tokenizer, rel_label2id, marker_ids, max_length, args, type_ids=None):
     rows = []
     for r in train_rows:
         rows.extend(relation_pair_instances(
-            r, tokenizer, rel_label2id, marker_ids, max_length,
+            r, tokenizer, rel_label2id, marker_ids, type_ids=type_ids, max_length=max_length,
             split="train", seed=args.seed, negative_ratio=args.relation_neg_ratio,
         ))
     return rows
 
 
-def train_relation(args, tokenizer, rel_label2id, rel_id2label, marker_ids, train_rows, dev_rows, out_dir, device):
+def train_relation(args, tokenizer, rel_label2id, rel_id2label, marker_ids, train_rows, dev_rows, out_dir, device, type_ids=None):
     print(f"[REL] 加载模型 {args.model_name}，设备 {device}", flush=True)
     model = AutoModelForSequenceClassification.from_pretrained(
         args.model_name,
@@ -250,8 +254,8 @@ def train_relation(args, tokenizer, rel_label2id, rel_id2label, marker_ids, trai
         id2label=rel_id2label,
         label2id=rel_label2id,
     ).to(device)
-    train_examples = relation_train_examples(train_rows, tokenizer, rel_label2id, marker_ids, args.max_length, args)
-    dev_examples = relation_dev_examples(dev_rows, tokenizer, rel_label2id, marker_ids, args.max_length)
+    train_examples = relation_train_examples(train_rows, tokenizer, rel_label2id, marker_ids, args.max_length, args, type_ids=type_ids)
+    dev_examples = relation_dev_examples(dev_rows, tokenizer, rel_label2id, marker_ids, args.max_length, type_ids=type_ids)
     print(f"[REL] 训练样本 {len(train_examples)}，dev 全量实体对 {len(dev_examples)}", flush=True)
     optimizer = AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     loss_fn = torch.nn.CrossEntropyLoss()
@@ -288,7 +292,8 @@ def train_relation(args, tokenizer, rel_label2id, rel_id2label, marker_ids, trai
 
 
 def predict_pipeline(records, tokenizer, ner_model, rel_model, ner_label2id, ner_id2label, rel_id2label,
-                     marker_ids, args, device):
+                     marker_ids, args, device, type_ids=None):
+    rel_label2id = {v: k for k, v in rel_id2label.items()}
     ner_feats = [ner_features(r, tokenizer, ner_label2id, args.max_length) for r in records]
     pred_ids = predict_ner(ner_model, ner_feats, device)
     pred_entities_by_id: dict[str, list[dict]] = {}
@@ -304,8 +309,14 @@ def predict_pipeline(records, tokenizer, ner_model, rel_model, ner_label2id, ner
             for t in es:
                 if (h["start"], h["end"], h["type"]) == (t["start"], t["end"], t["type"]):
                     continue
-                ids, attn = build_relation_input(rec["text"], h, t, tokenizer, marker_ids, max_length=args.max_length)
-                rel_examples.append({"input_ids": ids, "attention_mask": attn})
+                ids, attn = build_relation_input(
+                    rec["text"], h, t, tokenizer, marker_ids, type_ids=type_ids, max_length=args.max_length
+                )
+                rel_examples.append({
+                    "input_ids": ids,
+                    "attention_mask": attn,
+                    "allowed_relation_ids": allowed_relation_ids(h["type"], t["type"], rel_label2id),
+                })
                 meta.append((rec["id"], h, t))
     probs = predict_cls(rel_model, rel_examples, device) if rel_examples else []
     pred_relations_by_id: dict[str, list[dict]] = {}
@@ -436,31 +447,35 @@ def main():
     }
     if any(x is None or x == tokenizer.unk_token_id for x in marker_ids.values()):
         raise RuntimeError(f"tokenizer 缺少 marker 词表：{marker_ids}")
+    type_ids = entity_type_token_ids(tokenizer, entity_types)
 
     t0 = time.time()
     ner_model, ner_best, ner_history = train_ner(
         args, tokenizer, ner_label2id, ner_id2label, train_rows, dev_rows, out_dir / "ner", device
     )
     rel_model, rel_best, rel_history = train_relation(
-        args, tokenizer, rel_label2id, rel_id2label, marker_ids, train_rows, dev_rows, out_dir / "relation", device
+        args, tokenizer, rel_label2id, rel_id2label, marker_ids, train_rows, dev_rows, out_dir / "relation", device,
+        type_ids=type_ids,
     )
     tokenizer.save_pretrained(out_dir / "tokenizer")
 
     # ---- 最终 test 评估（仅使用 dev 选出的最佳 checkpoint）----
     test_entities, test_relations, test_triples = predict_pipeline(
         test_rows, tokenizer, ner_model, rel_model, ner_label2id, ner_id2label, rel_id2label,
-        marker_ids, args, device,
+        marker_ids, args, device, type_ids=type_ids,
     )
     entity_metrics_test = entity_metrics(test_rows, test_entities)
     relation_pipeline_test = relation_metrics(test_rows, test_triples)
     # 诊断用：oracle 实体上的关系分类（排除 NER 误差影响）
-    test_rel_oracle_examples = relation_dev_examples(test_rows, tokenizer, rel_label2id, marker_ids, args.max_length)
+    test_rel_oracle_examples = relation_dev_examples(
+        test_rows, tokenizer, rel_label2id, marker_ids, args.max_length, type_ids=type_ids
+    )
     test_rel_oracle = relation_oracle_metrics(rel_model, test_rel_oracle_examples, test_rows, rel_id2label, device)
 
     # dev pipeline 指标（用于报告，也便于核对）
     dev_entities, _dev_relations, dev_triples = predict_pipeline(
         dev_rows, tokenizer, ner_model, rel_model, ner_label2id, ner_id2label, rel_id2label,
-        marker_ids, args, device,
+        marker_ids, args, device, type_ids=type_ids,
     )
     dev_entity_m = entity_metrics(dev_rows, dev_entities)
     dev_rel_pipeline_m = relation_metrics(dev_rows, dev_triples)
@@ -543,7 +558,7 @@ def main():
         "limitations": [
             "训练集/验证集/测试集均以模板合成句为主（synthetic 146/150），不是真实商家文案，test 规模仅 30 条。",
             "dev/test 之间模板句不同，但不代表真实文本分布；指标偏高不代表生产泛化。",
-            "关系分类输入只含自然文本与实体边界 marker，未加入 ontology 类型约束提示；关系模型未显式预测 negated 标记。",
+            "关系分类输入加入实体类型 token（[unused5] 起）与 ontology 端点类型约束；关系模型未显式预测 negated 标记。",
             "实体识别使用字符级 BIO，实体分词边界依赖 BERT 中文按字切分；英文/数字跨子词时按起始字符标签处理。",
         ],
     }

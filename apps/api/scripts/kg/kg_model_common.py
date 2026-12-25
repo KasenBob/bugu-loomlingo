@@ -29,6 +29,25 @@ TAIL_START_ID = "[unused3]"
 TAIL_END_ID = "[unused4]"
 NONE_RELATION = "NONE"
 
+# ontology 感知实验：用 BERT 词表里未被使用的 token 表示实体类型。
+# 这些 token 与实体边界 marker 一样手工插入，不经过普通文本分词。
+TYPE_TOKEN_TEMPLATE = "[unused{}]"
+TYPE_TOKEN_START = 5
+
+# 训练集/ontology 中关系允许的头尾类型；NONE 永远允许。
+# 说明：HAS_FEATURE 允许 Product/Craft -> Feature（旧合成数据有 Craft->Feature）。
+RELATION_ENDPOINT_TYPES = {
+    "HAS_CRAFT": {("Product", "Craft")},
+    "HAS_CUP": {("Product", "Cup")},
+    "HAS_STRAP": {("Product", "Strap")},
+    "HAS_FABRIC": {("Product", "Fabric")},
+    "HAS_TRIM": {("Product", "Trim")},
+    "HAS_FEATURE": {("Product", "Feature"), ("Craft", "Feature")},
+    "HAS_FIT": {("Product", "Fit")},
+    "HAS_GUSSET": {("Product", "Gusset")},
+    "SUITABLE_FOR": {("Product", "Scenario")},
+}
+
 
 def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     rows = []
@@ -56,6 +75,30 @@ def load_ontology_labels(ontology_path: str | Path = DEFAULT_ONTOLOGY) -> tuple[
     entity_types = list(layer["entity_types"])
     relation_types = list(layer["relation_types"])
     return entity_types, relation_types
+
+
+def entity_type_token_ids(tokenizer, entity_types: list[str]) -> dict[str, int]:
+    """给每个实体类型分配一个 [unusedN] token，用作关系输入的实体类型提示。"""
+    ids = {}
+    for i, etype in enumerate(entity_types):
+        token = TYPE_TOKEN_TEMPLATE.format(TYPE_TOKEN_START + i)
+        ids[etype] = int(tokenizer.convert_tokens_to_ids(token))
+        if ids[etype] == tokenizer.unk_token_id:
+            raise ValueError(f"模型词表缺少类型 token {token}")
+    return ids
+
+
+def allowed_relation_ids(
+    head_type: str,
+    tail_type: str,
+    rel_label2id: dict[str, int],
+) -> list[int]:
+    """按 ontology endpoint 规则返回该实体类型对允许的关系 id（含 NONE）。"""
+    allowed = [rel_label2id[NONE_RELATION]]
+    for relation, pairs in RELATION_ENDPOINT_TYPES.items():
+        if (head_type, tail_type) in pairs and relation in rel_label2id:
+            allowed.append(rel_label2id[relation])
+    return sorted(set(allowed))
 
 
 def relation_types_from_data(rows: Iterable[dict[str, Any]]) -> set[str]:
@@ -208,22 +251,31 @@ def build_relation_input(
     tail: dict[str, Any],
     tokenizer,
     marker_ids: dict[str, int],
+    type_ids: dict[str, int] | None = None,
     max_length: int = 160,
 ) -> tuple[list[int], list[int]]:
-    """构造关系分类输入：原文 + 四个实体边界 marker，不加入类型/规则/答案。
+    """构造关系分类输入：原文 + 四个实体边界 marker + 可选实体类型 token。
 
-    输入只给自然文本和头/尾实体位置标记（[unused1]~[unused4]），不拼接关系候选规则或
-    实体类型提示；关系标签集合来自 ontology，由分类头在全部关系+NONE 上选择。
+    实体类型 token 用 [unused5] 起的未用词表项，与边界 marker 一样手工插入，
+    不进入自然文本 offset；不拼接关系候选答案。关系标签集合来自 ontology，
+    推理阶段还会由 allowed_relation_ids() 对非法头尾类型组合做 logits 屏蔽。
     """
     enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
     offsets = [(int(s), int(e)) for s, e in enc["offset_mapping"]]
     ids = list(enc["input_ids"])
     # 四个插入点：同一位置按 end 先、start 后排序，形成连续 marker 顺序 [head_end][tail_start] 等
     inserts: list[tuple[int, int, int]] = []
+    head_type_id = (type_ids or {}).get(str(head.get("type", "")))
+    tail_type_id = (type_ids or {}).get(str(tail.get("type", "")))
     inserts.append((_token_index_for_char(offsets, int(head["start"]), prefer_end=False), 1, marker_ids[HEAD_START_ID]))
     inserts.append((_token_index_for_char(offsets, int(head["end"]), prefer_end=True), 0, marker_ids[HEAD_END_ID]))
     inserts.append((_token_index_for_char(offsets, int(tail["start"]), prefer_end=False), 1, marker_ids[TAIL_START_ID]))
     inserts.append((_token_index_for_char(offsets, int(tail["end"]), prefer_end=True), 0, marker_ids[TAIL_END_ID]))
+    # 类型 token 放在边界 marker 之前（同插入点优先级 2），不占自然文本 offset。
+    if head_type_id is not None:
+        inserts.append((_token_index_for_char(offsets, int(head["start"]), prefer_end=False), 2, head_type_id))
+    if tail_type_id is not None:
+        inserts.append((_token_index_for_char(offsets, int(tail["start"]), prefer_end=False), 2, tail_type_id))
     inserts.sort(key=lambda x: (x[0], x[1]))
     out_ids: list[int] = []
     cursor = 0
@@ -244,6 +296,7 @@ def relation_pair_instances(
     tokenizer,
     rel_label2id: dict[str, int],
     marker_ids: dict[str, int],
+    type_ids: dict[str, int] | None = None,
     max_length: int = 160,
     split: str = "train",
     seed: int = 42,
@@ -278,7 +331,7 @@ def relation_pair_instances(
         rel = gold.get((h["id"], t["id"]))
         label = rel["relation"] if rel else NONE_RELATION
         input_ids, attention_mask = build_relation_input(
-            text, h, t, tokenizer, marker_ids, max_length=max_length
+            text, h, t, tokenizer, marker_ids, type_ids=type_ids, max_length=max_length
         )
         out.append(
             {
@@ -289,6 +342,7 @@ def relation_pair_instances(
                 "head": {k: h[k] for k in ("id", "type", "text", "start", "end")},
                 "tail": {k: t[k] for k in ("id", "type", "text", "start", "end")},
                 "relation": label,
+                "allowed_relation_ids": allowed_relation_ids(h["type"], t["type"], rel_label2id),
                 "negated": bool(rel.get("negated", False)) if rel else False,
             }
         )
