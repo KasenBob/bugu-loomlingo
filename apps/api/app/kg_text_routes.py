@@ -346,7 +346,7 @@ def generate_corpus_from_annotation(
             continue
         try:
             text, entities, relations, model = kg_teacher.generate_for_style(
-                style, facts
+                style, facts, garment_type=product.garment_type
             )
         except TeacherCorpusError as exc:
             reason = str(exc)

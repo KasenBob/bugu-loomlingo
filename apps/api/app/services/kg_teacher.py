@@ -195,7 +195,10 @@ def generate_teacher_text(
 
 
 def generate_for_style(
-    style: str, facts: list[dict[str, str]], attempts: int = 2
+    style: str,
+    facts: list[dict[str, str]],
+    attempts: int = 2,
+    garment_type: str = "bra",
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, str]], str]:
     """生成一个风格的教师样本；缺事实/offset 错误自动重试，最终失败抛错。
 
@@ -218,6 +221,7 @@ def generate_for_style(
                 negative=False,
                 note=None,
                 review_note=None,
+                garment_type=garment_type,
             )
             if errors:
                 raise TeacherCorpusError("；".join(errors))

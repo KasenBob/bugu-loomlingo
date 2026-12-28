@@ -170,6 +170,59 @@ def test_generate_three_styles_and_deterministic_mapping(client, auth, users, mo
     assert listed.json()["items"][0]["style"] == "listing_short"
 
 
+MEN_PANTY_LABELS = {
+    "category": "男裤",
+    "waist_type": "中腰",
+    "fit": "平角裤",
+    "fabric": "棉/氨纶",
+    "craft": "U凸立体",
+    "style": "休闲",
+    "gusset": "囊袋",
+    "selling_points": "透气、不勒",
+}
+
+
+def test_generate_panty_corpus_uses_garment_entity_contract(client, auth, users, monkeypatch):
+    """回归：裤类教师生成必须按裤类 ontology 校验，不能退回 bra 默认。
+
+    之前 generate_for_style 未传 garment_type，导致 Fit/Gusset/HAS_FIT 被判为
+    “不适用于 bra”，所有裤类教师生成 502。
+    """
+    product = _product("men_panty")
+    annotation_id = _annotation(product, users, labels=MEN_PANTY_LABELS)
+    _fake_teacher(monkeypatch)
+
+    response = client.post(
+        f"/api/v1/annotations/{annotation_id}/generate-corpus",
+        json={"styles": ["listing_short"]},
+        headers=auth["labeler"],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["created_count"] == 1
+    sample = body["created"][0]
+    assert sample["category"] == "men_panty"
+    entity_types = {entity["type"] for entity in sample["entities"]}
+    assert {"Product", "Fit", "Fabric", "Craft", "Gusset", "Scenario", "Feature"} <= entity_types
+    assert {rel["relation"] for rel in sample["relations"]} == {
+        "HAS_FIT",
+        "HAS_FABRIC",
+        "HAS_CRAFT",
+        "HAS_GUSSET",
+        "SUITABLE_FOR",
+        "HAS_FEATURE",
+    }
+    validate = kg_text.validate_for_submit(
+        text=sample["text"],
+        entities=sample["entities"],
+        relations=sample["relations"],
+        negative=False,
+        note=None,
+        garment_type="men_panty",
+    )
+    assert validate == []
+
+
 def test_only_reviewed_and_permissions(client, auth, users, monkeypatch):
     product = _product()
     draft_annotation = _annotation(product, users, status="draft")
