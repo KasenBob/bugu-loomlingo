@@ -40,6 +40,30 @@ def _product(
 
 
 def _valid_payload(product_id: str) -> dict:
+    """按商品品类返回合法样例；文胸和裤装的实体类型不同。"""
+    with SessionLocal() as db:
+        product = db.get(Product, product_id)
+        garment_type = product.garment_type if product else "bra"
+    if garment_type in {"women_panty", "men_panty"}:
+        return {
+            "text": "高腰内裤采用纯棉面料，适合日常通勤穿着，透气舒适。",
+            "entities": [
+                {"id": "e1", "type": "Product", "text": "内裤", "start": 2, "end": 4},
+                {"id": "e2", "type": "Fit", "text": "高腰", "start": 0, "end": 2},
+                {"id": "e3", "type": "Fabric", "text": "纯棉面料", "start": 6, "end": 10},
+                {"id": "e4", "type": "Scenario", "text": "通勤", "start": 15, "end": 17},
+                {"id": "e5", "type": "Feature", "text": "透气", "start": 20, "end": 22},
+                {"id": "e6", "type": "Feature", "text": "舒适", "start": 22, "end": 24},
+            ],
+            "relations": [
+                {"head": "e1", "relation": "HAS_FIT", "tail": "e2"},
+                {"head": "e1", "relation": "HAS_FABRIC", "tail": "e3"},
+                {"head": "e1", "relation": "SUITABLE_FOR", "tail": "e4"},
+                {"head": "e1", "relation": "HAS_FEATURE", "tail": "e5"},
+                {"head": "e1", "relation": "HAS_FEATURE", "tail": "e6"},
+            ],
+            "negative": False,
+        }
     return {
         "text": "无钢圈3/4杯文胸，锦纶82%氨纶18%，果冻条支撑，适合通勤穿着。",
         "entities": [
@@ -889,3 +913,28 @@ def test_kg_text_list_returns_over_200_with_limit_500(client, auth, users) -> No
     default = client.get("/api/v1/kg-text-samples", headers=auth["admin"])
     assert default.status_code == 200
     assert len(default.json()["items"]) == 200
+
+
+def test_submit_rejects_bra_entity_and_relation_for_panty(client, auth):
+    """男裤语料不能提交 Cup/Strap/Trim 或 HAS_CUP 等文胸专属类型。"""
+    product = _product("men_panty")
+    sample = _make_sample(client, auth["labeler"], product.id)
+    payload = _valid_payload(product.id)
+    payload["entities"].append(
+        {"id": "e7", "type": "Cup", "text": "3/4杯", "start": 4, "end": 8}
+    )
+    payload["relations"].append(
+        {"head": "e1", "relation": "HAS_CUP", "tail": "e7"}
+    )
+    client.patch(
+        f"/api/v1/kg-text-samples/{sample['id']}",
+        json=payload,
+        headers=auth["labeler"],
+    )
+    response = client.post(
+        f"/api/v1/kg-text-samples/{sample['id']}/submit", headers=auth["labeler"]
+    )
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "不适用于当前品类" in detail
+    assert "Cup" in detail

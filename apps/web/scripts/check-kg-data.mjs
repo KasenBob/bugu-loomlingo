@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 
 import {
   KG_TEACHER_STYLE_KEYS,
+  kgEntityTypesForGarment,
   kgHighlightSegments,
   kgRelationAllows,
   kgRelationOptionsForHead,
@@ -29,6 +30,33 @@ assert.equal(kgRelationAllows("HAS_FEATURE", "Product", "Craft"), false);
 assert.equal(kgRelationAllows("SUITABLE_FOR", "Product", "Scenario"), true);
 assert.equal(kgRelationAllows("SUITABLE_FOR", "Craft", "Scenario"), false);
 assert.deepEqual(kgRelationOptionsForHead("Craft"), ["HAS_FEATURE"]);
+assert.deepEqual([...kgEntityTypesForGarment("men_panty")], [
+  "Product", "Craft", "Fit", "Fabric", "Feature", "Scenario", "Gusset",
+]);
+assert.equal(kgEntityTypesForGarment("bra").includes("Cup"), true);
+assert.equal(kgEntityTypesForGarment("bra").includes("Strap"), true);
+assert.equal(kgEntityTypesForGarment("bra").includes("Trim"), true);
+assert.equal(kgEntityTypesForGarment("men_panty").includes("Cup"), false);
+assert.equal(kgEntityTypesForGarment("men_panty").includes("Strap"), false);
+assert.equal(kgEntityTypesForGarment("men_panty").includes("Trim"), false);
+assert.deepEqual(kgRelationOptionsForHead("Product", "men_panty"), [
+  "HAS_CRAFT", "HAS_FABRIC", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR",
+]);
+assert.equal(kgRelationOptionsForHead("Product", "bra").includes("HAS_FIT"), false);
+assert.match(
+  validateKgSample(
+    {
+      text: "长".repeat(20),
+      entities: [{ id: "e1", type: "Cup", text: "长", start: 0, end: 1 }],
+      relations: [],
+      negative: false,
+      note: "",
+    },
+    "submit",
+    "men_panty",
+  ) ?? "",
+  /不适用于当前品类/,
+);
 assert.deepEqual([...kgTailTypesForRelation("HAS_FEATURE")], ["Feature"]);
 
 const text = "本款平角内裤采用U凸囊袋，面料为锦纶82%氨纶18%。";

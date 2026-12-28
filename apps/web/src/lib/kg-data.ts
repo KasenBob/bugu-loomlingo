@@ -40,6 +40,21 @@ export const KG_ENTITY_TYPES = [
 
 export type KgEntityType = (typeof KG_ENTITY_TYPES)[number];
 
+/**
+ * 各品类的实体类型白名单：语料标注页只能出现当前品类真实存在的属性，
+ * 防止男士内裤出现 Cup/Strap/Trim 这类文胸专属类型。
+ * 该映射是 ontology 的品类投影，后端提交校验也会使用同一规则。
+ */
+export const KG_ENTITY_TYPES_BY_GARMENT: Record<string, readonly KgEntityType[]> = {
+  bra: ["Product", "Craft", "Cup", "Strap", "Fabric", "Trim", "Feature", "Scenario"],
+  women_panty: ["Product", "Craft", "Fit", "Fabric", "Feature", "Scenario", "Gusset"],
+  men_panty: ["Product", "Craft", "Fit", "Fabric", "Feature", "Scenario", "Gusset"],
+};
+
+export function kgEntityTypesForGarment(garmentType?: string | null): readonly KgEntityType[] {
+  return KG_ENTITY_TYPES_BY_GARMENT[garmentType ?? ""] ?? KG_ENTITY_TYPES;
+}
+
 export const KG_RELATION_TYPES = [
   "HAS_CRAFT",
   "HAS_CUP",
@@ -181,10 +196,16 @@ export function kgRelationLabel(type: string): string {
  * 再回头换成 Craft（其实 Craft 也支持 HAS_FEATURE），而 Cup/Feature 等头类型
  * 根本不该出现任何关系选项。
  */
-export function kgRelationOptionsForHead(headType: string): KgRelationType[] {
+export function kgRelationOptionsForHead(
+  headType: string,
+  garmentType?: string | null,
+): KgRelationType[] {
   if (!isKgEntityType(headType)) return [];
-  return KG_RELATION_TYPES.filter((relation) =>
-    KG_RELATION_ENDPOINTS[relation].from.includes(headType),
+  const allowedEntityTypes = kgEntityTypesForGarment(garmentType);
+  return KG_RELATION_TYPES.filter(
+    (relation) =>
+      KG_RELATION_ENDPOINTS[relation].from.includes(headType) &&
+      KG_RELATION_ENDPOINTS[relation].to.every((type) => allowedEntityTypes.includes(type)),
   );
 }
 
@@ -234,6 +255,7 @@ export type KgValidationMode = "draft" | "submit";
 export function validateKgSample(
   draft: KgSampleDraft,
   mode: KgValidationMode = "submit",
+  garmentType?: string | null,
 ): string | null {
   const text = draft.text ?? "";
 
@@ -247,6 +269,9 @@ export function validateKgSample(
   }
 
   const entities = draft.entities ?? [];
+  const allowedEntityTypes = garmentType
+    ? kgEntityTypesForGarment(garmentType)
+    : KG_ENTITY_TYPES;
   if (entities.length === 0) {
     return "提交时至少需要标注 1 个实体。";
   }
@@ -258,6 +283,9 @@ export function validateKgSample(
     }
     if (!isKgEntityType(entity.type)) {
       return `实体类型「${entity.type}」不在 ontology training_only 中。`;
+    }
+    if (!allowedEntityTypes.includes(entity.type)) {
+      return `实体类型「${entity.type}」不适用于当前品类。`;
     }
     if (
       !Number.isInteger(entity.start) ||
@@ -305,6 +333,12 @@ export function validateKgSample(
     }
     if (relation.head === relation.tail) {
       return "关系的头实体和尾实体不能是同一个实体。";
+    }
+    if (
+      garmentType &&
+      !kgRelationOptionsForHead(head.type, garmentType).includes(relation.relation)
+    ) {
+      return `关系类型「${relation.relation}」不适用于当前品类。`;
     }
     if (!kgRelationAllows(relation.relation, head.type, tail.type)) {
       return `关系 ${relation.relation} 不允许连接 ${kgEntityLabel(head.type)} → ${kgEntityLabel(tail.type)}。`;

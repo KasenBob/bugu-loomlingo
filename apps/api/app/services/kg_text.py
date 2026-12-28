@@ -55,6 +55,31 @@ _FALLBACK_ENDPOINTS = {
 ALLOWED_CATEGORIES = ("bra", "women_panty", "men_panty")
 SPLITS = ("train", "dev", "test")
 
+# 品类投影：语料标注只能出现该品类真实存在的实体/关系。
+# 与前端 KG_ENTITY_TYPES_BY_GARMENT 保持一致；未知品类时仍用完整 ontology。
+_GARMENT_ENTITY_TYPES = {
+    "bra": frozenset({"Product", "Craft", "Cup", "Strap", "Fabric", "Trim", "Feature", "Scenario"}),
+    "women_panty": frozenset({"Product", "Craft", "Fit", "Fabric", "Feature", "Scenario", "Gusset"}),
+    "men_panty": frozenset({"Product", "Craft", "Fit", "Fabric", "Feature", "Scenario", "Gusset"}),
+}
+_GARMENT_RELATION_TYPES = {
+    "bra": frozenset({"HAS_CRAFT", "HAS_CUP", "HAS_STRAP", "HAS_FABRIC", "HAS_TRIM", "HAS_FEATURE", "SUITABLE_FOR"}),
+    "women_panty": frozenset({"HAS_CRAFT", "HAS_FABRIC", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR"}),
+    "men_panty": frozenset({"HAS_CRAFT", "HAS_FABRIC", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR"}),
+}
+
+
+def allowed_entity_types_for_garment(garment_type: str) -> frozenset[str]:
+    """返回某品类允许的语料实体类型；未知品类退回完整 ontology。"""
+    entity_types, _, _ = training_contract()
+    return _GARMENT_ENTITY_TYPES.get(garment_type, entity_types)
+
+
+def allowed_relation_types_for_garment(garment_type: str) -> frozenset[str]:
+    """返回某品类允许的语料关系类型；未知品类退回完整 ontology。"""
+    _, relation_types, _ = training_contract()
+    return _GARMENT_RELATION_TYPES.get(garment_type, relation_types)
+
 
 def _ontology_path() -> Path:
     """返回随 app 分发的 ontology.json；文件缺失时由 training_contract() 回退内置快照。"""
@@ -134,6 +159,7 @@ def validate_for_submit(
     negative: bool,
     note: str | None,
     review_note: str | None = None,
+    garment_type: str = "bra",
 ) -> list[str]:
     """校验提交的语料，返回中文错误列表；空列表表示通过。
 
@@ -150,6 +176,8 @@ def validate_for_submit(
     """
     errors: list[str] = []
     entity_types, relation_types, endpoints = training_contract()
+    allowed_entity_types = allowed_entity_types_for_garment(garment_type)
+    allowed_relation_types = allowed_relation_types_for_garment(garment_type)
 
     length = len(text)
     if length < 20 or length > 300:
@@ -177,6 +205,8 @@ def validate_for_submit(
         ids[entity_id] = str(entity_type)
         if entity_type not in entity_types:
             errors.append(f"实体类型不在 ontology training_only 中：{entity_type}")
+        elif entity_type not in allowed_entity_types:
+            errors.append(f"实体类型「{entity_type}」不适用于当前品类 {garment_type}")
         if not isinstance(entity_text, str) or entity_text == "":
             errors.append(f"实体 {entity_id} 的 text 不能为空")
             continue
@@ -209,6 +239,9 @@ def validate_for_submit(
         relation_type = relation.get("relation")
         if relation_type not in relation_types:
             errors.append(f"关系类型不在 ontology training_only 中：{relation_type}")
+            continue
+        if relation_type not in allowed_relation_types:
+            errors.append(f"关系类型「{relation_type}」不适用于当前品类 {garment_type}")
             continue
         if not isinstance(head, str) or head not in ids:
             errors.append(f"关系 {relation_type} 的 head 不存在：{head}")

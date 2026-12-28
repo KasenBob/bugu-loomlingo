@@ -609,6 +609,12 @@ def submit_kg_text_sample(
     _assert_can_edit(sample, user)
     if sample.status not in {"draft", "rejected"}:
         raise HTTPException(status_code=409, detail="该语料已提交或已复核，无需重复提交")
+    product = db.get(Product, sample.product_id) if sample.product_id else None
+    garment_type = (
+        product.garment_type
+        if product is not None and getattr(product, "garment_type", None) in ALLOWED_CATEGORIES
+        else (sample.category if sample.category in ALLOWED_CATEGORIES else "bra")
+    )
     errors = validate_for_submit(
         text=sample.text or "",
         entities=sample.entities or [],
@@ -616,6 +622,7 @@ def submit_kg_text_sample(
         negative=sample.negative,
         note=sample.note,
         review_note=sample.review_note,
+        garment_type=garment_type,
     )
     if errors:
         raise HTTPException(status_code=422, detail="；".join(errors))

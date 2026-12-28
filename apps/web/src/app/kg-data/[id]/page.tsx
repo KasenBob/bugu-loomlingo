@@ -52,8 +52,8 @@ import {
 } from "@/lib/api";
 import {
   KG_ENTITY_LABELS,
-  KG_ENTITY_TYPES,
   KG_RELATION_LABELS,
+  kgEntityTypesForGarment,
   kgEntityLabel,
   kgHighlightSegments,
   kgRelationAllows,
@@ -242,6 +242,13 @@ function KgDataDetailView() {
     };
   }, [sampleId, authLoading, user, syncFromSample, reloadKey]);
 
+  // 品类来自已加载商品；未加载时 sample.category 作为兜底。
+  const garmentType = product?.garment_type ?? sample?.category ?? "";
+  const allowedEntityTypes = useMemo(
+    () => kgEntityTypesForGarment(garmentType),
+    [garmentType],
+  );
+
   // 校验/操作错误统一显示在表单顶部；错误出现时滚动到可见位置，避免在底部点提交后看不到原因。
   useEffect(() => {
     if (localError) {
@@ -281,8 +288,13 @@ function KgDataDetailView() {
     () => kgHighlightSegments(text, entities),
     [text, entities],
   );
+  const effectiveEntityType = allowedEntityTypes.includes(entityType)
+    ? entityType
+    : "Product";
   const headEntity = headId ? (entityMap.get(headId) ?? null) : null;
-  const relationOptions = headEntity ? kgRelationOptionsForHead(headEntity.type) : [];
+  const relationOptions = headEntity
+    ? kgRelationOptionsForHead(headEntity.type, garmentType)
+    : [];
   const tailOptions =
     headEntity && relationType
       ? sortedEntities.filter(
@@ -362,7 +374,7 @@ function KgDataDetailView() {
     }
     const nextEntity: KgEntity = {
       id: nextKgEntityId(entities),
-      type: entityType,
+      type: effectiveEntityType,
       text: entityText,
       start,
       end,
@@ -472,6 +484,7 @@ function KgDataDetailView() {
     const problem = validateKgSample(
       { text, entities, relations, negative, note },
       "draft",
+      garmentType,
     );
     if (problem) {
       setLocalError(problem);
@@ -507,6 +520,7 @@ function KgDataDetailView() {
     const problem = validateKgSample(
       { text, entities, relations, negative, note },
       "submit",
+      garmentType,
     );
     if (problem) {
       setLocalError(problem);
@@ -662,7 +676,7 @@ function KgDataDetailView() {
     sample.labeler_display_name || sample.labeler_username || "—";
   const reviewerName =
     sample.reviewer_display_name || sample.reviewer_username || "—";
-  const productCategory = product?.garment_type ?? sample.category;
+  const productCategory = garmentType;
   const canShowFooter = canEdit || canReviewThis || Boolean(localError) || Boolean(notice);
   const categoryText =
     productCategory === "bra"
@@ -991,9 +1005,9 @@ function KgDataDetailView() {
                       onChange={(event) =>
                         setEntityType(event.target.value as KgEntityType)
                       }
-                      value={entityType}
+                      value={effectiveEntityType}
                     >
-                      {KG_ENTITY_TYPES.map((type) => (
+                      {allowedEntityTypes.map((type) => (
                         <option key={type} value={type}>
                           {KG_ENTITY_LABELS[type]}（{type}）
                         </option>
