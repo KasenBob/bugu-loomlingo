@@ -57,6 +57,7 @@ import {
   kgEntityLabel,
   kgHighlightSegments,
   kgRelationAllows,
+  kgRelationKey,
   kgRelationLabel,
   kgRelationOptionsForHead,
   kgSourceLabel,
@@ -65,6 +66,7 @@ import {
   kgTeacherStyleLabel,
   nextKgEntityId,
   reconcileEntitiesAfterTextChange,
+  suggestKgRelationsForEntity,
   validateKgSample,
   type KgEntityType,
 } from "@/lib/kg-data";
@@ -162,6 +164,7 @@ function KgDataDetailView() {
   const [text, setText] = useState("");
   const [entities, setEntities] = useState<KgEntity[]>([]);
   const [relations, setRelations] = useState<KgRelation[]>([]);
+  const [autoRelationKeys, setAutoRelationKeys] = useState<string[]>([]);
   const [negative, setNegative] = useState(false);
   const [note, setNote] = useState("");
   const [reviewNote, setReviewNote] = useState("");
@@ -185,6 +188,7 @@ function KgDataDetailView() {
     setText(next.text ?? "");
     setEntities(next.entities ?? []);
     setRelations(next.relations ?? []);
+    setAutoRelationKeys([]);
     setNegative(Boolean(next.negative));
     setNote(next.note ?? "");
     setReviewNote(next.review_note ?? "");
@@ -379,10 +383,32 @@ function KgDataDetailView() {
       start,
       end,
     };
-    setEntities([...entities, nextEntity].sort((a, b) => a.start - b.start));
+    const nextEntities = [...entities, nextEntity].sort((a, b) => a.start - b.start);
+    const existingKeys = new Set(relations.map(kgRelationKey));
+    const suggestions = negative
+      ? []
+      : suggestKgRelationsForEntity(
+          nextEntities,
+          relations,
+          nextEntity.id,
+          text,
+          garmentType,
+        );
+    const added = suggestions.filter((relation) => !existingKeys.has(kgRelationKey(relation)));
+    setEntities(nextEntities);
+    setRelations([...relations, ...added]);
+    if (added.length > 0) {
+      setAutoRelationKeys((keys) => [
+        ...new Set([...keys, ...added.map(kgRelationKey)]),
+      ]);
+      setNotice(
+        `已根据品类和实体类型自动补充 ${added.length} 条关系，请核对；可手动删除或修改。`,
+      );
+    } else {
+      setNotice("");
+    }
     setSelection(null);
     setLocalError("");
-    setNotice("");
   }
 
   function removeEntity(entityId: string) {
@@ -393,6 +419,9 @@ function KgDataDetailView() {
     );
     setEntities(nextEntities);
     setRelations(nextRelations);
+    setAutoRelationKeys((keys) =>
+      keys.filter((key) => nextRelations.some((relation) => kgRelationKey(relation) === key)),
+    );
     if (headId === entityId) {
       setHeadId("");
       setRelationType("");
@@ -426,6 +455,7 @@ function KgDataDetailView() {
       // 负例语义就是“没有关系”；不清空的话提交必然被后端 422 拒绝。
       const removed = relations.length;
       setRelations([]);
+      setAutoRelationKeys([]);
       setHeadId("");
       setRelationType("");
       setTailId("");
@@ -462,10 +492,9 @@ function KgDataDetailView() {
       setLocalError("这条关系已经存在，无需重复添加。");
       return;
     }
-    setRelations([
-      ...relations,
-      { head: head.id, relation: relationType, tail: tail.id },
-    ]);
+    const nextRelation = { head: head.id, relation: relationType, tail: tail.id };
+    setRelations([...relations, nextRelation]);
+    setAutoRelationKeys((keys) => keys.filter((key) => key !== kgRelationKey(nextRelation)));
     setRelationType("");
     setTailId("");
     setLocalError("");
@@ -474,7 +503,11 @@ function KgDataDetailView() {
 
   function removeRelation(index: number) {
     if (!canEdit) return;
+    const removed = relations[index];
     setRelations(relations.filter((_, relationIndex) => relationIndex !== index));
+    if (removed) {
+      setAutoRelationKeys((keys) => keys.filter((key) => key !== kgRelationKey(removed)));
+    }
     setLocalError("");
     setNotice("");
   }
@@ -1181,6 +1214,11 @@ function KgDataDetailView() {
                         <span className="font-medium text-[#173b36]">
                           {tail?.text ?? relation.tail}
                         </span>
+                        {autoRelationKeys.includes(kgRelationKey(relation)) ? (
+                          <span className="rounded-md bg-[#fff3df] px-1.5 py-0.5 text-[10px] text-[#9a6512]">
+                            自动补充
+                          </span>
+                        ) : null}
                         {canEdit ? (
                           <button
                             className="ml-auto rounded-md border border-[#f0c9c0] px-2 py-0.5 text-[11px] text-[#a4452e] hover:bg-[#fdf0ed]"

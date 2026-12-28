@@ -14,12 +14,14 @@ import {
   kgEntityTypesForGarment,
   kgHighlightSegments,
   kgRelationAllows,
+  kgRelationKey,
   kgRelationOptionsForHead,
   kgSourceLabel,
   kgTailTypesForRelation,
   kgTeacherStyleLabel,
   nextKgEntityId,
   reconcileEntitiesAfterTextChange,
+  suggestKgRelationsForEntity,
   validateKgSample,
 } from "../src/lib/kg-data.ts";
 
@@ -43,6 +45,62 @@ assert.deepEqual(kgRelationOptionsForHead("Product", "men_panty"), [
   "HAS_CRAFT", "HAS_FABRIC", "HAS_FEATURE", "HAS_FIT", "HAS_GUSSET", "SUITABLE_FOR",
 ]);
 assert.equal(kgRelationOptionsForHead("Product", "bra").includes("HAS_FIT"), false);
+// 2.1) 自动关系建议：按品类+实体类型连接，Feature 优先靠近的 Craft。
+{
+  const product = { id: "e1", type: "Product", text: "文胸", start: 0, end: 2 };
+  const cup = { id: "e2", type: "Cup", text: "3/4杯", start: 2, end: 6 };
+  const cupAuto = suggestKgRelationsForEntity(
+    [product, cup],
+    [],
+    "e2",
+    "文胸3/4杯",
+    "bra",
+  );
+  assert.deepEqual(cupAuto, [{ head: "e1", relation: "HAS_CUP", tail: "e2" }]);
+  assert.equal(cupAuto.map(kgRelationKey)[0], "e1|HAS_CUP|e2");
+
+  const productLate = suggestKgRelationsForEntity(
+    [product, cup],
+    [],
+    "e1",
+    "文胸3/4杯",
+    "bra",
+  );
+  assert.deepEqual(productLate, [{ head: "e1", relation: "HAS_CUP", tail: "e2" }]);
+
+  const craftFeatureText = "文胸果冻条支撑";
+  const feat = { id: "e3", type: "Feature", text: "支撑", start: 5, end: 7 };
+  const craft = { id: "e2", type: "Craft", text: "果冻条", start: 2, end: 5 };
+  const featAuto = suggestKgRelationsForEntity(
+    [product, craft, feat],
+    [],
+    "e3",
+    craftFeatureText,
+    "bra",
+  );
+  assert.deepEqual(featAuto, [{ head: "e2", relation: "HAS_FEATURE", tail: "e3" }]);
+
+  const generalFeatureText = "文胸透气";
+  const generalFeature = { id: "e3", type: "Feature", text: "透气", start: 2, end: 4 };
+  const generalAuto = suggestKgRelationsForEntity(
+    [product, generalFeature],
+    [],
+    "e3",
+    generalFeatureText,
+    "bra",
+  );
+  assert.deepEqual(generalAuto, [{ head: "e1", relation: "HAS_FEATURE", tail: "e3" }]);
+
+  const menCup = suggestKgRelationsForEntity(
+    [product, cup],
+    [],
+    "e2",
+    "男士内裤3/4杯",
+    "men_panty",
+  );
+  assert.deepEqual(menCup, []);
+}
+
 assert.match(
   validateKgSample(
     {

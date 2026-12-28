@@ -116,6 +116,117 @@ export const KG_RELATION_ENDPOINTS: Record<
   SUITABLE_FOR: { from: ["Product"], to: ["Scenario"] },
 };
 
+const KG_RELATION_FOR_ENTITY_TYPE: Partial<Record<KgEntityType, KgRelationType>> = {
+  Craft: "HAS_CRAFT",
+  Cup: "HAS_CUP",
+  Strap: "HAS_STRAP",
+  Fabric: "HAS_FABRIC",
+  Trim: "HAS_TRIM",
+  Fit: "HAS_FIT",
+  Gusset: "HAS_GUSSET",
+  Scenario: "SUITABLE_FOR",
+};
+
+const KG_CLAUSE_SEPARATORS = /[，。；、！？,.;!?]/;
+
+export function kgRelationKey(relation: Pick<KgRelation, "head" | "relation" | "tail">): string {
+  return `${relation.head}|${relation.relation}|${relation.tail}`;
+}
+
+function nearestCraftForFeature(
+  text: string,
+  feature: KgEntity,
+  crafts: readonly KgEntity[],
+): KgEntity | null {
+  let best: { craft: KgEntity; distance: number } | null = null;
+  let tied = false;
+  for (const craft of crafts) {
+    let between = "";
+    if (feature.start >= craft.end) {
+      between = text.slice(craft.end, feature.start);
+    } else if (craft.start >= feature.end) {
+      between = text.slice(feature.end, craft.start);
+    } else {
+      continue;
+    }
+    // 只把同一分句内、距离很近的“工艺→卖点”自动连起来；跨逗号/句号不猜。
+    if (between.length > 8 || KG_CLAUSE_SEPARATORS.test(between)) continue;
+    const distance = between.length;
+    if (!best || distance < best.distance) {
+      best = { craft, distance };
+      tied = false;
+    } else if (distance === best.distance) {
+      tied = true;
+    }
+  }
+  return best && !tied ? best.craft : null;
+}
+
+/**
+ * 添加实体后自动补充“确定关系”。
+ *
+ * - 非 Feature：按实体类型映射到 Product 的固定关系（Cup→HAS_CUP 等）；
+ * - Feature：优先挂到同一分句内最近的 Craft（如“果冻条支撑”），否则挂到唯一 Product；
+ * - 有多个 Product、多个等距 Craft 或没有唯一 Product 时不猜，交给人工；
+ * - 不处理“无关系负例”，由页面在 negative=true 时直接跳过。
+ */
+export function suggestKgRelationsForEntity(
+  entities: readonly KgEntity[],
+  relations: readonly KgRelation[],
+  newEntityId: string,
+  text: string,
+  garmentType?: string | null,
+): KgRelation[] {
+  const newEntity = entities.find((entity) => entity.id === newEntityId);
+  if (!newEntity) return [];
+  const products = entities.filter((entity) => entity.type === "Product");
+  const crafts = entities.filter((entity) => entity.type === "Craft");
+  const existing = new Set(relations.map(kgRelationKey));
+  const out: KgRelation[] = [];
+
+  function add(head: KgEntity, relation: KgRelationType, tail: KgEntity) {
+    if (
+      !kgRelationOptionsForHead(head.type, garmentType).includes(relation) ||
+      !kgRelationAllows(relation, head.type, tail.type)
+    ) {
+      return;
+    }
+    const item: KgRelation = { head: head.id, relation, tail: tail.id };
+    const key = kgRelationKey(item);
+    if (existing.has(key) || out.some((candidate) => kgRelationKey(candidate) === key)) return;
+    out.push(item);
+  }
+
+  function addFor(entity: KgEntity) {
+    if (entity.type === "Feature") {
+      const craft = nearestCraftForFeature(text, entity, crafts);
+      if (craft) {
+        add(craft, "HAS_FEATURE", entity);
+      } else if (products.length === 1) {
+        add(products[0], "HAS_FEATURE", entity);
+      }
+      return;
+    }
+    const relation = isKgEntityType(entity.type)
+      ? KG_RELATION_FOR_ENTITY_TYPE[entity.type]
+      : undefined;
+    if (relation && products.length === 1) {
+      add(products[0], relation, entity);
+    }
+  }
+
+  if (newEntity.type === "Product") {
+    // 后补 Product 时，把之前已添加的实体一次性接上；已有多个 Product 则不猜。
+    if (products.length !== 1) return [];
+    for (const entity of entities) {
+      if (entity.id !== newEntity.id) addFor(entity);
+    }
+  } else {
+    addFor(newEntity);
+  }
+  return out;
+}
+
 export const KG_STATUS_LABELS: Record<KgSampleStatus, string> = {
   draft: "草稿",
   submitted: "已提交",
