@@ -11,7 +11,7 @@
   - `redis`：`redis:7-alpine`，数据卷 `bugu_redis`。
   - `api`：由 [`Dockerfile.api`](Dockerfile.api) 构建；`env_file: .env`，`APP_ENV=production`，`STORAGE_DIR=/data/uploads`，数据卷 `bugu_uploads`；依赖 db/redis 健康后启动。
   - `web`：由 [`Dockerfile.web`](Dockerfile.web) 构建，`NEXT_PUBLIC_API_BASE` 置空，浏览器走同源 `/api/v1` 由 Nginx 转发。
-  - `nginx`：由 [`Dockerfile.nginx`](Dockerfile.nginx) 构建，对外 `80` / `8088`，配置见 [`nginx-docker.conf`](nginx-docker.conf)；`/api` 转发 API、`/media` 读取上传目录。
+  - `nginx`：由 [`Dockerfile.nginx`](Dockerfile.nginx) 构建，对外 `80`（8088 已关闭），配置见 [`nginx-docker.conf`](nginx-docker.conf)；`/api` 转发 API、`/media` 读取上传目录。
 - 生产环境变量放在服务器 `/opt/bugu/.env`，由 Compose 注入；**不要**把 `.env`、管理员密码、API Key、Token 或 SSH 私钥写入仓库、README 或提交历史。`.env.example` 只放本地示例默认值。
 
 已记录的生产版本（2026-12-24）：`e7dd0b8 / 2026-12-24 16:29 CST / docs-rebuild-deploy`，`RELEASE` 文件在 `/opt/bugu/RELEASE`。回滚目标为上一版 `06cc5ec / 2026-12-24 14:20 CST / cleanup-docs-sync`，镜像回滚标签与备份见部署记录。
