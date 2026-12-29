@@ -3514,7 +3514,10 @@ def review_annotation(
     驳回必须写原因（422），否则标注员不知道要改什么。
     """
     annotation = (
-        db.query(Annotation).filter(Annotation.product_id == product_id).one_or_none()
+        db.query(Annotation)
+        .filter(Annotation.product_id == product_id)
+        .with_for_update()
+        .one_or_none()
     )
     if not annotation:
         raise HTTPException(status_code=404, detail="标注记录不存在")

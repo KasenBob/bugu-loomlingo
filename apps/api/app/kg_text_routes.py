@@ -83,9 +83,19 @@ def _scope_query(db: Session, user: User):
     return query
 
 
-def _load_sample(sample_id: str, db: Session, user: User) -> KGTextSample:
-    """查样本并做可见性判断：不存在 404，存在但不可见 403。"""
-    sample = db.get(KGTextSample, sample_id)
+def _load_sample(
+    sample_id: str, db: Session, user: User, *, for_update: bool = False
+) -> KGTextSample:
+    """查样本并做可见性判断：不存在 404，存在但不可见 403。
+
+    ``for_update=True`` 用于复核：在同一事务里锁住样本行，避免两个复核员
+    同时看到 submitted 后互相覆盖结果（PostgreSQL READ COMMITTED 下，后到的
+    事务会等待并读到已提交的最新状态，再返回 409）。
+    """
+    query = db.query(KGTextSample).filter(KGTextSample.id == sample_id)
+    if for_update:
+        query = query.with_for_update()
+    sample = query.one_or_none()
     if sample is None:
         raise HTTPException(status_code=404, detail="语料样本不存在")
     if not _can_view(sample, user):
@@ -643,7 +653,7 @@ def review_kg_text_sample(
     user: User = Depends(require_roles("admin", "reviewer")),
 ) -> KGTextSampleOut:
     """复核语料：approved→reviewed，rejected→rejected 且 note 必填；禁止自审。"""
-    sample = _load_sample(sample_id, db, user)
+    sample = _load_sample(sample_id, db, user, for_update=True)
     if sample.labeler_id == user.id:
         raise HTTPException(status_code=403, detail="不能复核自己标注的语料")
     if sample.status != "submitted":
