@@ -926,7 +926,7 @@ function ComplianceView({ onRefresh, onBlocked }: StepProps) {
                 </div>
               </div>
               <p className="mt-4 text-[10px] leading-5 text-white/50">
-                导出闸门只看通用 8 条的高风险项；待修正项仅提示、不阻断，导出前需确认已知晓。平台规则仅供参考，不参与此闸门。
+                导出闸门只看通用 8 条的高风险项；待修正项仅提示、不阻断，文案确认时需确认已知晓。平台规则仅供参考，不参与此闸门。
               </p>
             </section>
 

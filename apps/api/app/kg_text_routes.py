@@ -579,7 +579,7 @@ def update_kg_text_sample(
     草稿允许半成品，不在这里校验 offset/ontology；提交时才统一校验。
     rejected 的样本再次保存会回到 draft，并清空上一轮复核信息。
     """
-    sample = _load_sample(sample_id, db, user)
+    sample = _load_sample(sample_id, db, user, for_update=True)
     _assert_can_edit(sample, user)
     if sample.status not in {"draft", "rejected"}:
         raise HTTPException(status_code=409, detail="已提交或已复核的样本不能直接修改")
@@ -615,7 +615,7 @@ def submit_kg_text_sample(
     校验失败 422（中文错误列表用“；”拼接），状态不对 409；
     提交成功清空上一轮复核字段，等待 reviewer 复核。
     """
-    sample = _load_sample(sample_id, db, user)
+    sample = _load_sample(sample_id, db, user, for_update=True)
     _assert_can_edit(sample, user)
     if sample.status not in {"draft", "rejected"}:
         raise HTTPException(status_code=409, detail="该语料已提交或已复核，无需重复提交")
@@ -680,7 +680,7 @@ def _delete_kg_sample_record(
     不存在抛 404，可见性/状态不允许抛 403；调用方（单条或批量）决定如何
     映射错误。只删除 KGTextSample，不级联其他表。
     """
-    sample = _load_sample(sample_id, db, user)
+    sample = _load_sample(sample_id, db, user, for_update=True)
     # 单条和批量都调用本函数，权限矩阵只维护这一份：
     # admin 任意；labeler 只能删自己的 draft/rejected；reviewer 已在路由依赖拒绝。
     if user.role != "admin":

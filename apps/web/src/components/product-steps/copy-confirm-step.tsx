@@ -130,6 +130,8 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
   const [compliance, setCompliance] = useState<ComplianceResult | null>(null);
   const [complianceLoading, setComplianceLoading] = useState(false);
   const [complianceError, setComplianceError] = useState("");
+  // 待修正提示在“文案确认”这一步确认；确认后第 6 步不再二次拦截。
+  const [warningsAckKey, setWarningsAckKey] = useState<string | null>(null);
   const original = useMemo(
     () => textOf(generation.original_content ?? generation.content),
     [generation],
@@ -246,6 +248,18 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
       ? { original: translationSource(original), current: translationSource(current) }
       : translations;
   const showTranslating = generation.language !== "zh" && translating;
+  const warnings = useMemo(
+    () =>
+      compliance?.warnings ??
+      compliance?.checks.filter((check) => check.level === "warn") ??
+      [],
+    [compliance],
+  );
+  const warningsAckId = warnings.length
+    ? `${generation.id}:${warnings.length}:${compliance?.checked_at ?? ""}`
+    : null;
+  const warningsAcked =
+    warnings.length > 0 && warningsAckKey !== null && warningsAckKey === warningsAckId;
   const marketText = marketRegionLabel(compliance?.market_region ?? product.market_region);
   const rulesVersion = compliance?.rules_version ?? (complianceLoading ? "检查中…" : "—");
   const sellerFields: { label: string; value: string }[] = [
@@ -307,6 +321,14 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
   // 失败时把后端 detail 交给 onBlocked，由父页面决定提示条样式；
   // finally 一定复位 busy，防止异常后“下一步”永久禁用。
   const handleConfirm = useCallback(async () => {
+    if (!compliance && !complianceError) {
+      onBlocked("正在加载合规提示，请稍候再确认。");
+      return;
+    }
+    if (warnings.length > 0 && !warningsAcked) {
+      onBlocked("请先核对并确认当前待修正提示，再进入套图。");
+      return;
+    }
     onBusyChange?.(true);
     try {
       await confirmGeneration(generation.id);
@@ -316,7 +338,7 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
     } finally {
       onBusyChange?.(false);
     }
-  }, [generation.id, onBusyChange, onConfirmed, onBlocked]);
+  }, [generation.id, compliance, complianceError, warnings.length, warningsAcked, onBusyChange, onConfirmed, onBlocked]);
 
   // 把 handleConfirm 暴露给父页面 ref；只在 handleConfirm 变化时重建句柄。
   useImperativeHandle(ref, () => ({ confirm: handleConfirm }), [handleConfirm]);
@@ -352,7 +374,7 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
         <p className="text-xs font-medium tracking-[0.18em] text-[#c8912f]">STEP 05 · 文案确认</p>
         <h2 className="mt-2 text-xl font-semibold text-[#1f2a2a]">确认对外文案</h2>
         <p className="mt-1 text-sm leading-6 text-[#5b6b6b]">
-          对照原始文案与合规修改后的文案。
+          对照原始文案与合规修改后的文案；确认后套图只使用这一版。
         </p>
         {changedLabels.length > 0 ? (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -406,6 +428,38 @@ const CopyConfirmStep = forwardRef<CopyConfirmHandle, Props>(function CopyConfir
           ：不参与导出闸门，也不代表平台审核结果；导出只看通用 8 条的高风险项。
         </div>
       </section>
+
+      {warnings.length > 0 ? (
+        <section className="rounded-2xl border border-[#f0dfbd] bg-[#fbf3e4] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[#8a5a16]">
+              待修正提示（{warnings.length} 项，不阻断导出）
+            </h3>
+            <span className="rounded-full border border-[#efd3a3] bg-white px-2.5 py-1 text-[11px] text-[#8a5a16]">
+              确认文案即表示已知晓
+            </span>
+          </div>
+          <ul className="mt-3 max-h-64 space-y-2 overflow-y-auto rounded-lg border border-[#efd3a3] bg-white p-3 text-xs leading-5 text-[#5b4a28]">
+            {warnings.map((check) => (
+              <li key={check.rule_id}>
+                <b>{check.rule_id}</b>（{check.category}）：{check.message}
+                {check.suggestion ? `；建议：${check.suggestion}` : ""}
+              </li>
+            ))}
+          </ul>
+          <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs leading-5 text-[#5b4a28]">
+            <input
+              checked={warningsAcked}
+              className="mt-0.5"
+              onChange={(event) => setWarningsAckKey(event.target.checked ? warningsAckId : null)}
+              type="checkbox"
+            />
+            <span>
+              我已核对以上待修正提示；明知其未全部修正，仍确认本版文案用于后续套图与导出。
+            </span>
+          </label>
+        </section>
+      ) : null}
 
       {translationPartial ? (
         <div className="rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] px-4 py-2.5 text-xs text-[#8a5a16]">

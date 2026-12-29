@@ -330,6 +330,52 @@ def _assert_generation_access(
         raise HTTPException(status_code=404, detail="生成记录不存在")
 
 
+def _lock_product(db: Session, product_id: str, user: User | None = None) -> Product:
+    """锁定样衣聚合根，并在锁内重新读取最新行。
+
+    所有写样衣子表的入口都先锁 Product，再锁 Generation/Image/Annotation。
+    这样旧版读到的状态不会在写回前被另一请求改掉；也统一了删除与生成的锁序。
+    """
+    product = db.execute(
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if product is None:
+        raise HTTPException(status_code=404, detail="样衣不存在")
+    _assert_product_access(product, user)
+    return product
+
+
+def _lock_generation(
+    db: Session, generation_id: str, user: User | None = None
+) -> Generation:
+    """锁住文案版本；调用方必须先持有同一 Product 的行锁。"""
+    generation = db.execute(
+        select(Generation)
+        .where(Generation.id == generation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if generation is None:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    _assert_generation_access(generation, user)
+    return generation
+
+
+def _lock_generation_with_product(
+    db: Session, generation_id: str, user: User | None = None
+) -> tuple[Product, Generation]:
+    """按 Product→Generation 顺序锁定一条生成记录（先读 product_id 再锁）。"""
+    initial = db.get(Generation, generation_id)
+    if initial is None:
+        raise HTTPException(status_code=404, detail="生成记录不存在")
+    product = _lock_product(db, initial.product_id, user)
+    generation = _lock_generation(db, generation_id, user)
+    return product, generation
+
+
 # ==================== 生成文案就绪闸门（t115） ====================
 STALE_FACTS_HASH = "stale"
 
@@ -458,16 +504,14 @@ def _compliance_snapshot_is_current(generation: Generation) -> bool:
 def _ensure_generation_compliance(db: Session, generation: Generation) -> dict:
     """闸门复用的唯一合规入口：快照有效就读取，缺失/过期才重跑 assess。
 
-    为什么在闸门里补检并 commit：旧数据、改稿后 recheck=false、或合规列被
-    人工/迁移改动时，版本上可能只有旧分甚至没有明细；如果各入口各自决定
-    “要不要算”，就会再次出现检查弹窗与导出报告不一致。这里统一落库，
-    后续确认/套图/长图/模特/导出拿到的是同一份报告。
+    只 flush，不 commit：调用方可能已持有 Product/Generation 行锁，闸门
+    内部提交会提前结束事务并释放锁。由路由在操作结束时统一提交；若闸门
+    后续抛出 409，本次补算也会随事务回滚，不会留下半成品。
     """
     if not _compliance_snapshot_is_current(generation):
         result = assess_compliance(generation)
         _store_generation_compliance(generation, result)
-        db.commit()
-        db.refresh(generation)
+        db.flush()
     return generation.compliance_report or {}
 
 
@@ -835,10 +879,7 @@ def add_product_image(
     异常:
         404 样衣不存在；400 文件无效/超过 20 张；413 文件过大。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="只支持 JPG / PNG / WebP")
@@ -1096,6 +1137,7 @@ def generate_product_model_image(
             raise HTTPException(status_code=404, detail="指定的文案不存在")
     # 模特图同样是第 5 步产物：必须先有当前 active、已确认、合规通过的文案。
     require_generation_ready(db, product, generation, action="image-set")
+    generation_id = generation.id if generation else None
 
     extra_prompt = payload.prompt if payload else None
 
@@ -1179,11 +1221,14 @@ def generate_product_model_image(
     # 如果等待期间别的请求已经加图，这里会返回 400，而不是越过 20 张上限。
     post_db = SessionLocal()
     try:
-        locked = post_db.execute(
-            select(Product).where(Product.id == product_id).with_for_update()
-        ).scalar_one_or_none()
-        if locked is None:
-            raise HTTPException(status_code=404, detail="样衣不存在")
+        locked = _lock_product(post_db, product_id, user)
+        post_generation = (
+            _lock_generation(post_db, generation_id, user) if generation_id else None
+        )
+        # AI 调用期间用户可能切版本/改稿/撤销确认；写库前按同一闸门重检。
+        require_generation_ready(
+            post_db, locked, post_generation, action="image-set"
+        )
         post_count = (
             post_db.query(func.count(ProductImage.id))
             .filter(ProductImage.product_id == product_id)
@@ -1264,6 +1309,7 @@ def edit_product_model_image(
         if not generation or generation.product_id != product_id:
             raise HTTPException(status_code=404, detail="指定的文案不存在")
     require_generation_ready(db, product, generation, action="image-set")
+    generation_id = generation.id if generation else None
 
     # 与三图生成一致：这里只做无锁预检，AI 完成后再短事务加锁复核。
     count = (
@@ -1341,11 +1387,14 @@ def edit_product_model_image(
 
     post_db = SessionLocal()
     try:
-        locked = post_db.execute(
-            select(Product).where(Product.id == product_id).with_for_update()
-        ).scalar_one_or_none()
-        if locked is None:
-            raise HTTPException(status_code=404, detail="样衣不存在")
+        locked = _lock_product(post_db, product_id, user)
+        post_generation = (
+            _lock_generation(post_db, generation_id, user) if generation_id else None
+        )
+        # 多图编辑耗时更长，写前必须重新校验当前 active/确认/合规。
+        require_generation_ready(
+            post_db, locked, post_generation, action="image-set"
+        )
         post_count = (
             post_db.query(func.count(ProductImage.id))
             .filter(ProductImage.product_id == product_id)
@@ -1389,8 +1438,7 @@ def delete_product_image(
     为什么先 commit：数据库是事实来源；文件删失败最多留下垃圾，
     反过来“文件删了但事务回滚”会让页面出现坏图。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
+    product = _lock_product(db, product_id, user)
     image = db.get(ProductImage, image_id)
     if not image or image.product_id != product_id:
         raise HTTPException(status_code=404, detail="图片不存在")
@@ -1429,14 +1477,11 @@ def generate_image_set(
     异常:
         404 样衣/指定文案不存在；409 前置步骤未完成；400 套图总数将超过 20。
     """
-    product = db.get(Product, product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    _assert_product_access(product, user)
+    product = _lock_product(db, product_id, user)
     requested = None
     if payload and payload.generation_id:
-        requested = db.get(Generation, payload.generation_id)
-        if not requested or requested.product_id != product_id:
+        requested = _lock_generation(db, payload.generation_id, user)
+        if requested.product_id != product_id:
             raise HTTPException(status_code=404, detail="指定的文案不存在")
 
     generation = require_generation_ready(db, product, requested, action="image-set")
@@ -1458,9 +1503,7 @@ def generate_image_set(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    # 对样衣行加锁串行化“重新生成套图”：否则两个请求会各自保留一套生成图，
-    # 最终出现重复套图或旧行删不干净。
-    db.execute(select(Product.id).where(Product.id == product_id).with_for_update())
+    # Product 行锁已在入口持有；后续不再插入会提前提交/释放锁的调用。
     upload_rows = (
         db.query(ProductImage)
         .filter(ProductImage.product_id == product_id, ProductImage.source == "upload")
@@ -1551,10 +1594,7 @@ def reorder_product_images(
     要求 image_ids 恰好是当前全部图片（长度和集合都相等）：
     只传部分 id 会让未传的图片 sort_order 撞车，长图顺序变得不确定。
     """
-    product = db.get(Product, product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    _assert_product_access(product, user)
+    product = _lock_product(db, product_id, user)
     rows = db.query(ProductImage).filter(ProductImage.product_id == product_id).all()
     by_id = {image.id: image for image in rows}
     if len(payload.image_ids) != len(rows) or set(payload.image_ids) != set(by_id):
@@ -1578,10 +1618,7 @@ def get_ordered_long_image(
     长图可能被直接用作投放素材，因此这里也要求当前 active 文案已确认、
     商品事实未 stale、通用合规无 high（warn 可放行）；未确认稿返回 409。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
     require_generation_ready(db, product, action="long-image")
     images = (
         db.query(ProductImage)
@@ -1595,6 +1632,7 @@ def get_ordered_long_image(
         png = build_ordered_long_image(product, images)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    db.commit()
     return Response(
         content=png,
         media_type="image/png",
@@ -1616,10 +1654,7 @@ def export_product_images(
     仍要求文案已确认：导出物要带去平台投放，未确认稿不应流出；
     长图生成失败时回退到详情页拼图，保证导出不因单张图失败而整体失败。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
     generation = require_generation_ready(db, product, action="image-set")
     images = [
         image
@@ -1634,6 +1669,7 @@ def export_product_images(
     except ValueError:
         detail_png = build_detail_page(generation, product) if generation else None
     data, filename = build_image_set_export(product, images, detail_png)
+    db.commit()
     return Response(
         content=data,
         media_type="application/zip",
@@ -1789,10 +1825,7 @@ def update_product(
     只写请求里显式出现的字段（exclude_unset），因此传 null 才会清空；
     字段为空不补默认值，由平台规则报告 skipped 并提示人工提供。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
     old_title = product.title
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(product, key, value)
@@ -1835,15 +1868,12 @@ def set_active_generation(
     generation_id=null 表示取消显式选择，之后 resolve_active_generation
     会回退到最新一版；非空时必须存在且属于该样衣，否则 404。
     """
-    product = db.get(Product, product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    _assert_product_access(product, user)
+    product = _lock_product(db, product_id, user)
     if payload.generation_id is None:
         product.active_generation_id = None
     else:
-        generation = db.get(Generation, payload.generation_id)
-        if not generation or generation.product_id != product_id:
+        generation = _lock_generation(db, payload.generation_id, user)
+        if generation.product_id != product_id:
             raise HTTPException(status_code=404, detail="指定的文案不存在")
         product.active_generation_id = generation.id
     db.commit()
@@ -1869,10 +1899,7 @@ def update_product_attribute(
         400：字段不支持、参数二选一、属性尚不存在；
         422：list/str 值超长或为空。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
 
     allowed = {field["key"] for field in fields_for(product.garment_type)}
     if payload.key not in allowed:
@@ -1932,10 +1959,7 @@ def update_size_chart(
 
     不改变 status：尺码表是展示数据，不参与“属性是否齐全”的确认门槛。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
 
     # 只存当前品类真正需要的两列，避免文胸商品里混入 waist/hip 或反之。
     # 客户端把四种列都传上来时，明确报 422 而不是静默丢弃，
@@ -1988,10 +2012,7 @@ def confirm_product_attributes(
     1. 缺字段——识别可能漏项，必须重新识别或手工补齐；
     2. 置信度 < 0.8 的字段——低置信度不能直接当事实用于生成。
     """
-    product = db.get(Product, product_id)
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
 
     attrs = product.attributes or {}
     items = attrs.get("items", {}) if isinstance(attrs, dict) else {}
@@ -2544,17 +2565,10 @@ def get_detail_page(
     需登录并有该样衣访问权；生成/样衣不存在返回 404；非当前 active、
     未确认或通用合规 high 返回 409。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
-    product = db.get(Product, generation.product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
-    _assert_product_access(product, user)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product, generation = _lock_generation_with_product(db, generation_id, user)
     require_generation_ready(db, product, generation, action="long-image")
     png = build_detail_page(generation, product)
+    db.commit()
     return Response(
         content=png,
         media_type="image/png",
@@ -2581,10 +2595,7 @@ def update_generation_content(
     异常:
         404 生成记录/样衣不存在或无权访问。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
-    _assert_generation_access(generation, user)
+    product, generation = _lock_generation_with_product(db, generation_id, user)
     content_changed = generation.content != payload.content
     if content_changed:
         generation.content = payload.content
@@ -2615,13 +2626,7 @@ def confirm_generation_content(
     用同一个 assess_compliance 补检并落库。
     original_content 为空时补当前稿，保证第 5 步有对照基线。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
-    _assert_generation_access(generation, user)
-    product = db.get(Product, generation.product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product, generation = _lock_generation_with_product(db, generation_id, user)
     require_generation_ready(
         db,
         product,
@@ -2651,10 +2656,9 @@ def check_generation(
     文案还没生成时返回 409（业务前置），而不是 404：
     生成记录 id 是存在的，缺的是“可检查的文案”。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
+    if db.get(Generation, generation_id) is None:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
-    _assert_generation_access(generation, user)
+    _, generation = _lock_generation_with_product(db, generation_id, user)
 
     result = assess_compliance(generation)
     _store_generation_compliance(generation, result)
@@ -2678,10 +2682,9 @@ def commit_generation_compliance(
     - 否则整篇重跑 assess_compliance。
     如果 payload.content 有变化，先更新正文、清空确认、清空旧分，再重判。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
+    if db.get(Generation, generation_id) is None:
         raise HTTPException(status_code=409, detail="请先生成文案，再提交合规检查")
-    _assert_generation_access(generation, user)
+    _, generation = _lock_generation_with_product(db, generation_id, user)
     if payload.content is not None and payload.content != generation.content:
         generation.content = payload.content
         _invalidate_generation_content(generation)
@@ -2758,10 +2761,7 @@ def confirm_manual_review(
     必须先证明它当前确实是 manual-only skipped，否则 blocking 缺数据会被
     一条伪造记录洗成可导出。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
-    _assert_generation_access(generation, user)
+    _, generation = _lock_generation_with_product(db, generation_id, user)
     if generation.platform != "tiktok":
         raise HTTPException(status_code=409, detail="只有 TikTok 生成记录需要人工复核确认")
     report = evaluate_platform_rules(generation)
@@ -2823,10 +2823,7 @@ def _change_manual_review_status(
     status 改回 confirmed（confirmed_* 更新，撤销痕迹保留），所以历史可追溯。
     没有确认记录时返回 404，避免对从未确认的规则创建“空撤销”。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
-    _assert_generation_access(generation, user)
+    _, generation = _lock_generation_with_product(db, generation_id, user)
     if generation.platform != "tiktok":
         raise HTTPException(status_code=409, detail="只有 TikTok 生成记录需要人工复核")
     review = (
@@ -2976,20 +2973,23 @@ def export_generation(
     通用报告直接复用闸门确认过的同一份 generation.compliance_report，
     不再调用 check_listing 另算一套。长图失败不阻断导出。
     """
-    generation = db.get(Generation, generation_id)
-    if not generation:
-        raise HTTPException(status_code=404, detail="生成记录不存在")
-    _assert_generation_access(generation, user)
-    product = generation.product
+    product, generation = _lock_generation_with_product(db, generation_id, user)
     content = payload.content if payload and payload.content else generation.content
     # 统一闸门：active、确认、商品事实 stale、通用合规无 high。
-    require_generation_ready(
-        db,
-        product,
-        generation,
-        action="export",
-        content=content,
-    )
+    try:
+        require_generation_ready(
+            db,
+            product,
+            generation,
+            action="export",
+            content=content,
+        )
+    except HTTPException:
+        # 导出预检失败时保留合规补算快照（历史行为）；带新正文的失败请求
+        # 不能把未确认的新稿提交出去。
+        if not (payload and payload.content):
+            db.commit()
+        raise
     snapshot = Generation(
         id=generation.id,
         product_id=generation.product_id,
@@ -3007,7 +3007,6 @@ def export_generation(
         latency_ms=generation.latency_ms,
         created_at=generation.created_at,
     )
-    snapshot.product = product
     # 复用闸门刚确认过的同一份报告；深拷一份再叠加平台参考字段，
     # 避免把请求级的 platform_* 覆盖写回数据库快照。
     report = json.loads(json.dumps(generation.compliance_report or {}))
@@ -3124,6 +3123,7 @@ def export_generation(
         headers["X-Manual-Review-Confirmed"] = (
             "true" if report.get("manual_review_confirmed") else "false"
         )
+    db.commit()
     return Response(
         content=data,
         media_type="application/zip",
@@ -3390,9 +3390,7 @@ def save_annotation(
     被驳回（rejected）的样本再次保存会回到 draft，并清空复核人和意见，
     让标注员按意见修改后重新提交。
     """
-    product = db.get(Product, product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
     errors = validate_option_values(
         payload.labels, product.garment_type
     ) + validate_structured_fields(payload.labels)
@@ -3422,8 +3420,8 @@ def save_annotation(
         annotation.reviewer_id = None
         annotation.review_note = None
         annotation.reviewed_at = None
-        db.commit()
-        db.refresh(annotation)
+    db.commit()
+    db.refresh(annotation)
     return _annotation_out(annotation, db)
 
 
@@ -3440,9 +3438,7 @@ def submit_annotation(
     字段缺失返回 422 并列出缺哪些，前端可直接定位；
     提交成功把 Product.status 置为 annotated，标记它已进入标注旁路。
     """
-    product = db.get(Product, product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="样衣不存在")
+    product = _lock_product(db, product_id, user)
     errors = validate_option_values(
         payload.labels, product.garment_type
     ) + validate_structured_fields(payload.labels)
@@ -3513,6 +3509,7 @@ def review_annotation(
     只有 submitted 能复核；不能复核自己标注的样本（403）；
     驳回必须写原因（422），否则标注员不知道要改什么。
     """
+    _lock_product(db, product_id, user)
     annotation = (
         db.query(Annotation)
         .filter(Annotation.product_id == product_id)

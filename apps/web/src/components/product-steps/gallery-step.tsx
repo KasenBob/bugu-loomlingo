@@ -278,9 +278,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
   } | null>(null);
   const [complianceGateLoading, setComplianceGateLoading] = useState(false);
   const [complianceCheckSeq, setComplianceCheckSeq] = useState(0);
-  // 导出前确认弹窗：通用 warn 不阻断导出，但必须让用户明确知晓。
-  const [warningsOpen, setWarningsOpen] = useState(false);
-  const [warningsAcked, setWarningsAcked] = useState(false);
 
   // 统一刷新：产品、图片、文案版本并发拉取。
   // 版本优先级：服务端 active_generation_id > sessionStorage 记录 > 列表第一条。
@@ -701,8 +698,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
 
   // 右上角“下载素材包”点击入口：
   // - 通用 high>0 直接拦截并提示回第 4 步（后端也会 409）；
-  // - 有通用 warn 时先弹窗列出明细，勾选“已知晓”后才能继续；
-  // - 无 warn 时直接导出，不增加额外点击。
+  // - 有通用 warn 时直接导出：warn 已在第 5 步文案确认时告知，导出物带 warning 记录。
   function downloadBundle() {
     if (exporting) return;
     const active = generation;
@@ -715,19 +711,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
       return;
     }
     if (!assertComplianceReady(active)) return;
-    if (warningsFor(active).length > 0) {
-      setWarningsAcked(false);
-      setWarningsOpen(true);
-      return;
-    }
-    void performExport(active);
-  }
-
-  function confirmWarningExport() {
-    if (!warningsAcked || exporting) return;
-    const active = generation;
-    if (!active) return;
-    setWarningsOpen(false);
     void performExport(active);
   }
 
@@ -917,7 +900,7 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         {activeReady && complianceReady && complianceWarnings.length > 0 ? (
           <div className="mb-4 rounded-lg border border-[#efd3a3] bg-[#fdf6e9] px-4 py-3 text-sm text-[#8a5a0a]">
             <div className="font-semibold">
-              有 {complianceWarnings.length} 项待修正提示（不阻断导出，导出前需确认已知晓）
+              有 {complianceWarnings.length} 项待修正提示（不阻断导出，文案确认时已确认已知晓）
             </div>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5">
               {complianceWarnings.map((check) => (
@@ -1203,54 +1186,6 @@ function GalleryView({ onRefresh, onBlocked }: StepProps) {
         <div className="mt-8 rounded-xl border border-[#f0dfbd] bg-[#fbf3e4] p-5 text-xs leading-5 text-[#8a5a16]">
           完整素材包包含：5 张标准套图、AI 模特辅图、你插入的图片、详情长图、listing、尺码表、合规报告和 manifest。
         </div>
-        {warningsOpen ? (
-          <div
-            aria-modal="true"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-            role="dialog"
-          >
-            <div className="w-full max-w-lg rounded-2xl border border-[#e1e9e6] bg-white p-6 shadow-xl">
-              <h2 className="text-base font-semibold">导出前确认：已知晓待修正提示</h2>
-              <p className="mt-1 text-xs leading-5 text-[#5b6b6b]">
-                通用 8 条没有高风险项，可以继续导出；但下面 {complianceWarnings.length} 项待修正提示不会自动消失，请确认已知晓。
-              </p>
-              <ul className="mt-3 max-h-64 space-y-2 overflow-y-auto rounded-lg border border-[#efd3a3] bg-[#fdf6e9] p-3 text-xs leading-5 text-[#8a5a0a]">
-                {complianceWarnings.map((check) => (
-                  <li key={check.rule_id}>
-                    <b>{check.rule_id}</b>（{check.category}）：{check.message}
-                    {check.suggestion ? `；建议：${check.suggestion}` : ""}
-                  </li>
-                ))}
-              </ul>
-              <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs leading-5 text-[#1f2a2a]">
-                <input
-                  checked={warningsAcked}
-                  className="mt-0.5"
-                  onChange={(event) => setWarningsAcked(event.target.checked)}
-                  type="checkbox"
-                />
-                <span>我已知晓以上待修正提示，继续导出；导出结果会在素材包中带 warning 记录。</span>
-              </label>
-              <div className="mt-5 flex justify-end gap-2">
-                <button
-                  className="rounded-lg border border-[#d9e2e0] bg-white px-3 py-1.5 text-xs font-medium text-[#5b6b6b] hover:border-[#0f6b5c]"
-                  onClick={() => setWarningsOpen(false)}
-                  type="button"
-                >
-                  取消
-                </button>
-                <button
-                  className="rounded-lg bg-[#0f6b5c] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c5a4d] disabled:opacity-50"
-                  disabled={!warningsAcked || exporting}
-                  onClick={confirmWarningExport}
-                  type="button"
-                >
-                  {exporting ? "正在打包…" : "已知晓，继续导出"}
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : null}
       </section>
     </div>
   );

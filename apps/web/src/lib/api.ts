@@ -860,7 +860,7 @@ export type ComplianceRuleSource = {
  *
  * 合规 2.0（t162 后端契约）：
  * - export_allowed 只看通用 8 条里的高风险（counts.high === 0）；
- * - warn 不阻断导出，而是随响应进入 warnings，导出前由用户确认“已知晓”；
+ * - warn 不阻断导出，而是随响应进入 warnings，文案确认时由用户确认“已知晓”；
  * - 平台规则（platform_checks / platform_score / manual_review_* 等）改为
  *   reference_only 的参考数据，异常也不会改变通用闸门，页面只在“平台参考”展示；
  * - 人工复核记录仍保留在 manual_reviews 中，作为参考留痕，不再阻断主流程。
@@ -871,7 +871,7 @@ export type ComplianceResult = {
   export_allowed: boolean;
   counts: { pass: number; warn: number; high: number };
   checks: ComplianceCheck[];
-  /** t162：通用 warn 列表（不阻断导出，导出前需确认已知晓）；缺省时回退到 checks 里的 warn。 */
+  /** t162：通用 warn 列表（不阻断导出，文案确认时需确认已知晓）；缺省时回退到 checks 里的 warn。 */
   warnings?: ComplianceCheck[];
   /** t162：true 表示平台规则仅供参考，不参与导出闸门。 */
   reference_only?: boolean;

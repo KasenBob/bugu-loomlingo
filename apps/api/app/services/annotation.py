@@ -319,7 +319,7 @@ def upsert_annotation(
 
     参数：db —— 会话；product —— 商品；user —— 当前登录用户（权限判断）；
           labels —— 8 字段；notes —— 备注。
-    返回：Annotation，已 commit/refresh。
+    返回：Annotation，已 flush（由路由统一 commit，保持行锁直到请求结束）。
     回退：历史行（labeler_id 为空）由第一个登录的标注员认领；已属于他人且当前用户
           不是 admin 时抛 AnnotationPermissionError（路由层转 403 中文提示）。
     流程：第2步 属性确认。
@@ -347,8 +347,7 @@ def upsert_annotation(
     annotation.labeler = annotation.labeler or user.display_name
     annotation.labels = normalize_labels(labels, product.garment_type)
     annotation.notes = notes
-    db.commit()
-    db.refresh(annotation)
+    db.flush()
     return annotation
 
 
